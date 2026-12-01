@@ -2460,15 +2460,17 @@ fn lazy_prelude() -> bool {
 // patches 13 and 17.
 
 /// Whether host command allocators are taken anew now and then
-/// (`VICTORY_ALLOCATOR_TRIM=1`; off by default), and after how many
-/// seconds. A D3D12 command allocator never gives back the memory of the
+/// (on by default in this fork; `VICTORY_ALLOCATOR_TRIM=0`: off, as
+/// upstream), and after how many seconds (5 by default in this fork, 30
+/// upstream: on an RTX 2080 Ti / 32 GB PC the process's private memory grew
+/// 1.4 GB in three minutes of the world at 30 s and 0.15 GB at 5 s). A D3D12 command allocator never gives back the memory of the
 /// most its list ever recorded into it: a list that once took a loading
 /// frame's commands keeps that for the run, and upstream 1,600 of them
 /// (host lists and their preludes) held about 2.3 GB of private memory
 /// beside the card's own. With the switch a list's reset (and a prelude's,
 /// before it records again: the only moments its allocator holds nothing
 /// that runs) takes a new allocator when the one it has is
-/// `VICTORY_ALLOCATOR_TRIM_S` seconds old (30, 5 to 3600), and the old one
+/// `VICTORY_ALLOCATOR_TRIM_S` seconds old (5, 5 to 3600), and the old one
 /// goes behind the submissions still running ([`retire`]). Idle pooled
 /// lists not taken for that long go too (`crate::list`), and every ten
 /// seconds the spare scratch chunks nobody took all that while
@@ -2477,11 +2479,11 @@ fn lazy_prelude() -> bool {
 pub(crate) fn allocator_trim() -> Option<u64> {
     static S: OnceLock<Option<u64>> = OnceLock::new();
     *S.get_or_init(|| {
-        std::env::var_os("VICTORY_ALLOCATOR_TRIM").is_some_and(|v| v == "1").then(|| {
+        std::env::var_os("VICTORY_ALLOCATOR_TRIM").is_none_or(|v| v != "0").then(|| {
             std::env::var("VICTORY_ALLOCATOR_TRIM_S")
                 .ok()
                 .and_then(|v| v.trim().parse().ok())
-                .unwrap_or(30u64)
+                .unwrap_or(5u64)
                 .clamp(5, 3600)
         })
     })

@@ -562,11 +562,15 @@ fn wait_budget() -> Duration {
 }
 
 /// As [`wait_budget`], for passes over the screen (`VICTORY_SCREEN_WAIT_MS`,
-/// 10 s; 0: like the others). Below the title's 30 s watchdog.
+/// 300 ms in this fork, 10 s upstream; 0: like the others). Below the
+/// title's 30 s watchdog. With 10 s, a pass met for the first time in the
+/// world held the game 1.6 s while it was made (RTX 2080 Ti, 2026-11-30);
+/// with 150 ms the longest frame halved, at the cost of the pass missing for
+/// a few frames the first time it is met. 300 ms is between the two.
 fn screen_budget() -> Duration {
     static BUDGET: OnceLock<Duration> = OnceLock::new();
     *BUDGET.get_or_init(|| {
-        let millis = std::env::var("VICTORY_SCREEN_WAIT_MS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(10_000);
+        let millis = std::env::var("VICTORY_SCREEN_WAIT_MS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(300);
         Duration::from_millis(millis)
     })
 }
@@ -1047,10 +1051,12 @@ fn wait_free_only() -> bool {
 /// are past their budget. In one run's world loading every screen wait that
 /// reached the 10 s budget ended without the pipeline (55 waits, 550 s) and
 /// 34 of the 43 waits after such a one ran out again, while every wait under
-/// 5 s got its pipeline. `VICTORY_SCREEN_WAIT_ONCE=1`; off by default.
+/// 5 s got its pipeline. On by default in this fork, with the shorter
+/// [`screen_budget`]; `VICTORY_SCREEN_WAIT_ONCE=0`: waited for each time, as
+/// upstream.
 fn screen_wait_once() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_SCREEN_WAIT_ONCE").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var_os("VICTORY_SCREEN_WAIT_ONCE").is_none_or(|v| v != "0"))
 }
 
 /// Waits for a build or a memory deferral. Returns whether the budget ran out.

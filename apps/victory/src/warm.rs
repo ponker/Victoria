@@ -341,10 +341,12 @@ fn library_present(library_dir: &Path) -> bool {
             .any(|entry| saved(&entry.path()))
 }
 
-/// `VICTORY_WARM_SHARED=1`: `warm --used` stores what it makes in the host pipeline library
-/// (`host-pipelines.bin`) and marks it done without the program's path (default: off).
+/// `VICTORY_WARM_SHARED`: `warm --used` stores what it makes in the host pipeline library
+/// (`host-pipelines.bin`) and marks it done without the program's path (on by default in
+/// this fork, now that its marks are trusted where the library really is,
+/// [`library_present`]; `VICTORY_WARM_SHARED=0`: off, as upstream).
 fn shared_on() -> bool {
-    std::env::var_os("VICTORY_WARM_SHARED").is_some_and(|v| v == "1")
+    std::env::var_os("VICTORY_WARM_SHARED").is_none_or(|v| v != "0")
 }
 
 /// What a warm's done marks are made under. `shared`: the translator, driver and samplers

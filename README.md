@@ -37,6 +37,9 @@ behaviour, so you can A/B any of them without rebuilding.
 | **Write-watch asking started early on a helper thread** | Moves 4–5 ms a frame of kernel calls off the submitting thread | `VICTORY_ASK_FIRST=0` | Upstream switch, on by default here |
 | **Card-step descriptor slots written by the sending thread** | Less work on the thread that prepares submissions | `VICTORY_OFF_LINE=0` | Upstream switch, on by default here |
 | **Preparing and sending split over two threads** | The next submission is prepared while this one is sent | `VICTORY_SUBMIT_SPLIT=0` | Upstream switch, on by default here |
+| **Command allocators renewed every 5 s** | A D3D12 command allocator keeps the most memory its list ever used. Renewing them stopped the slow memory creep: +1.4 GB → +0.15 GB per 3 minutes in the world | `VICTORY_ALLOCATOR_TRIM=0` (or `VICTORY_ALLOCATOR_TRIM_S=30` for upstream's age) | Upstream switch (from skornuta's memory stack), on and shorter here |
+| **New full-screen effects wait at most 300 ms** to compile, then are skipped until ready | Upstream waits up to 10 s; a new effect froze the game for 1.6 s. Trade-off: an effect can be missing for a few frames the first time it appears | `VICTORY_SCREEN_WAIT_MS=10000` and `VICTORY_SCREEN_WAIT_ONCE=0` | Upstream switches, shorter and on here |
+| **Shared pipeline warm-up marks** | Swapping in a new build no longer re-checks ~2,100 pipelines at start; the check now finds the per-card library | `VICTORY_WARM_SHARED=0` | Upstream switch, fixed and on by default here |
 
 Set a switch for one run in the console you start from (`set VICTORY_GUARD_BATCH=0`),
 or put the line in `%LOCALAPPDATA%\victory\victory-settings.txt` to keep it.
