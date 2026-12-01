@@ -32,7 +32,9 @@ title you own.
 
 ---
 
+<p align="center">
 ## What Victoria changes
+</p>
 
 Every change can be turned off with one environment variable, restoring upstream
 behaviour, so you can A/B any of them without rebuilding.
