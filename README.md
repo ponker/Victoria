@@ -33,7 +33,7 @@ title you own.
 ---
 
 <p align="center">
-What Victoria changes
+  <b>What Victoria changes:</b>
 </p>
 
 Every change can be turned off with one environment variable, restoring upstream
