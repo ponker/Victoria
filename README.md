@@ -8,8 +8,8 @@ tuned for older, CPU-bound gaming PCs.
 </p>
 
 <p align="center">
-  VIctory-NVIDIA runs any Xbox Series title's own executable natively on Windows and
-translates its graphics work to Direct3D 12. Victoria keeps all of that and changes
+  Broadside-RT runs any Xbox Series title's own executable natively on Windows and
+translates its graphics work with DirectX 12. Victoria keeps all of that and changes
 how the layer spends CPU time, measured on one mid-range PC that the upstream project
 did not test:
 </p>
