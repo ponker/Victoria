@@ -548,14 +548,20 @@ pub(crate) fn hashes(p: &Pending) -> String {
 /// Signalled whenever a worker has made a pipeline.
 static DONE: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
 
-/// Waiting allowed per title frame, over all threads.
+/// Waiting allowed per title frame, over all threads (`VICTORY_PIPELINE_WAIT_MS`,
+/// 50 in this fork, 500 upstream). Driving into roads not visited before on an
+/// RTX 2080 Ti / Ryzen 7 5800XT PC, frames waited out the whole 500 ms for
+/// pipelines being made (longest frame 499 ms, 23.6 % of frames over 100 ms);
+/// with 50 ms the longest was 342 ms and 17.2 % were over 100 ms, a draw whose
+/// pipeline is not made yet appearing a few frames later instead
+/// (2026-12-01, DLSS Performance, similar amounts of new pipelines).
 fn wait_budget() -> Duration {
     static BUDGET: OnceLock<Duration> = OnceLock::new();
     *BUDGET.get_or_init(|| {
         let millis = std::env::var("VICTORY_PIPELINE_WAIT_MS")
             .ok()
             .and_then(|value| value.trim().parse::<u64>().ok())
-            .unwrap_or(500);
+            .unwrap_or(50);
         tracing::info!(millis, "host pipeline wait budget per frame");
         Duration::from_millis(millis)
     })

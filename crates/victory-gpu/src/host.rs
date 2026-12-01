@@ -13162,6 +13162,34 @@ static SPLIT: [std::sync::atomic::AtomicU64; 16] = [const { std::sync::atomic::A
 /// heaps' records with the slots after it (15), the lists sent (5).
 static SEND_SPLIT: [std::sync::atomic::AtomicU64; 16] = [const { std::sync::atomic::AtomicU64::new(0) }; 16];
 
+/// The bytes a submission's fills must come to before [`Batch::fill`] spreads
+/// them over the helpers (`VICTORY_FILL_WIDE_KB`, 1024 unless given; 0: by
+/// their number alone, as before).
+fn fill_wide_bytes() -> usize {
+    static BYTES: OnceLock<usize> = OnceLock::new();
+    *BYTES.get_or_init(|| {
+        std::env::var("VICTORY_FILL_WIDE_KB").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(1024) << 10
+    })
+}
+
+/// Since the last line: batches of fills copied on the submitting thread, and
+/// those spread over the helpers ([`Batch::fill`]); said once a minute.
+static FILL_INLINE: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// [`FILL_INLINE`] in the log once a minute.
+fn fill_line() {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    static SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = EPOCH.get_or_init(Instant::now).elapsed().as_secs();
+    let said = SAID.load(Ordering::Relaxed);
+    if now >= said + 60 && SAID.compare_exchange(said, now, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+        let [inline, wide] = std::array::from_fn(|i| FILL_INLINE[i].swap(0, Ordering::Relaxed));
+        tracing::info!(
+            "fills in the last minute (VICTORY_FILL_WIDE_KB): {inline} batches copied on the submitting thread, {wide} spread over the helpers"
+        );
+    }
+}
+
 /// Since the last frame-rate line: flushes of refreshes, their refreshes,
 /// those known to copy nothing, and those done on several threads.
 static FLUSHES: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
@@ -14348,11 +14376,20 @@ impl Batch {
             return;
         }
         let started = std::time::Instant::now();
-        if self.fills.len() < FEW {
+        // By their bytes too: many fills are a few dozen bytes each, and a
+        // batch of hundreds of them is a few KB that this thread copies in
+        // microseconds, while spreading it wakes every helper and waits for the
+        // last (a CPU profile, RTX 2080 Ti / Ryzen 7 5800XT, 2026-11-30: of the
+        // time `fill` spent spreading, about 80 % was waking and waiting and
+        // about 10 % copying).
+        let bytes: usize = self.fills.iter().map(|&(_, _, len)| len).sum();
+        if self.fills.len() < FEW || bytes < fill_wide_bytes() {
+            FILL_INLINE[0].fetch_add(1, Ordering::Relaxed);
             for (dst, src, len) in self.fills.drain(..) {
                 copy_mapped(dst as *mut u8, src as *const u8, len, false);
             }
         } else {
+            FILL_INLINE[1].fetch_add(1, Ordering::Relaxed);
             crate::shadow::wide_each_scoped(self.fills.len(), PART, &|lo, hi| {
                 for &(dst, src, len) in &self.fills[lo..hi] {
                     copy_mapped(dst as *mut u8, src as *const u8, len, false);
@@ -14363,6 +14400,7 @@ impl Batch {
         let took = started.elapsed();
         PREPARING[0].fetch_add(took.as_micros() as u64, Ordering::Relaxed);
         SPLIT[7].fetch_add(took.as_nanos() as u64, Ordering::Relaxed);
+        fill_line();
     }
 
     /// The textures due are brought up to date.
