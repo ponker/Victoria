@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  A performance fork of https://github.com/trustno1-coder/VIctory-NVIDIA,
+  A performance fork of [Broadside-RT](https://github.com/Kemerd/Broadside-RT),
 tuned for older, CPU-bound gaming PCs.
 </p>
 
