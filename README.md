@@ -14,10 +14,10 @@ how the layer spends CPU time, measured on one mid-range PC that the upstream pr
 did not test:
 </p>
 
-**<p align="center">
- RTX 2080 Ti 11 GB · Ryzen 7 5800XT (8 cores) · 32 GB DDR4 · Windows 11 23H2
+<p align="center">
+ **RTX 2080 Ti 11 GB** · Ryzen 7 5800XT (8 cores) · 32 GB DDR4 · Windows 11 23H2
 · Series X profile · 2560×1440 · DLSS Performance
-</p>**
+</p>
 
 On a PC like this the graphics card is almost idle (about 3 ms of work per frame).
 The frame rate is set by the CPU: one thread prepares every submission for the card,
