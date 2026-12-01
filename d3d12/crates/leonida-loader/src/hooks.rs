@@ -133,11 +133,55 @@ fn scanout_pool_bytes(width: u32, height: u32) -> u32 {
 /// The patches for an output of `width` x `height` in place of 3840x2160: the mode row, the scanout
 /// reservation that fits it, and the Settings viewport pointed at the mode row (it reads a pair of its own
 /// otherwise). All three or none ([`apply_all`]).
+/// Victoria (local): with a 2560x1440 output, the title's menus and HUD are laid out on a 3840x2160 stage
+/// and scaled onto the output, as Series S's preset has them (the legacy UI flag 1, the legacy UI size
+/// 3840x2160), instead of their 4K-sized content on a 2560x1440 stage, 1.5 times too large. On unless
+/// `LEONIDA_UI_4K_LAYOUT=0`. Ported from Victoria's earlier build (`native_1440p.rs`, after DexNom's
+/// VIctory fork): the settings collection's copy, which every settings store goes through, ends in a jump
+/// to code in the padding at [`SETTINGS_CAVE`] that stores as before and then writes those settings (and
+/// the 2560x1440 output size) into the title's video settings.
+const UI_4K_LAYOUT_ENV: &str = "LEONIDA_UI_4K_LAYOUT";
+/// The settings collection's copy (`0x1D70750`): its last store of the video block and the `vzeroupper`
+/// after it. The video settings start at collection `+0x450`: the legacy UI flag at `+0x638`, the legacy UI
+/// size at `+0x63C`, the output size at `+0x654`.
+const SETTINGS_COPY: usize = 0x1d70b98;
+const SETTINGS_COPY_STOCK: [u8; 11] = [0xC5, 0xFC, 0x11, 0x86, 0x38, 0x06, 0, 0, 0xC5, 0xF8, 0x77];
+/// Padding (`int3`) between two functions, inside the mapped code.
+const SETTINGS_CAVE: usize = 0x55ff285;
+const SETTINGS_CAVE_LEN: usize = 59;
+
+fn ui_4k_layout(width: u32, height: u32) -> bool {
+    (width, height) == (2560, 1440) && std::env::var_os(UI_4K_LAYOUT_ENV).is_none_or(|v| v != "0")
+}
+
+/// The code for [`SETTINGS_CAVE`]: the copy's store as it was, the three settings, the `vzeroupper`, and the
+/// jump back after the patched site; `int3` after it.
+fn settings_cave(width: u32, height: u32) -> Vec<u8> {
+    let pair = |w: u32, h: u32| (u64::from(h) << 32 | u64::from(w)).to_le_bytes();
+    let mut cave = Vec::with_capacity(SETTINGS_CAVE_LEN);
+    cave.extend_from_slice(&SETTINGS_COPY_STOCK[..8]); // vmovups [rsi+0x638], ymm0
+    cave.extend_from_slice(&[0xC6, 0x86, 0x38, 0x06, 0, 0, 0x01]); // mov byte [rsi+0x638], 1
+    cave.extend_from_slice(&[0x48, 0xB8]); // mov rax, 3840x2160
+    cave.extend_from_slice(&pair(3840, 2160));
+    cave.extend_from_slice(&[0x48, 0x89, 0x86, 0x3C, 0x06, 0, 0]); // mov [rsi+0x63c], rax
+    cave.extend_from_slice(&[0x48, 0xB8]); // mov rax, output size
+    cave.extend_from_slice(&pair(width, height));
+    cave.extend_from_slice(&[0x48, 0x89, 0x86, 0x54, 0x06, 0, 0]); // mov [rsi+0x654], rax
+    cave.extend_from_slice(&SETTINGS_COPY_STOCK[8..]); // vzeroupper
+    let back = (SETTINGS_COPY + SETTINGS_COPY_STOCK.len()) as i64 - (SETTINGS_CAVE as i64 + cave.len() as i64 + 5);
+    cave.push(0xE9);
+    cave.extend_from_slice(&(back as i32).to_le_bytes());
+    assert!(cave.len() <= SETTINGS_CAVE_LEN);
+    cave.resize(SETTINGS_CAVE_LEN, 0xCC);
+    cave
+}
+
 fn output_patches(width: u32, height: u32) -> Vec<OwnedPatch> {
     let pair = |w: u32, h: u32| [w.to_le_bytes(), h.to_le_bytes()].concat();
     let reservation = |bytes: u32| [&[0xB9][..], &bytes.to_le_bytes()].concat();
     let viewport = (OUTPUT_ROW as i64 - (SETTINGS_VIEWPORT as i64 + 8)) as i32;
-    vec![
+    let layout = ui_4k_layout(width, height);
+    let mut patches = vec![
         OwnedPatch {
             what: "output: the 3840x2160 mode row",
             rva: OUTPUT_ROW,
@@ -148,15 +192,43 @@ fn output_patches(width: u32, height: u32) -> Vec<OwnedPatch> {
             what: "output: the scanout buffers' reservation",
             rva: SCANOUT_RESERVATION,
             expect: reservation(scanout_pool_bytes(3840, 2160)),
-            new: reservation(scanout_pool_bytes(width, height)),
+            // With the 4K layout the same pool holds two 3840x2160 UI surfaces besides the two output
+            // targets (94 MiB at 2560x1440; what is left over has to stay under 2 MiB).
+            new: reservation(if layout {
+                scanout_pool_bytes(3840, 2160) + scanout_pool_bytes(width, height)
+            } else {
+                scanout_pool_bytes(width, height)
+            }),
         },
-        OwnedPatch {
+    ];
+    if layout {
+        // The Settings screen's viewport reads the legacy UI size, right with the flag set: left stock.
+        let site: Vec<u8> = [&[0xE9][..], &((SETTINGS_CAVE as i64 - (SETTINGS_COPY as i64 + 5)) as i32).to_le_bytes()]
+            .concat()
+            .into_iter()
+            .chain(std::iter::repeat_n(0x90, SETTINGS_COPY_STOCK.len() - 5))
+            .collect();
+        patches.push(OwnedPatch {
+            what: "UI layout: code in the padding",
+            rva: SETTINGS_CAVE,
+            expect: vec![0xCC; SETTINGS_CAVE_LEN],
+            new: settings_cave(width, height),
+        });
+        patches.push(OwnedPatch {
+            what: "UI layout: the settings copy jumps to it",
+            rva: SETTINGS_COPY,
+            expect: SETTINGS_COPY_STOCK.to_vec(),
+            new: site,
+        });
+    } else {
+        patches.push(OwnedPatch {
             what: "output: the Settings screen's viewport",
             rva: SETTINGS_VIEWPORT,
             expect: vec![0xC5, 0xFB, 0x10, 0x0D, 0x10, 0xF0, 0x13, 0x05],
             new: [&[0xC5, 0xFB, 0x10, 0x0D][..], &viewport.to_le_bytes()].concat(),
-        },
-    ]
+        });
+    }
+    patches
 }
 
 /// A patch whose bytes are computed at load time.
@@ -562,15 +634,33 @@ mod tests {
         let pair = |b: &[u8]| {
             (u32::from_le_bytes(b[0..4].try_into().unwrap()), u32::from_le_bytes(b[4..8].try_into().unwrap()))
         };
-        let p = output_patches(2560, 1440);
+        // 3440x1440 keeps the title's own layout: the viewport points at the mode row.
+        let p = output_patches(3440, 1440);
         assert_eq!(p.len(), 3);
-        assert_eq!((p[0].rva, pair(&p[0].expect), pair(&p[0].new)), (0x615c100, (3840, 2160), (2560, 1440)));
-        // mov ecx, imm32: the title's own 0x4000000 before, 240 tiles of 64 KiB twice, to 2 MiB, after.
-        assert_eq!(p[1].expect, [0xB9, 0, 0, 0, 0x04]);
-        assert_eq!(p[1].new, [0xB9, 0, 0, 0xE0, 0x01]);
         // The viewport's load reads the mode row: its displacement from the next instruction.
         assert_eq!(p[2].new, [0xC5, 0xFB, 0x10, 0x0D, 0x24, 0x78, 0x95, 0x00]);
         assert_eq!(0x58048d4 + 8 + 0x957824, 0x615c100);
+        // 2560x1440: the 4K UI layout (LEONIDA_UI_4K_LAYOUT, on when unset).
+        let p = output_patches(2560, 1440);
+        assert_eq!(p.len(), 4);
+        assert_eq!((p[0].rva, pair(&p[0].expect), pair(&p[0].new)), (0x615c100, (3840, 2160), (2560, 1440)));
+        // mov ecx, imm32: the title's own 0x4000000 before; after, two 4K UI surfaces and two 1440p
+        // targets: 0x4000000 + 0x1E00000 (94 MiB, Victoria's earlier build's figure).
+        assert_eq!(p[1].expect, [0xB9, 0, 0, 0, 0x04]);
+        assert_eq!(p[1].new, [0xB9, 0, 0, 0xE0, 0x05]);
+        // The site jumps to the cave, and the cave's last jump lands right after the site.
+        let (cave, site) = (&p[2], &p[3]);
+        assert_eq!((cave.rva, site.rva), (0x55ff285, 0x1d70b98));
+        let rel = |b: &[u8]| i64::from(i32::from_le_bytes(b.try_into().unwrap()));
+        assert_eq!(site.new[0], 0xE9);
+        assert_eq!(0x1d70b98 + 5 + rel(&site.new[1..5]), 0x55ff285);
+        assert!(site.new[5..].iter().all(|&b| b == 0x90));
+        let end = cave.new.iter().rposition(|&b| b != 0xCC).unwrap() + 1;
+        assert_eq!(cave.new[end - 5], 0xE9);
+        assert_eq!(0x55ff285 + end as i64 + rel(&cave.new[end - 4..end]), 0x1d70b98 + 11);
+        // The store it replaces runs first, the vzeroupper last before the jump.
+        assert_eq!(&cave.new[..8], &site.expect[..8]);
+        assert_eq!(&cave.new[end - 8..end - 5], &site.expect[8..]);
         assert!(p.iter().all(|p| p.new.len() == p.expect.len() && p.new != p.expect));
     }
 

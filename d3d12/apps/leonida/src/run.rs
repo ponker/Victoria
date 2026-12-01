@@ -264,6 +264,7 @@ pub fn run(
     leonida_loader::report_crashes();
     leonida_loader::log_crashes_to(temp.with_file_name("crashes.log"));
     leonida_hle::runtime::use_console_timers();
+    load_user_dlls();
     #[cfg(feature = "diagnostics")]
     diagnostics(&image, &cfg);
     let late = LateDlls {
@@ -627,4 +628,57 @@ mod cpu_check_tests {
 #[cfg(not(windows))]
 pub fn run(_: &Path, _: Unimplemented, _: bool, _: bool, _: Console) -> Result<()> {
     anyhow::bail!("running titles requires Windows")
+}
+
+/// Victoria (local): DLLs the player asks to have loaded into the game once it runs
+/// (`LEONIDA_LOAD_DLLS`, paths separated by `;`), after `LEONIDA_LOAD_DLLS_DELAY_S`
+/// seconds (45 when unset: the title, its window and the card are up by then), on a
+/// thread of their own. The same as an injector's `LoadLibraryW` in the process, without
+/// one having to find the process by name. Each load and its result are logged; a DLL
+/// that fails to load is left out and the game goes on. Nothing is loaded unless asked.
+#[cfg(windows)]
+fn load_user_dlls() {
+    let Some(list) = std::env::var_os("LEONIDA_LOAD_DLLS") else {
+        return;
+    };
+    let paths: Vec<std::path::PathBuf> =
+        std::env::split_paths(&list).filter(|p| !p.as_os_str().is_empty()).collect();
+    if paths.is_empty() {
+        return;
+    }
+    let delay = std::env::var("LEONIDA_LOAD_DLLS_DELAY_S").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(45);
+    eprintln!("Victoria: {} DLL(s) to load into the game in {delay} s (LEONIDA_LOAD_DLLS)", paths.len());
+    let _ = std::thread::Builder::new().name("leonida-load-dlls".into()).spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(delay));
+        for path in paths {
+            if !path.is_file() {
+                eprintln!("Victoria: LEONIDA_LOAD_DLLS: no such file, left out: {}", path.display());
+                continue;
+            }
+            match load_library(&path) {
+                Ok(module) => eprintln!("Victoria: LEONIDA_LOAD_DLLS: loaded {} at {module:#x}", path.display()),
+                Err(code) => eprintln!("Victoria: LEONIDA_LOAD_DLLS: {} did not load (Windows error {code}); left out", path.display()),
+            }
+        }
+    });
+}
+
+/// `LoadLibraryW` of `path`: the module's address, or the Windows error.
+#[cfg(windows)]
+fn load_library(path: &std::path::Path) -> Result<usize, u32> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LoadLibraryW(name: *const u16) -> *mut std::ffi::c_void;
+        fn GetLastError() -> u32;
+    }
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    // SAFETY: a NUL-terminated path; loading a DLL the player named runs its DllMain, as an injector would.
+    let module = unsafe { LoadLibraryW(wide.as_ptr()) };
+    if module.is_null() {
+        // SAFETY: a plain query of this thread's last error.
+        Err(unsafe { GetLastError() })
+    } else {
+        Ok(module as usize)
+    }
 }

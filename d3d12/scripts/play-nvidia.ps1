@@ -747,7 +747,7 @@ Get-ChildItem (Join-Path (Split-Path $leonida) '*.old-*') -ErrorAction SilentlyC
 # (Other settings left over in this window go; where your files are stays.)
 $paths = 'LEONIDA_CONFIG', 'LEONIDA_GAME_DIR', 'LEONIDA_CACHE_DIR', 'LEONIDA_DATA_DIR'
 # Victoria (local): the button prompts' family the player set (LEONIDA_PROMPTS=xbox keeps the title's Xbox glyphs).
-$paths += 'LEONIDA_PROMPTS'
+$paths += 'LEONIDA_PROMPTS', 'LEONIDA_LOAD_DLLS', 'LEONIDA_LOAD_DLLS_DELAY_S', 'LEONIDA_GPU_TIMING', 'LEONIDA_UI_4K_LAYOUT'
 Get-ChildItem Env:LEONIDA_* | Where-Object { $_.Name -notin $paths } | ForEach-Object { Remove-Item "Env:$($_.Name)" }
 foreach ($k in $settings.Keys) { Set-Item "Env:$k" $settings[$k] }
 # Leonida: the keyboard-and-mouse and PlayStation button prompts. The title has only Xbox glyphs; the layer serves
