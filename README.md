@@ -1,6 +1,8 @@
 <p align="center">
   <img src="https://github.com/ponker/Victoria/raw/assets/victoria-logo.png" alt="Victoria" width="360">
-A performance fork of [Broadside-RT](https://github.com/Kemerd/Broadside-RT),
+
+  
+  A performance fork of [Broadside-RT](https://github.com/Kemerd/Broadside-RT),
 tuned for older, CPU-bound gaming PCs.
 </p>
 
