@@ -52,6 +52,12 @@ pub fn run(
     }
     // A title that relaunched itself: the old process must be gone first.
     leonida_hle::modules::lifecycle::wait_for_previous();
+    // Victoria (local): the console, for the loader's patches made while the image is mapped (before
+    // `leonida_hle::console::set` below): the 4K UI layout is Series X's alone (leonida-loader hooks.rs).
+    // SAFETY: set once, before the title or any thread of ours that reads the environment runs.
+    unsafe {
+        std::env::set_var("LEONIDA_RUN_CONSOLE", if matches!(console, Console::SeriesS) { "series-s" } else { "series-x" });
+    }
     let cfg = leonida_core::Config::load()?;
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let prepared = leonida_loader::prepare(&original)?;
