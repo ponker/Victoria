@@ -1,5 +1,5 @@
 @echo off
-rem Starts mandy (Leonida) on the game in D:\XBXD\GTA6. Extra switches (-SeriesS, -RayTracing, ...) go at the end of the powershell line, before %*.
+rem Starts Victoria on the game in D:\XBXD\GTA6. Extra switches (-SeriesS, -RayTracing, ...) go at the end of the powershell line, before %*.
 rem Before the game starts: every shader translated, and every pipeline the game has ever created built (-WarmAll),
 rem not only the ones earlier runs drew with. Ones already built are skipped, so after the first time it is quick.
 rem Xbox button glyphs in menus and prompts (also set as a user environment variable).
