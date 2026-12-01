@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/ponker/Victoria/assets/victoria-logo.png" alt="Victoria" width="360">
+  <img src="https://github.com/ponker/Victoria/raw/assets/victoria-logo.png" alt="Victoria" width="360">
 </p>
 
 # VIctory on NVIDIA
