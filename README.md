@@ -23,8 +23,10 @@ On a PC like this the graphics card is almost idle (about 3 ms of work per frame
 The frame rate is set by the CPU: one thread prepares every submission for the card,
 and the layer's write tracking costs a lot of CPU time. That is what these changes target.
 
+<p align="center">
 No game files are in this repository and none will be. Bring your own copy of the
 title you own.
+</p>
 
 ---
 
