@@ -10,19 +10,24 @@ tuned for older, CPU-bound gaming PCs.
 <p align="center">
   Broadside-RT runs any Xbox Series title's own executable natively on Windows and
 translates its graphics work with DirectX 12. Victoria keeps all of that and changes
-how the layer spends CPU time, measured on one mid-range PC that the upstream project
-did not test:
+how the layer spends CPU time. Test PCs:
 </p>
 
 <p align="center">
- RTX 2080 Ti 11 GB · Ryzen 7 5800XT (8 cores) · 32 GB DDR4 · Windows 11 23H2
+ <b>Main (benchmarks):</b> RTX 2080 Ti 11 GB · Ryzen 7 5800XT (8 cores) · 32 GB DDR4 · Windows 11 23H2
 · Series X profile · 2560×1440 · DLSS Performance
 </p>
 
 <p align="center">
-On a PC like this the graphics card is almost idle (about 3 ms of work per frame).
-The frame rate is set by the CPU: one thread prepares every submission for the card,
-and the layer's write tracking costs a lot of CPU time. That is what these changes target.
+ <b>Second (stability):</b> RTX 4080 SUPER 16 GB · Core i9-14900K · 64 GB DDR5-6000
+· Series X profile · 2560×1440
+</p>
+
+<p align="center">
+On a PC like the main one both sides are over budget: one CPU thread prepares every
+submission for the card (50–90 ms a frame, much of it the layer's write tracking), and
+the card itself is busy 50–90 ms a frame in the city. These changes cut the CPU side
+first; the card's side is being measured pipeline by pipeline.
 </p>
 
 <p align="center">
@@ -75,8 +80,10 @@ scene does not skew the comparison.
 rate is steadier; average fps is up about 13 %. Frame generation (DLSS FG) doubles
 what is shown on screen on top of these figures.
 
-**Honest limits:** this is one PC. Nothing here has been tested on AMD or Intel
-graphics, on the Series S profile, or on other CPUs. 30 fps rendered is not reached
+**Honest limits:** the figures above are from the main PC only. The second PC
+(RTX 4080 SUPER, i9-14900K) tests stability: on fix9 it crashed three times with
+"a host command list did not close (0x80070057)", and runs cleanly on fix12. Nothing
+here has been tested on AMD or Intel graphics or on the Series S profile. 30 fps rendered is not reached
 on this hardware yet; the remaining cost is CPU work in the translation layer, and
 that is what the next changes go after.
 
