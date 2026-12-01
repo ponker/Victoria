@@ -15,7 +15,7 @@ did not test:
 </p>
 
 <p align="center">
- **RTX 2080 Ti 11 GB** · Ryzen 7 5800XT (8 cores) · 32 GB DDR4 · Windows 11 23H2
+ RTX 2080 Ti 11 GB · Ryzen 7 5800XT (8 cores) · 32 GB DDR4 · Windows 11 23H2
 · Series X profile · 2560×1440 · DLSS Performance
 </p>
 
