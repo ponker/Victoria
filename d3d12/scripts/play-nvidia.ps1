@@ -499,6 +499,13 @@ if (-not $MotionBlur) {
     $mb = '51e19585b4753814,aaabcd7a8ec90db8,9f3ecb8d133084bf,2a00e6082220d9a5'
     $settings.LEONIDA_SKIP_PIPELINES = if ($settings.LEONIDA_SKIP_PIPELINES) { "$($settings.LEONIDA_SKIP_PIPELINES),$mb" } else { $mb }
 }
+# Victoria (local): more programs to leave out, from the window's environment (LEONIDA_EXTRA_SKIP_PIPELINES,
+# hashes separated by ,), added to the list above: to find which program a crash comes from.
+if ($env:LEONIDA_EXTRA_SKIP_PIPELINES) {
+    $extra = $env:LEONIDA_EXTRA_SKIP_PIPELINES.Trim().Trim(',')
+    $settings.LEONIDA_SKIP_PIPELINES = if ($settings.LEONIDA_SKIP_PIPELINES) { "$($settings.LEONIDA_SKIP_PIPELINES),$extra" } else { $extra }
+    Write-Host "Left out besides: $extra (LEONIDA_EXTRA_SKIP_PIPELINES)"
+}
 if ($Adapter) { $settings.LEONIDA_ADAPTER = $Adapter }
 if ($PSBoundParameters.ContainsKey('WindowsBarMB')) {
     $settings.LEONIDA_WINDOWS_BAR_MB = $WindowsBarMB.ToString([Globalization.CultureInfo]::InvariantCulture)
