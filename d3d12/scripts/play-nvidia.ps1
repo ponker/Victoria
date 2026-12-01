@@ -576,6 +576,13 @@ if (-not $MenuRestart) {
     foreach ($k in $More.Keys) { $chosenNow[$k] = '-More' }
 }
 $menuFile = Join-Path $root 'leonida-settings.txt'
+# Victoria (local): a PC with no F1 settings yet starts from Victoria's defaults (victoria-defaults.txt beside
+# this file's folder), as the F1 menu would have saved them; from then on the menu's own file is used and kept.
+$victoriaDefaults = Join-Path $root 'victoria-defaults.txt'
+if (-not $DryRun -and -not (Test-Path $menuFile) -and (Test-Path $victoriaDefaults)) {
+    Copy-Item -LiteralPath $victoriaDefaults -Destination $menuFile
+    Write-Host "F1 menu settings started from Victoria's defaults ($victoriaDefaults)"
+}
 $smooth = -not $NoSmoothMotion
 # The menu's console and Smooth Motion lines stand for $console and $smooth here.
 $fromLine = @{} + $settings

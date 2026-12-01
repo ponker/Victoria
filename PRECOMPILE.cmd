@@ -7,6 +7,7 @@ rem Add the same switches you start with (for example -SeriesS or -RayTracing): 
 echo.
 echo  Precompiling shaders and pipelines for Victoria (minutes the first time, seconds after) ...
 echo.
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\play-d3d12.ps1" -Game "D:\XBXD\GTA6" -WarmAll -PrecompileOnly %*
+call "%~dp0scripts\victoria-game.cmd" || (echo No game folder given.& pause & exit /b 1)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\play-d3d12.ps1" -Game "%GAME%" -WarmAll -PrecompileOnly %*
 echo.
 pause

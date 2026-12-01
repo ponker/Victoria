@@ -47,3 +47,4 @@ __pycache__/
 # Predictor profiles are fitted from the user's own texture pools.
 *.bcph
 *.bcph.stamp
+/game-folder.txt
