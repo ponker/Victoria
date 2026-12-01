@@ -3,10 +3,8 @@
 </p>
   
 <p align="center">
-  
-  A performance fork of [Broadside-RT](https://github.com/Kemerd/Broadside-RT),
+  A performance fork of <a href="https://github.com/Kemerd/Broadside-RT">Broadside-RT</a>
 tuned for older, CPU-bound gaming PCs.
-
 </p>
 
 <p align="center">
