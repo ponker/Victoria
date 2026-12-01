@@ -2,10 +2,10 @@
   <img src="https://github.com/ponker/Victoria/raw/assets/victoria-logo.png" alt="Victoria" width="360">
 </p>
 
-<p align="center">
+
   A performance fork of [Broadside-RT](https://github.com/Kemerd/Broadside-RT),
 tuned for older, CPU-bound gaming PCs.
-</p>
+
 
 <p align="center">
   VIctory-NVIDIA runs an Xbox Series title's own executable natively on Windows and
