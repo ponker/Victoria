@@ -48,7 +48,7 @@ pub fn asked_interval_ms() -> Option<f64> {
     let spec = std::env::var("VICTORY_FRAME_INTERVAL_MS").ok()?;
     let ms = parse_interval_ms(&spec);
     if ms.is_none() {
-        eprintln!("VIctory: VICTORY_FRAME_INTERVAL_MS={spec}: expected milliseconds from 0 (no wait) to 1000");
+        eprintln!("Victoria: VICTORY_FRAME_INTERVAL_MS={spec}: expected milliseconds from 0 (no wait) to 1000");
     }
     ms
 }
@@ -60,7 +60,7 @@ pub fn asked_interval_us() -> Option<u64> {
     let spec = std::env::var("VICTORY_FRAME_INTERVAL_US").ok()?;
     let us = parse_interval_us(&spec);
     if us.is_none() {
-        eprintln!("VIctory: VICTORY_FRAME_INTERVAL_US={spec}: expected microseconds from 1000 to 1000000");
+        eprintln!("Victoria: VICTORY_FRAME_INTERVAL_US={spec}: expected microseconds from 1000 to 1000000");
     }
     us
 }

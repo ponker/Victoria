@@ -644,7 +644,7 @@ pub fn run(
     let absent = absent_title_dlls(&imported, &mapped, &wanted);
     if !absent.is_empty() {
         let message = format!(
-            "{} not in {}, and neither the host nor VIctory provides {}: the package is \
+            "{} not in {}, and neither the host nor Victoria provides {}: the package is \
              incomplete; copy every file of the package next to the executable",
             absent.join(", "),
             title_dir.display(),
@@ -795,7 +795,7 @@ pub fn run(
     // would otherwise save no picture and say nothing.
     #[cfg(not(feature = "diagnostics"))]
     if std::env::var_os("VICTORY_CAPTURE").is_some() {
-        eprintln!("VIctory: VICTORY_CAPTURE is set, but this build has no diagnostics feature: nothing is captured");
+        eprintln!("Victoria: VICTORY_CAPTURE is set, but this build has no diagnostics feature: nothing is captured");
     }
     quiet_title_watchdog(image.base(), image.info().size_of_image as usize);
     let late = LateDlls {
@@ -934,7 +934,7 @@ fn watch(base: usize, size: usize) {
                 // SAFETY: four bytes inside the mapped image, checked above.
                 let value = unsafe { ((base + rva) as *const u32).read_volatile() };
                 if *seen != Some(value) {
-                    eprintln!("VIctory: title+{rva:#x} = {value:#x}");
+                    eprintln!("Victoria: title+{rva:#x} = {value:#x}");
                     *seen = Some(value);
                 }
             }
@@ -972,7 +972,7 @@ fn timers(base: usize, size: usize) {
                 })
                 .collect();
             eprintln!(
-                "VIctory: the title's timers at {} ms: frame_us {} limiter {} frames {}; timers (time ms, frames, step s, step ms): {}",
+                "Victoria: the title's timers at {} ms: frame_us {} limiter {} frames {}; timers (time ms, frames, step s, step ms): {}",
                 start.elapsed().as_millis(),
                 u32_at(FRAME_US),
                 u32_at(LIMITER_ON) & 0xff,
@@ -1006,11 +1006,11 @@ fn quiet_title_watchdog(base: usize, size: usize) {
     // SAFETY: inside the mapped image (checked above); code is readable.
     let found = unsafe { std::slice::from_raw_parts((base + TRAP) as *const u8, TRAP_BYTES.len()) };
     if found != TRAP_BYTES {
-        eprintln!("VIctory: the title's watchdog was not found where it is in the image this was made for: left alone");
+        eprintln!("Victoria: the title's watchdog was not found where it is in the image this was made for: left alone");
         return;
     }
     eprintln!(
-        "VIctory: the title's 30 s watchdog is told to quit, so a long stall is not ended as a crash at +0x23cf683 \
+        "Victoria: the title's 30 s watchdog is told to quit, so a long stall is not ended as a crash at +0x23cf683 \
          (VICTORY_TITLE_WATCHDOG=1: left alone)"
     );
     let flag = base + QUIT;
@@ -1023,7 +1023,7 @@ fn quiet_title_watchdog(base: usize, size: usize) {
         }
     });
     if let Err(error) = started {
-        eprintln!("VIctory: the title's watchdog could not be told to quit: {error}");
+        eprintln!("Victoria: the title's watchdog could not be told to quit: {error}");
     }
 }
 

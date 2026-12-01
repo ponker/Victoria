@@ -331,7 +331,7 @@ fn check_d3d12_beside() {
 #[command(
     name = "victory",
     version,
-    about = "Run an Xbox Series title natively on Windows"
+    about = "Victoria: run an Xbox Series title natively on Windows"
 )]
 struct Cli {
     #[command(subcommand)]
