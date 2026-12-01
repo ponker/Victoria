@@ -629,6 +629,72 @@ fn adapter_dir(root: &Path, adapter: &DXGI_ADAPTER_DESC1) -> PathBuf {
     ))
 }
 
+/// The folder this run keeps its library in: [`adapter_dir`], unless another
+/// folder of the same board ([`same_board`]) holds a saved library; then
+/// whichever of them was saved last.
+///
+/// A tool that renames the card for the title (answering `GetDesc1` with
+/// another device id) does so only once its hooks are in, and the library is
+/// opened early, so the device id this sees changes from run to run: an
+/// RTX 2080 Ti (2026-11-30) kept its library under
+/// `hardware-10de-1e07-150319da-a1` in one run and under
+/// `hardware-10de-2684-150319da-a1` in the next, and every change of folder
+/// made every pipeline again. The subsystem and revision are the board's and
+/// were the same in both. The host still refuses a library made on another
+/// card or driver ([`open`]), so a wrong pick costs pipelines made again,
+/// never a wrong one. `VICTORY_LIBRARY_SIBLING=0`: the device id's folder
+/// only, as before.
+fn settled_dir(root: &Path, adapter: &DXGI_ADAPTER_DESC1) -> PathBuf {
+    let exact = adapter_dir(root, adapter);
+    if !crate::toggled!("VICTORY_LIBRARY_SIBLING") {
+        return exact;
+    }
+    let chosen = saved_last_of_board(root, &exact);
+    match chosen {
+        Some(dir) if dir != exact => {
+            tracing::info!(
+                device_id_folder = %exact.display(),
+                kept = %dir.display(),
+                "host pipeline library: the same board's folder saved last is kept (VICTORY_LIBRARY_SIBLING=0: the device id's)"
+            );
+            dir
+        }
+        _ => exact,
+    }
+}
+
+/// Of the folders under `root/adapters` of the same board as `exact`
+/// (`exact` included), the one whose library was saved last; none when no
+/// such folder holds a library.
+fn saved_last_of_board(root: &Path, exact: &Path) -> Option<PathBuf> {
+    let name = exact.file_name().and_then(|n| n.to_str())?;
+    let saved = |dir: &Path| {
+        [LIBRARY_FILE, NEXT_FILE]
+            .iter()
+            .filter_map(|file| std::fs::metadata(dir.join(file)).and_then(|m| m.modified()).ok())
+            .max()
+    };
+    std::fs::read_dir(root.join("adapters"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|dir| dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| same_board(n, name)))
+        .filter_map(|dir| saved(&dir).map(|at| (at, dir)))
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, dir)| dir)
+}
+
+/// Whether two folder names [`adapter_dir`] made are of one board: the same
+/// kind, vendor, subsystem and revision, whatever the device id.
+fn same_board(a: &str, b: &str) -> bool {
+    fn parts(name: &str) -> Option<[&str; 4]> {
+        let p: Vec<&str> = name.split('-').collect();
+        (p.len() == 5).then(|| [p[0], p[1], p[3], p[4]])
+    }
+    matches!((parts(a), parts(b)), (Some(x), Some(y)) if x == y)
+}
+
 fn read_scoped(dir: &Path) -> std::io::Result<Option<Blob>> {
     let path = dir.join(LIBRARY_FILE);
     let next = dir.join(NEXT_FILE);
@@ -682,7 +748,7 @@ fn library() -> Option<&'static Library> {
             let device = &crate::host::host()?.device;
             let pipeline_device = device.cast::<ID3D12Device1>().ok()?;
             let (blob, cache, loaded_scoped) = library_dir().as_deref().map_or((Blob::None, None, false), |root| {
-                let scoped = device_adapter(device).map(|adapter| adapter_dir(root, &adapter));
+                let scoped = device_adapter(device).map(|adapter| settled_dir(root, &adapter));
                 if scoped.is_none() {
                     tracing::warn!("host adapter could not be identified; pipeline library writes are disabled");
                 }
@@ -1704,6 +1770,45 @@ pub(crate) fn note_used(key: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_board_under_two_device_ids_is_one_board() {
+        let real = "hardware-10de-1e07-150319da-a1";
+        let renamed = "hardware-10de-2684-150319da-a1";
+        assert!(same_board(real, renamed));
+        assert!(same_board(real, real));
+        assert!(!same_board(real, "hardware-10de-1e07-12345678-a1"), "another board");
+        assert!(!same_board(real, "hardware-10de-1e07-150319da-a2"), "another revision");
+        assert!(!same_board(real, "software-10de-1e07-150319da-a1"), "another kind");
+        assert!(!same_board(real, "hardware-1002-1e07-150319da-a1"), "another vendor");
+        assert!(!same_board(real, "not-a-folder"));
+    }
+
+    #[test]
+    fn the_board_folder_saved_last_is_kept() {
+        let root = tempfile::tempdir().unwrap();
+        let adapters = root.path().join("adapters");
+        let older = adapters.join("hardware-10de-1e07-150319da-a1");
+        let newer = adapters.join("hardware-10de-2684-150319da-a1");
+        let other = adapters.join("hardware-10de-1e07-99999999-a1");
+        for dir in [&older, &newer, &other] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let at = |secs| std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        let save = |dir: &Path, secs| {
+            let file = std::fs::File::create(dir.join(LIBRARY_FILE)).unwrap();
+            file.set_modified(at(secs)).unwrap();
+        };
+        save(&older, 1_000);
+        save(&newer, 2_000);
+        save(&other, 3_000);
+        assert_eq!(saved_last_of_board(root.path(), &older), Some(newer.clone()), "either id finds the newer");
+        assert_eq!(saved_last_of_board(root.path(), &newer), Some(newer.clone()));
+        save(&older, 4_000);
+        assert_eq!(saved_last_of_board(root.path(), &newer), Some(older.clone()), "and follows the last save");
+        let fresh = adapters.join("hardware-10de-1e07-0000aaaa-a1");
+        assert_eq!(saved_last_of_board(root.path(), &fresh), None, "a board with no library");
+    }
 
     /// A size the host cannot give is refused, not fatal; others are zeros.
     #[test]
