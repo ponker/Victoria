@@ -870,6 +870,7 @@ fn kernel_written(first: usize, last: usize) -> Option<Vec<(usize, u16)>> {
             slow(started.elapsed().as_micros() as u64);
             tally(0, 1);
             tally(1, ((last - first) * (PAGE >> 10)) as u64);
+            ask_ranges_note(first, last, started.elapsed().as_nanos() as u64, count);
         }
         let mut pages: Vec<(usize, u16)> = Vec::new();
         for &at in &found[..count] {
@@ -881,6 +882,56 @@ fn kernel_written(first: usize, last: usize) -> Option<Vec<(usize, u16)>> {
         }
         Some(pages)
     })
+}
+
+/// Diagnostics: kernel askings by the range asked (first page, past the last):
+/// their number, nanoseconds and 4 KiB pages found written. Said every 30 s as
+/// the ten ranges that took the most time, to see which memory the frame's
+/// askings go to.
+#[cfg(feature = "diagnostics")]
+static ASK_RANGES: Mutex<Option<std::collections::HashMap<(usize, usize), [u64; 3]>>> = Mutex::new(None);
+
+#[cfg(feature = "diagnostics")]
+fn ask_ranges_note(first: usize, last: usize, ns: u64, written: usize) {
+    static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    static SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut map = ASK_RANGES.lock().unwrap_or_else(|e| e.into_inner());
+    let e = map.get_or_insert_with(Default::default).entry((first, last)).or_insert([0; 3]);
+    e[0] += 1;
+    e[1] += ns;
+    e[2] += written as u64;
+    let now = EPOCH.get_or_init(std::time::Instant::now).elapsed().as_secs();
+    let said = SAID.load(Relaxed);
+    if now < said + 30 || SAID.compare_exchange(said, now, Relaxed, Relaxed).is_err() {
+        return;
+    }
+    let all = map.take().unwrap_or_default();
+    drop(map);
+    let total_ns: u64 = all.values().map(|v| v[1]).sum();
+    let total_n: u64 = all.values().map(|v| v[0]).sum();
+    let mut top: Vec<_> = all.into_iter().collect();
+    top.sort_by(|a, b| b.1[1].cmp(&a.1[1]));
+    let lines: Vec<String> = top
+        .iter()
+        .take(10)
+        .map(|((f, l), v)| {
+            format!(
+                "{:#x}+{} MB: {} askings, {:.1} ms, {} pages found written",
+                f * PAGE,
+                (l - f) * PAGE >> 20,
+                v[0],
+                v[1] as f64 / 1e6,
+                v[2]
+            )
+        })
+        .collect();
+    tracing::info!(
+        "kernel askings by range in the last 30 s: {total_n} askings, {:.1} ms in all over {} ranges; the ten that took longest: {}",
+        total_ns as f64 / 1e6,
+        top.len(),
+        lines.join(" | ")
+    );
 }
 
 /// Ranges of one submission closer than this are asked about together:
@@ -1174,6 +1225,11 @@ pub(crate) fn ask_once(ranges: &[(usize, usize)]) {
     }
     pieces.sort_unstable();
     pieces.dedup();
+    // The same gap the asking ahead joins over (`VICTORY_AHEAD_GAP_KB`; 8 MB
+    // unless given): this, the submission's one asking, used the constant
+    // alone, so the switch did nothing here (a run with it at 64 MB on an RTX
+    // 2080 Ti PC, 2026-12-01: its log line never came, the asking unchanged).
+    let gap = ahead_gap();
     let mut runs = Vec::new();
     let mut i = 0;
     while i < pieces.len() {
@@ -1181,7 +1237,7 @@ pub(crate) fn ask_once(ranges: &[(usize, usize)]) {
         let mut last = pieces[i].1;
         let mut k = i + 1;
         while k < pieces.len()
-            && pieces[k].0 <= last + AHEAD_GAP
+            && pieces[k].0 <= last + gap
             && last.max(pieces[k].1) - first <= AHEAD_MAX
         {
             last = last.max(pieces[k].1);

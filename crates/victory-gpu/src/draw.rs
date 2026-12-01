@@ -956,12 +956,96 @@ struct HeapRanges<T> {
     index: Vec<u32>,
     /// Tightly packed `(slot, (T, from, to))` for active slots only.
     dense: Vec<(u32, (T, u64, u64))>,
+    /// Per owner (host copy), the span its slots' ranges cover, kept as slots
+    /// change ([`index_heap_spans`]); empty when that is off.
+    owners: crate::host::ByCopy<OwnerSpan>,
+    /// Per slot, its place in its owner's [`OwnerSpan::slots`].
+    at_owner: Vec<u32>,
 }
 
 impl<T> Default for HeapRanges<T> {
     fn default() -> Self {
-        Self { index: Vec::new(), dense: Vec::new() }
+        Self { index: Vec::new(), dense: Vec::new(), owners: Default::default(), at_owner: Vec::new() }
     }
+}
+
+/// What a heap slot's range belongs to, for [`HeapRanges`]' spans by owner.
+trait SpanOwner {
+    /// The same for every range of one owner.
+    fn owner_key(&self) -> usize;
+}
+
+impl<U> SpanOwner for std::sync::Arc<U> {
+    fn owner_key(&self) -> usize {
+        std::sync::Arc::as_ptr(self) as *const () as usize
+    }
+}
+
+impl SpanOwner for () {
+    fn owner_key(&self) -> usize {
+        0
+    }
+}
+
+impl SpanOwner for bool {
+    fn owner_key(&self) -> usize {
+        usize::from(*self)
+    }
+}
+
+/// The span the ranges of one owner's slots cover, and how many of them reach
+/// each end: losing the last range at an end marks it to be measured again
+/// from its own slots alone ([`HeapRanges::owner_spans`]), not the heap's.
+/// (After ProjectLeonida/mandy d367675c7, "index heap buffer spans as slots
+/// change", fitted to this tree's slot store.)
+#[derive(Default)]
+struct OwnerSpan {
+    slots: Vec<u32>,
+    from: u64,
+    to: u64,
+    at_from: u32,
+    at_to: u32,
+    dirty: bool,
+}
+
+impl OwnerSpan {
+    fn include(&mut self, from: u64, to: u64) {
+        if self.dirty {
+            return;
+        }
+        if self.slots.len() == 1 {
+            (self.from, self.to, self.at_from, self.at_to) = (from, to, 1, 1);
+            return;
+        }
+        if from < self.from {
+            (self.from, self.at_from) = (from, 0);
+        }
+        if to > self.to {
+            (self.to, self.at_to) = (to, 0);
+        }
+        self.at_from += u32::from(from == self.from);
+        self.at_to += u32::from(to == self.to);
+    }
+
+    fn exclude(&mut self, from: u64, to: u64) {
+        if self.dirty {
+            return;
+        }
+        self.at_from -= u32::from(from == self.from);
+        self.at_to -= u32::from(to == self.to);
+        self.dirty = self.at_from == 0 || self.at_to == 0;
+    }
+}
+
+/// Whether the heap's buffer spans are kept by host copy as slots change,
+/// instead of every view hashed into a table of copies at every pass
+/// (`VICTORY_INDEX_HEAP_SPANS=0`: hashed every pass, as before). The heap pass
+/// took 5.6 to 9 ms a frame on an RTX 2080 Ti / Ryzen 7 5800XT PC
+/// (2026-12-01); ProjectLeonida/mandy measured 1.6 ms off the frame standing
+/// (RTX 4060 Ti) and about 5 walking (RX 6800) with its version of this.
+fn index_heap_spans() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_INDEX_HEAP_SPANS").is_none_or(|v| v != "0"))
 }
 
 /// Descriptor-derived references belong to the heap that produced them.
@@ -974,10 +1058,45 @@ pub(crate) struct BufferSweep {
     last_spans: usize,
 }
 
-impl<T> HeapRanges<T> {
+impl<T: SpanOwner> HeapRanges<T> {
     fn clear(&mut self) {
         self.index.fill(u32::MAX);
         self.dense.clear();
+        self.owners.clear();
+    }
+
+    /// Slot `slot`, whose range is `(key, from, to)`, joins its owner's span.
+    fn join(&mut self, slot: u32, key: usize, from: u64, to: u64) {
+        if !index_heap_spans() {
+            return;
+        }
+        let owner = self.owners.entry(key).or_default();
+        if self.at_owner.len() <= slot as usize {
+            self.at_owner.resize(slot as usize + 1, 0);
+        }
+        self.at_owner[slot as usize] = owner.slots.len() as u32;
+        owner.slots.push(slot);
+        owner.include(from, to);
+    }
+
+    /// Slot `slot`, whose range was `(key, from, to)`, leaves its owner's span.
+    fn leave(&mut self, slot: u32, key: usize, from: u64, to: u64) {
+        if !index_heap_spans() {
+            return;
+        }
+        let Some(owner) = self.owners.get_mut(&key) else {
+            return;
+        };
+        let at = self.at_owner[slot as usize] as usize;
+        owner.slots.swap_remove(at);
+        if let Some(&moved) = owner.slots.get(at) {
+            self.at_owner[moved as usize] = at as u32;
+        }
+        if owner.slots.is_empty() {
+            self.owners.remove(&key);
+        } else {
+            owner.exclude(from, to);
+        }
     }
 
     fn remove(&mut self, slot: usize) {
@@ -990,10 +1109,11 @@ impl<T> HeapRanges<T> {
         }
         self.index[slot] = u32::MAX;
         let idx = idx as usize;
-        self.dense.swap_remove(idx);
+        let (_, (old, from, to)) = self.dense.swap_remove(idx);
         if let Some((moved_slot, _)) = self.dense.get(idx) {
             self.index[*moved_slot as usize] = idx as u32;
         }
+        self.leave(slot as u32, old.owner_key(), from, to);
     }
 
     fn set(&mut self, slot: u32, range: Option<(T, u64, u64)>) {
@@ -1005,13 +1125,40 @@ impl<T> HeapRanges<T> {
         if slot_idx >= self.index.len() {
             self.index.resize(slot_idx + 1, u32::MAX);
         }
+        let (key, from, to) = (range.0.owner_key(), range.1, range.2);
         let idx = self.index[slot_idx];
         if idx == u32::MAX {
             self.index[slot_idx] = self.dense.len() as u32;
             self.dense.push((slot, range));
+            self.join(slot, key, from, to);
         } else {
+            let (old_key, old_from, old_to) = {
+                let old = &self.dense[idx as usize].1;
+                (old.0.owner_key(), old.1, old.2)
+            };
             self.dense[idx as usize].1 = range;
+            if (old_key, old_from, old_to) != (key, from, to) {
+                self.leave(slot, old_key, old_from, old_to);
+                self.join(slot, key, from, to);
+            }
         }
+    }
+
+    /// Per owner, one of its ranges' owner (the same for all of them) and the
+    /// span they cover, those marked by [`OwnerSpan::exclude`] measured again
+    /// from their own slots. Only with [`index_heap_spans`].
+    fn owner_spans(&mut self) -> impl Iterator<Item = (&T, u64, u64)> {
+        for owner in self.owners.values_mut().filter(|o| o.dirty) {
+            let ranges = owner.slots.iter().map(|&slot| &self.dense[self.index[slot as usize] as usize].1);
+            let (from, to) = ranges.fold((u64::MAX, 0), |(f, t), r| (f.min(r.1), t.max(r.2)));
+            let at_from = owner.slots.iter().filter(|&&s| self.dense[self.index[s as usize] as usize].1.1 == from).count();
+            let at_to = owner.slots.iter().filter(|&&s| self.dense[self.index[s as usize] as usize].1.2 == to).count();
+            (owner.from, owner.to, owner.at_from, owner.at_to, owner.dirty) = (from, to, at_from as u32, at_to as u32, false);
+        }
+        self.owners.values().map(|owner| {
+            let first = owner.slots[0];
+            (&self.dense[self.index[first as usize] as usize].1.0, owner.from, owner.to)
+        })
     }
 
     /// Forgets the slots of one of `parts` parts
@@ -1040,6 +1187,54 @@ impl<T> HeapRanges<T> {
         // (`dense` is in no order once a slot was removed.)
         slots.sort_unstable();
         slots
+    }
+}
+
+#[cfg(test)]
+mod heap_span_index_tests {
+    use super::{HEAP_ROUND, HeapRanges, SpanOwner};
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    /// The spans by owner, rebuilt from every range as the pass did before.
+    fn rebuilt(ranges: &HeapRanges<Arc<u32>>) -> BTreeMap<usize, (u64, u64)> {
+        let mut out = BTreeMap::new();
+        for (owner, from, to) in ranges.ranges() {
+            let e = out.entry(owner.owner_key()).or_insert((*from, *to));
+            e.0 = e.0.min(*from);
+            e.1 = e.1.max(*to);
+        }
+        out
+    }
+
+    /// Whatever slots are set, changed, removed, forgotten by part or cleared,
+    /// the spans kept by owner are the ones a rebuild from every range finds.
+    #[test]
+    fn kept_spans_match_a_rebuild_after_every_change() {
+        let owners: Vec<Arc<u32>> = (0..6).map(Arc::new).collect();
+        let mut ranges: HeapRanges<Arc<u32>> = HeapRanges::default();
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = |n: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        for step in 0..20_000 {
+            match next(100) {
+                0 => ranges.clear(),
+                1..=4 => ranges.forget_part(next(HEAP_ROUND) as u32, HEAP_ROUND as u32),
+                5..=24 => ranges.set(next(400) as u32, None),
+                _ => {
+                    let owner = owners[next(owners.len() as u64) as usize].clone();
+                    // Few distinct ends, so ends are often shared and often lost.
+                    let from = next(8) * 64;
+                    let to = from + 64 + next(8) * 64;
+                    ranges.set(next(400) as u32, Some((owner, from, to)));
+                }
+            }
+            let kept: BTreeMap<usize, (u64, u64)> =
+                ranges.owner_spans().map(|(owner, from, to)| (owner.owner_key(), (from, to))).collect();
+            assert_eq!(kept, rebuilt(&ranges), "step {step}");
+        }
     }
 }
 
@@ -1959,15 +2154,24 @@ fn heap_buffer_pass(heap: &crate::descriptor::Heap, host: &crate::descriptor::ho
     let mut spans: crate::host::ByCopy<(std::sync::Arc<crate::shadow::Shadow>, u64, u64)> =
         std::collections::HashMap::with_capacity_and_hasher(*last_spans, Default::default());
     let mut views = 0u32;
-    for (shadow, from, to) in ranges.ranges() {
-        views += 1;
-        let key = std::sync::Arc::as_ptr(shadow) as usize;
-        let span = spans.entry(key).or_insert_with(|| {
+    if index_heap_spans() {
+        // Kept as the slots changed: one entry a copy, not one a view.
+        views = ranges.dense.len() as u32;
+        for (shadow, from, to) in ranges.owner_spans() {
             crate::shadow::heap_used(shadow);
-            (shadow.clone(), *from, *to)
-        });
-        span.1 = span.1.min(*from);
-        span.2 = span.2.max(*to);
+            spans.insert(std::sync::Arc::as_ptr(shadow) as usize, (shadow.clone(), from, to));
+        }
+    } else {
+        for (shadow, from, to) in ranges.ranges() {
+            views += 1;
+            let key = std::sync::Arc::as_ptr(shadow) as usize;
+            let span = spans.entry(key).or_insert_with(|| {
+                crate::shadow::heap_used(shadow);
+                (shadow.clone(), *from, *to)
+            });
+            span.1 = span.1.min(*from);
+            span.2 = span.2.max(*to);
+        }
     }
     let copies = spans.len();
     *last_spans = copies;
