@@ -112,6 +112,8 @@ const OUTPUT_ROW: usize = 0x615c100;
 /// `mov ecx, 0x4000000`: the bytes reserved for the scanout buffers off Series S (Series S takes another
 /// immediate, by the `cmovne` after it).
 const SCANOUT_RESERVATION: usize = 0x247ad4a;
+/// `mov eax, 0x5200000` just before it: the Series S figure the `cmovne` picks there.
+const SERIES_S_RESERVATION: usize = 0x247ad45;
 /// `vmovsd xmm1, [rip + disp32]`: the Settings screen's viewport, read from a 3840x2160 pair of its own in `.data`.
 const SETTINGS_VIEWPORT: usize = 0x58048d4;
 
@@ -199,6 +201,16 @@ fn output_patches(width: u32, height: u32) -> Vec<OwnedPatch> {
             } else {
                 scanout_pool_bytes(width, height)
             }),
+        },
+        // Victoria (local): Series S's reservation, picked by the `cmovne` after the Series X one. Series S
+        // lays its UI out at 4K as the preset has it: two 3840x2160 surfaces and two output targets (82 MiB at
+        // 1920x1080, its own figure), 94 MiB at 2560x1440. Left at 82 MiB, a 1440p output on Series S stopped
+        // at the allocator's assert (int3 at 0x56a2afd) a second after the start (2026-12-01, twice).
+        OwnedPatch {
+            what: "output: the Series S reservation",
+            rva: SERIES_S_RESERVATION,
+            expect: [&[0xB8][..], &(scanout_pool_bytes(3840, 2160) + scanout_pool_bytes(1920, 1080)).to_le_bytes()].concat(),
+            new: [&[0xB8][..], &(scanout_pool_bytes(3840, 2160) + scanout_pool_bytes(width, height)).to_le_bytes()].concat(),
         },
     ];
     if layout {
@@ -636,20 +648,23 @@ mod tests {
         };
         // 3440x1440 keeps the title's own layout: the viewport points at the mode row.
         let p = output_patches(3440, 1440);
-        assert_eq!(p.len(), 3);
+        assert_eq!(p.len(), 4);
         // The viewport's load reads the mode row: its displacement from the next instruction.
-        assert_eq!(p[2].new, [0xC5, 0xFB, 0x10, 0x0D, 0x24, 0x78, 0x95, 0x00]);
+        assert_eq!(p[3].new, [0xC5, 0xFB, 0x10, 0x0D, 0x24, 0x78, 0x95, 0x00]);
         assert_eq!(0x58048d4 + 8 + 0x957824, 0x615c100);
         // 2560x1440: the 4K UI layout (LEONIDA_UI_4K_LAYOUT, on when unset).
         let p = output_patches(2560, 1440);
-        assert_eq!(p.len(), 4);
+        assert_eq!(p.len(), 5);
+        // Series S: its own 82 MiB to 94 MiB.
+        assert_eq!(p[2].expect, [0xB8, 0, 0, 0x20, 0x05]);
+        assert_eq!(p[2].new, [0xB8, 0, 0, 0xE0, 0x05]);
         assert_eq!((p[0].rva, pair(&p[0].expect), pair(&p[0].new)), (0x615c100, (3840, 2160), (2560, 1440)));
         // mov ecx, imm32: the title's own 0x4000000 before; after, two 4K UI surfaces and two 1440p
         // targets: 0x4000000 + 0x1E00000 (94 MiB, Victoria's earlier build's figure).
         assert_eq!(p[1].expect, [0xB9, 0, 0, 0, 0x04]);
         assert_eq!(p[1].new, [0xB9, 0, 0, 0xE0, 0x05]);
         // The site jumps to the cave, and the cave's last jump lands right after the site.
-        let (cave, site) = (&p[2], &p[3]);
+        let (cave, site) = (&p[3], &p[4]);
         assert_eq!((cave.rva, site.rva), (0x55ff285, 0x1d70b98));
         let rel = |b: &[u8]| i64::from(i32::from_le_bytes(b.try_into().unwrap()));
         assert_eq!(site.new[0], 0xE9);

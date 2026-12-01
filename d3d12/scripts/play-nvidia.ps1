@@ -877,7 +877,8 @@ if (-not $NoPrecompile) {
         }
         $pipelineDir = if ($cacheRoot) { Join-Path $cacheRoot 'pipelines' } else { $null }
         $dxNoted = if ($pipelineDir) { Join-Path $pipelineDir 'driver-cache-files.txt' } else { $null }
-        $warmArgs = if ($WarmAll) { @('warm') } else { @('warm', '--used') }
+        # A list even with one word: PowerShell unrolled @('warm') to a string and splatted its letters ('w').
+        $warmArgs = @(if ($WarmAll) { 'warm' } else { 'warm', '--used' })
         $gone = @()
         if ($dxNoted -and (Test-Path $dxNoted)) {
             # Lines are "<file>" (older launchers) or "<file> <bytes>".
