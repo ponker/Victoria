@@ -1208,7 +1208,10 @@ pub(crate) fn ask_once(ranges: &[(usize, usize)]) {
     j.ahead = ahead;
 }
 
-/// `VICTORY_ASK_FIRST=1` (off by default; with [`once`]): a submission's one
+/// `VICTORY_ASK_FIRST` (on by default in this fork; `0`: off, as upstream;
+/// with [`once`]. On an RTX 2080 Ti / Ryzen 7 5800XT, with `VICTORY_OFF_LINE`
+/// and `VICTORY_SUBMIT_SPLIT`, preparing at the same load went from 63.5 to
+/// 55.9 ms a frame and frames over 100 ms from 28 % to 12 %): a submission's one
 /// asking is begun as soon as the submission has the lock, on a thread kept
 /// for it ([`ask_first`]), beside the planning of the steps done on the card
 /// and the look at the flights in the air; the submission waits for it where
@@ -1230,7 +1233,7 @@ pub(crate) fn ask_once(ranges: &[(usize, usize)]) {
 /// asked there.
 pub(crate) fn first() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| once() && std::env::var_os("VICTORY_ASK_FIRST").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| once() && std::env::var_os("VICTORY_ASK_FIRST").is_none_or(|v| v != "0"))
 }
 
 /// A submission's one asking, begun by [`ask_first`]: whether it is made.

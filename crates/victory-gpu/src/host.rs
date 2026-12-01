@@ -5200,9 +5200,9 @@ struct Sent {
 
 /// Whether the descriptor slots a published submission's steps on the card
 /// fill ([`card_steps::Slots`]) are written by [`sender`], not by the line's
-/// thread (opt-in with `VICTORY_OFF_LINE=1`, and only with [`split_send`];
-/// unset: written on the line's thread, exactly as before; `VICTORY_AB` can
-/// switch it in diagnostics builds).
+/// thread (on by default in this fork, and only with [`split_send`];
+/// `VICTORY_OFF_LINE=0`: written on the line's thread, exactly as upstream;
+/// `VICTORY_AB` can switch it in diagnostics builds).
 ///
 /// Ported from Biskwit/VIctory-reloaded (commit 821867c, "perf(host): the
 /// card steps' slots and list closes off the line", GPL-3.0-or-later), where
@@ -5235,12 +5235,12 @@ struct Sent {
 ///   sender, or the later one by the line's thread once every published
 ///   one was sent ([`wait_sent`]).
 pub(crate) fn off_line() -> bool {
-    crate::asked_for!("VICTORY_OFF_LINE") && split_send()
+    crate::toggled!("VICTORY_OFF_LINE") && split_send()
 }
 
 /// Whether a submission's preparing and its sending are done by two threads
-/// in a row (opt-in with `VICTORY_SUBMIT_SPLIT=1`; unset or anything else:
-/// one thread does both, exactly as before): the line's thread prepares the
+/// in a row (on by default in this fork; `VICTORY_SUBMIT_SPLIT=0`: one thread
+/// does both, exactly as upstream): the line's thread prepares the
 /// next submission while [`sender`] sends this one. Only with the relay's
 /// second stage, its fetches on the copy queue and the sends taken at
 /// preparing (`relay_exact`, `relay_copy` = `VICTORY_RELAY_COPY=1`,
@@ -5308,7 +5308,7 @@ fn split_send() -> bool {
     // The copy queue is asked for last: only a run with the switch on makes
     // it here, before the first submission is published, and the answer
     // stays (the thread that lands flights takes the same one).
-    crate::asked_for!("VICTORY_SUBMIT_SPLIT")
+    crate::toggled!("VICTORY_SUBMIT_SPLIT")
         && relay_exact()
         && relay_copy()
         && send::own()
