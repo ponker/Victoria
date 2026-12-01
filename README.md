@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  **A performance fork of https://github.com/trustno1-coder/VIctory-NVIDIA,
-tuned for older, CPU-bound gaming PCs.**
+  A performance fork of https://github.com/trustno1-coder/VIctory-NVIDIA,
+tuned for older, CPU-bound gaming PCs.
 </p>
 
 VIctory-NVIDIA runs an Xbox Series title's own executable natively on Windows and
