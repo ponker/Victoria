@@ -13682,9 +13682,9 @@ impl Meter {
         // LOCAL (11/26): with frame generation, the frames shown too.
         let shown = crate::fg::shown_per_frame();
         let text = if shown > 1 {
-            format!(" | Leonida {fps:.0} fps (frame gen {:.0} fps) {ms:.1} ms/frame {draws:.0} draws/frame", fps * f64::from(shown))
+            format!(" | Victoria {fps:.0} fps (frame gen {:.0} fps) {ms:.1} ms/frame {draws:.0} draws/frame", fps * f64::from(shown))
         } else {
-            format!(" | Leonida {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame")
+            format!(" | Victoria {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame")
         };
         let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
         text.push(0);
@@ -14857,7 +14857,7 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
-            w!("Leonida"),
+            w!("Victoria"),
             WS_OVERLAPPEDWINDOW | WS_VISIBLE,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
