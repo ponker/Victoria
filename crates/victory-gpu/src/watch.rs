@@ -3438,7 +3438,7 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
             && to != block
         {
             let soft = get_soft(&mut soft_cache, first, last);
-            protect(&mut g, from, to, soft);
+            g = protect_released(g, from, to, soft);
             run = None;
             // Faults of the title's wait for the lock: each block is done on
             // its own, and looked at anew below.
@@ -3482,7 +3482,7 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
     }
     if let Some((from, to)) = run {
         let soft = get_soft(&mut soft_cache, first, last);
-        protect(&mut g, from, to, soft);
+        g = protect_released(g, from, to, soft);
     }
     drop(g);
     #[cfg(feature = "diagnostics")]
@@ -3545,6 +3545,180 @@ fn protect(g: &mut Guards, from: usize, to: usize, soft: &[(usize, usize)]) {
     crate::faultbook::note(crate::faultbook::What::Taken, from, to, 0);
     protect_here(g, from, to, soft);
     cover(g, from, to);
+}
+
+/// Blocks whose protection [`protect_released`] is changing with the guards'
+/// lock let go: read-only (or about to be) by our hand, with the guards'
+/// notes not yet saying so. A write fault that goes the locked way waits for
+/// the bit to clear before it looks at the notes (`on_write`).
+static GUARDING: Bits = Bits::new();
+
+/// Whether [`guard`] makes its runs of blocks read-only with the guards' lock
+/// let go (`VICTORY_GUARD_UNLOCKED_PROTECT=0`: under the lock, as before).
+///
+/// Why: a change of protection took about 90 microseconds on an RTX 2080 Ti /
+/// Ryzen 7 5800XT PC with some 190,000 regions in the address space, and it was
+/// made under the one guards' lock, which the submitting thread, the threads
+/// refreshing beside it and the heaps' thread all wait for: 28.7 ms a frame of
+/// waits for that lock, all threads, and about a third of the submitting
+/// thread's time in `Host::submit` waiting (2026-11-30, a CPU profile and a
+/// diagnostics run).
+fn guard_unlocked_protect() -> bool {
+    crate::toggled!("VICTORY_GUARD_UNLOCKED_PROTECT")
+}
+
+/// Since the last line: runs of blocks [`protect_released`] made read-only
+/// with the lock let go, and those it left to the locked way (other views,
+/// a mapping being changed, soft views); and the blocks of the first.
+static RELEASED: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+/// [`RELEASED`] counted, and said in the log once a minute.
+fn released_tally(unlocked: bool, blocks: usize) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if unlocked {
+        RELEASED[0].fetch_add(1, Relaxed);
+        RELEASED[2].fetch_add(blocks as u64, Relaxed);
+    } else {
+        RELEASED[1].fetch_add(1, Relaxed);
+    }
+    static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    static SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = EPOCH.get_or_init(std::time::Instant::now).elapsed().as_secs();
+    let said = SAID.load(Relaxed);
+    if now >= said + 60 && SAID.compare_exchange(said, now, Relaxed, Relaxed).is_ok() {
+        let [free, locked, blocks] = std::array::from_fn(|i| RELEASED[i].swap(0, Relaxed));
+        tracing::info!(
+            "guards made read-only with the lock let go in the last minute (VICTORY_GUARD_UNLOCKED_PROTECT): {free} runs, \
+             {blocks} blocks; {locked} runs the locked way (other views of their pages, a mapping being changed, soft views)"
+        );
+    }
+}
+
+/// Until no guard is changing block `block`'s protection with the lock let go
+/// ([`GUARDING`]): spun briefly, then yielded, 50 ms at most (a change of
+/// protection takes well under a millisecond; past that the fault goes on as
+/// it always did).
+fn wait_guarding(block: usize) {
+    if !GUARDING.any(block, block + 1) {
+        return;
+    }
+    for _ in 0..256 {
+        std::hint::spin_loop();
+        if !GUARDING.any(block, block + 1) {
+            return;
+        }
+    }
+    let began = std::time::Instant::now();
+    while GUARDING.any(block, block + 1) && began.elapsed() < std::time::Duration::from_millis(50) {
+        std::thread::yield_now();
+    }
+}
+
+/// Whether block `block` is read-only now, by Windows' own word.
+fn read_only_now(block: usize) -> bool {
+    use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, PAGE_READONLY, VirtualQuery};
+    // SAFETY: plain data filled in by the query.
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid out pointer of the right size.
+    let n = unsafe { VirtualQuery((block * BLOCK) as *const _, &mut info, size_of_val(&info)) };
+    n != 0 && info.Protect == PAGE_READONLY
+}
+
+/// [`protect`] of blocks `[from, to)` of a [`guard`], the change of protection
+/// made with the guards' lock let go ([`guard_unlocked_protect`]); the lock is
+/// handed back taken anew. The caller holds the range (`Asking`), so no other
+/// guard takes these blocks meanwhile; what can come between is a write fault,
+/// our own bytes put in beside the guard, and a guard of another view of the
+/// same pages ([`protect_alias`], which may protect one of these blocks too:
+/// the same protection, and its notes the same as ours).
+///
+/// Nothing is missed:
+/// - [`PROTECTED`] is set before the protection, as [`protect_here`] does, so
+///   a fault on the block is taken as ours; [`GUARDING`] says the notes are
+///   behind, and the locked way of a fault waits for it.
+/// - The notes are made under the lock again, after [`settle`] (`guards`):
+///   a block a fault is still opening ([`OPENING`]) is noted as before, and
+///   its settling takes the notes back; [`BESIDE`] set says written to every
+///   asking, whatever the notes say. A block a fault opened and that was
+///   settled in between is writable again and was not in the notes then, so
+///   `settle` left its [`PROTECTED`] bit: Windows is asked, and a block that
+///   is not read-only is left out of the notes, its bit cleared, and guarded
+///   by the next asking.
+/// - Anything unusual (soft views in the range, a protection Windows refuses
+///   or that was not ours) goes the way it always went, under the lock.
+fn protect_released(
+    mut g: std::sync::MutexGuard<'static, Guards>,
+    from: usize,
+    to: usize,
+    soft: &[(usize, usize)],
+) -> std::sync::MutexGuard<'static, Guards> {
+    use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+    let any_soft = soft.iter().any(|&(at, n)| at < to * BLOCK && at + n > from * BLOCK);
+    if from >= to || any_soft || !guard_unlocked_protect() {
+        protect(&mut g, from, to, soft);
+        return g;
+    }
+    // Pages the title shows at other addresses too are clean only with every
+    // view of them read-only ([`cover`]), and a guard of another view takes
+    // the same notes (the range held is one view's addresses, not the
+    // page's): those go the locked way. So does a range while the runtime
+    // may change a mapping (a view mapped in between would not be covered);
+    // held until the notes are made.
+    let Some(_reading) = title_memory_reading_now() else {
+        released_tally(false, 0);
+        protect(&mut g, from, to, soft);
+        return g;
+    };
+    if !elsewhere(from * BLOCK, (to - from) * BLOCK).is_empty() || ALIASED.any(from, to) {
+        released_tally(false, 0);
+        protect(&mut g, from, to, soft);
+        return g;
+    }
+    released_tally(true, to - from);
+    #[cfg(feature = "diagnostics")]
+    crate::faultbook::note(crate::faultbook::What::Taken, from, to, 0);
+    for block in from..to {
+        GUARDING.set(block);
+        PROTECTED.set(block);
+    }
+    drop(g);
+    let mut old = 0;
+    #[cfg(feature = "diagnostics")]
+    let started = std::time::Instant::now();
+    // SAFETY: title view memory a guard holds the range of; only its
+    // protection changes.
+    let mut done =
+        unsafe { VirtualProtect((from * BLOCK) as *const _, (to - from) * BLOCK, PAGE_READONLY, &mut old) } != 0;
+    if done && !matches!(old, PAGE_READWRITE | PAGE_READONLY) {
+        // Not ours to guard: as it was, and the locked way decides below.
+        // SAFETY: as above.
+        unsafe { VirtualProtect((from * BLOCK) as *const _, (to - from) * BLOCK, old, &mut old) };
+        done = false;
+    }
+    #[cfg(feature = "diagnostics")]
+    {
+        tally(5, (to - from) as u64);
+        tally(8, started.elapsed().as_nanos() as u64);
+    }
+    let mut g = guards_timed();
+    if done {
+        for block in from..to {
+            if BESIDE.any(block, block + 1) && !OPENING.any(block, block + 1) && !read_only_now(block) {
+                // Opened by a fault and settled while the lock was let go.
+                PROTECTED.clear(block);
+                continue;
+            }
+            g.protected.insert(block);
+            g.clean.insert(block);
+        }
+        cover(&mut g, from, to);
+    } else {
+        protect(&mut g, from, to, soft);
+    }
+    for block in from..to {
+        GUARDING.clear(block);
+    }
+    g
 }
 
 /// Views of one page past which its views are not guarded together.
@@ -4755,6 +4929,11 @@ pub(crate) fn install() {
         // again since that (then it is ours again, not read-only for some
         // other reason).
         for n in 0..3 {
+            // A guard is making this block read-only with the guards' lock let
+            // go (`protect_released`): its notes say so once it has the lock
+            // again, and `open` below finds nothing to open before that.
+            // Waited for without the lock, which that guard needs.
+            wait_guarding(block);
             // Guarded no more: opened, and settled, since this thread
             // faulted. The write is made again, once, before Windows is
             // asked.
