@@ -1571,6 +1571,7 @@ fn say_separation_switches() {
         "VICTORY_SEND_BAR",
         "VICTORY_WC_BAR",
         "VICTORY_WC_NO_BACK",
+        "VICTORY_WC_SUBRANGE_NO_BACK",
         "VICTORY_INPLACE",
         "VICTORY_INPLACE_MB",
         "VICTORY_INPLACE_PROBE",
@@ -16302,12 +16303,14 @@ impl Meter {
         {
             let [passes, pieces, compares] = [0, 1, 2].map(|i| CARD_PASSES[i].swap(0, Ordering::Relaxed) as f64 / frames);
             let wc_left = crate::shadow::WC_LEFT.swap(0, Ordering::Relaxed) as f64 / 1e6 / frames;
+            let wc_sub_left = crate::shadow::WC_SUB_LEFT.swap(0, Ordering::Relaxed) as f64 / 1e6 / frames;
             let gpu_ro_left = crate::shadow::GPU_RO_LEFT.swap(0, Ordering::Relaxed) as f64 / 1e6 / frames;
             if passes + compares + wc_left + gpu_ro_left > 0.0 {
                 tracing::info!(
                     "our passes over copies in the card's memory per frame: {passes:.0} hash passes over {pieces:.0} pieces after \
                      ranges were sent up (VICTORY_CARD_REHASH_RUNS=1 joins them: now {}), {compares:.0} compare passes; \
-                     {wc_left:.1} MB declared written in write-combined memory left on the card (VICTORY_WC_NO_BACK); \
+                     {wc_left:.1} MB declared written in write-combined memory left on the card (VICTORY_WC_NO_BACK), \
+                     {wc_sub_left:.1} MB of it in copies only partly write-combined (VICTORY_WC_SUBRANGE_NO_BACK); \
                      {gpu_ro_left:.1} MB declared written in GPU-read-only memory clipped (VICTORY_GPU_RO_SKIP)",
                     if rehash_runs() { "on" } else { "off" }
                 );

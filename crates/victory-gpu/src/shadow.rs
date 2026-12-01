@@ -4231,6 +4231,71 @@ fn is_write_combined(start: u64, len: u64) -> bool {
         .any(|&(from, to)| from <= start && start + len <= to)
 }
 
+/// Whether the write-combined parts of a copy only partly in write-combined
+/// memory are left on the card too (`VICTORY_WC_SUBRANGE_NO_BACK`, on unless
+/// `0`; only with [`wc_no_back`], whose size rule it follows). The title's
+/// main graphics pool is one buffer over shader code, write-combined and
+/// cached regions: [`is_write_combined`] never takes its copy, so what
+/// shaders write into its write-combined part (47 MB of 147) came back every
+/// frame. After ProjectLeonida/mandy f85d1790a (hardly-relevant) and
+/// 51fbf718b (NotRexed: the card and the submitting thread each about 1 ms a
+/// frame lighter, RTX 4060 Ti 16 GB), fitted to this tree's copy paths.
+fn wc_subrange_no_back() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| wc_no_back() && std::env::var_os("VICTORY_WC_SUBRANGE_NO_BACK").is_none_or(|v| v != "0"))
+}
+
+/// Bytes declared written in the write-combined parts of copies only partly
+/// write-combined and left on the card ([`wc_subrange_no_back`]), since the
+/// last frame-rate line (also counted in [`WC_LEFT`]).
+pub(crate) static WC_SUB_LEFT: AtomicU64 = AtomicU64::new(0);
+
+/// The write-combined regions of at least `min_region` bytes in `[start,
+/// end)`, cut to it, sorted and joined.
+fn write_combined_parts(start: u64, end: u64, min_region: u64) -> Vec<(u64, u64)> {
+    if start >= end {
+        return Vec::new();
+    }
+    let all = WRITE_COMBINED.read().unwrap_or_else(|e| e.into_inner());
+    let mut parts: Vec<(u64, u64)> = all
+        .iter()
+        .filter(|&&(from, to)| from < end && to > start && to - from >= min_region)
+        .map(|&(from, to)| (from.max(start), to.min(end)))
+        .collect();
+    drop(all);
+    parts.sort_unstable();
+    let mut joined: Vec<(u64, u64)> = Vec::with_capacity(parts.len());
+    for (from, to) in parts {
+        match joined.last_mut() {
+            Some(last) if from <= last.1 => last.1 = last.1.max(to),
+            _ => joined.push((from, to)),
+        }
+    }
+    joined
+}
+
+/// `ranges` (sorted, disjoint) less the write-combined parts of at least
+/// `min_region` bytes; returns the bytes taken out.
+fn without_write_combined(ranges: &mut Vec<(u64, u64)>, min_region: u64) -> u64 {
+    let mut left_out = 0;
+    let mut kept = Vec::with_capacity(ranges.len());
+    for &(start, end) in ranges.iter() {
+        let mut at = start;
+        for (from, to) in write_combined_parts(start, end, min_region) {
+            if from > at {
+                kept.push((at, from));
+            }
+            left_out += to - from;
+            at = at.max(to);
+        }
+        if at < end {
+            kept.push((at, end));
+        }
+    }
+    *ranges = kept;
+    left_out
+}
+
 /// Title memory the title asked for with read-only GPU page protection
 /// (`PAGE_GRAPHICS_READONLY` / `PAGE_GRAPHICS_EXECUTE` /
 /// `PAGE_GRAPHICS_EXECUTE_READ`, without `PAGE_GRAPHICS_READWRITE` or
@@ -6172,6 +6237,32 @@ impl Shadow {
         }
         if unified_stats() {
             unified_pieces(address, len, false, false, None);
+        }
+        // The write-combined parts of a big copy only partly write-combined
+        // (`VICTORY_WC_SUBRANGE_NO_BACK`): left on the card, as a copy all
+        // write-combined is above.
+        if self.card.is_some() && wc_subrange_no_back() && self.len >= wc_no_back_min() {
+            let mut ranges = if gpu_ro_skip()
+                && let Some(writable) = writable_subranges(address, len)
+            {
+                GPU_RO_LEFT.fetch_add(len - writable.iter().map(|&(a, b)| b - a).sum::<u64>(), Ordering::Relaxed);
+                writable
+            } else {
+                vec![(address, address + len)]
+            };
+            let left = without_write_combined(&mut ranges, wc_no_back_min());
+            if left > 0 {
+                list.note_batch_write(address, len);
+                WC_LEFT.fetch_add(left, Ordering::Relaxed);
+                WC_SUB_LEFT.fetch_add(left, Ordering::Relaxed);
+            }
+            self.written.store(true, Ordering::Relaxed);
+            for (a, b) in ranges {
+                #[cfg(feature = "diagnostics")]
+                crate::host::wide_write(a, b - a, pipeline);
+                list.defer_gpu_write(self, a as usize, (b - a) as usize);
+            }
+            return;
         }
         if gpu_ro_skip()
             && let Some(ranges) = writable_subranges(address, len)
@@ -10255,7 +10346,44 @@ pub(crate) fn exact_line(frames: f64) {
 
 #[cfg(test)]
 mod write_combined_tests {
-    use super::{is_write_combined, title_memory_write_combined, wc_bar_allowed, write_combined_freed};
+    use super::{is_write_combined, title_memory_write_combined, wc_bar_allowed, without_write_combined, write_combined_freed};
+
+    /// A copy only partly write-combined, as the title's main graphics pool
+    /// (mandy f85d1790a's model, addresses of its own): the write-combined
+    /// parts of at least the floor are taken out of what is written back,
+    /// joined where they overlap; smaller ones, and the rest, stay.
+    #[test]
+    fn write_combined_parts_of_a_mixed_copy_are_left_out() {
+        let mib = 1u64 << 20;
+        let base = 0x7c00_0000_0000u64;
+        // [10, 11) and [11, 38) write-combined (overlapping a little), [38, 85) too,
+        // [0, 10) and [85, 185) not; a 512 KiB region at 190 below the floor.
+        title_memory_write_combined((base + 10 * mib) as usize, (mib + 4096) as usize);
+        title_memory_write_combined((base + 11 * mib) as usize, (27 * mib) as usize);
+        title_memory_write_combined((base + 38 * mib) as usize, (47 * mib) as usize);
+        title_memory_write_combined((base + 190 * mib) as usize, (mib / 2) as usize);
+        assert!(!is_write_combined(base, 185 * mib), "the copy is not all write-combined");
+
+        let mut ranges = vec![(base, base + 185 * mib)];
+        assert_eq!(without_write_combined(&mut ranges, mib), 75 * mib);
+        assert_eq!(ranges, [(base, base + 10 * mib), (base + 85 * mib, base + 185 * mib)]);
+
+        // Two declared ranges, one inside a write-combined part: only the other stays.
+        let mut ranges = vec![(base + 40 * mib, base + 41 * mib), (base + 100 * mib, base + 101 * mib)];
+        assert_eq!(without_write_combined(&mut ranges, mib), mib);
+        assert_eq!(ranges, [(base + 100 * mib, base + 101 * mib)]);
+
+        // Below the floor: kept.
+        let mut ranges = vec![(base + 186 * mib, base + 195 * mib)];
+        assert_eq!(without_write_combined(&mut ranges, mib), 0);
+        assert_eq!(ranges, [(base + 186 * mib, base + 195 * mib)]);
+
+        for at in [10, 11, 38, 190] {
+            write_combined_freed((base + at * mib) as usize, 0);
+        }
+        let mut ranges = vec![(base, base + 185 * mib)];
+        assert_eq!(without_write_combined(&mut ranges, mib), 0, "let go");
+    }
 
     #[test]
     fn bar_obeys_write_back_policy_unless_legacy_mode_is_selected() {
