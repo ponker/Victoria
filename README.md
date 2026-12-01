@@ -120,15 +120,11 @@ new file name means preparing every shader again.
 Victoria is a small layer on top of a great deal of other people's work. The full
 history is kept in this repository.
 
-- **[VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA)** by
-  trustno1-coder and contributors: the base of this fork, including DLSS, frame
-  generation and most of the performance work this builds on.
-- **[foxhound](https://github.com/readmet3xt-lab/foxhound)** by readmet3xt-lab:
-  VIctory-NVIDIA's own base, and the source of the batched view guards.
+- **[Broadside-RT](https://github.com/Kemerd/Broadside-RT)** by Kemerd: the
+  memory-survey cadence change, and the main fork this project came from.
 - **[VIctory](https://github.com/Marvisak/VIctory)** by Marvisak and contributors:
   the original loader, runtime services, Direct3D 12 back end and shader recompiler.
-- **[Broadside-RT](https://github.com/Kemerd/Broadside-RT)** by Kemerd: the
-  memory-survey cadence change.
+- **[foxhound](https://github.com/readmet3xt-lab/foxhound)** by readmet3xt-lab:
 - Everyone credited in [README-VIctory.md](README-VIctory.md#credits).
 - NVIDIA Streamline, DLSS and Reflex are NVIDIA's; they are loaded at run time from
   a folder you supply and are not part of this repository.
