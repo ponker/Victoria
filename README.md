@@ -3,10 +3,9 @@
 </p>
 
 <p align="center">
-  # Victoria
-</p>
-**A performance fork of [VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA),
+  **A performance fork of [VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA),
 tuned for older, CPU-bound gaming PCs.**
+</p>
 
 VIctory-NVIDIA runs an Xbox Series title's own executable natively on Windows and
 translates its graphics work to Direct3D 12. Victoria keeps all of that and changes
