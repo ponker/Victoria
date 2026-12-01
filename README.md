@@ -2,8 +2,9 @@
   <img src="https://github.com/ponker/Victoria/raw/assets/victoria-logo.png" alt="Victoria" width="360">
 </p>
 
-# Victoria
-
+<p align="center">
+  # Victoria
+</p>
 **A performance fork of [VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA),
 tuned for older, CPU-bound gaming PCs.**
 
