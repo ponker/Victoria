@@ -8,7 +8,7 @@ tuned for older, CPU-bound gaming PCs.
 </p>
 
 <p align="center">
-  VIctory-NVIDIA runs an Xbox Series title's own executable natively on Windows and
+  VIctory-NVIDIA runs any Xbox Series title's own executable natively on Windows and
 translates its graphics work to Direct3D 12. Victoria keeps all of that and changes
 how the layer spends CPU time, measured on one mid-range PC that the upstream project
 did not test:
@@ -26,8 +26,8 @@ and the layer's write tracking costs a lot of CPU time. That is what these chang
 </p>
 
 <p align="center">
-No game files are in this repository and none will be. Bring your own copy of the
-title you own.
+No game files are in this repository and never will be. Bring your own copy of the
+title(s) you own.
 </p>
 
 ---
