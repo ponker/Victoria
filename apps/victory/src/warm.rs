@@ -164,9 +164,12 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
     let listed = std::fs::read_to_string(&done_file).unwrap_or_default();
     // A shared mark means "stored in the library": without the library's file it is not trusted.
     let library_dir = library_folder(&dir, std::env::var_os("VICTORY_LIBRARY_DIR"));
-    let library_there = !shared || library_dir.join(LIBRARY_FILE).is_file();
+    let library_there = !shared || library_present(&library_dir);
     if !library_there {
-        println!("VICTORY_WARM_SHARED: no {LIBRARY_FILE} in {}, earlier marks do not count", library_dir.display());
+        println!(
+            "VICTORY_WARM_SHARED: no {LIBRARY_FILE} in {} or its adapters folders, earlier marks do not count",
+            library_dir.display()
+        );
     }
     let done = if library_there { done_names(&listed, &marks) } else { HashSet::new() };
     // `--again` and `VICTORY_WARM_BAD=0`: those that ended a process are tried again too.
@@ -319,6 +322,23 @@ fn library_folder(pipelines: &Path, shared_dir: Option<std::ffi::OsString>) -> P
         Some(d) if !d.is_empty() => PathBuf::from(d),
         _ => pipelines.to_path_buf(),
     }
+}
+
+/// Whether a saved library is there for shared marks to stand for: in `library_dir` itself,
+/// or in one of its `adapters` folders, where the game keeps one library per card
+/// (`pipeline/library.rs` `adapter_dir`) and where [`fill_library`] stores through it.
+///
+/// Only `library_dir` itself was looked at, so with the libraries in their adapters
+/// folders no shared mark was ever trusted and every `warm --used` made every pipeline
+/// again (RTX 2080 Ti, 2026-11-30: 2,148 to make on each start).
+fn library_present(library_dir: &Path) -> bool {
+    let saved = |dir: &Path| [LIBRARY_FILE, "host-pipelines.next"].iter().any(|file| dir.join(file).is_file());
+    saved(library_dir)
+        || std::fs::read_dir(library_dir.join("adapters"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|entry| saved(&entry.path()))
 }
 
 /// `VICTORY_WARM_SHARED=1`: `warm --used` stores what it makes in the host pipeline library
@@ -609,6 +629,25 @@ mod tests {
         assert_eq!(library_folder(here, None), here);
         assert_eq!(library_folder(here, Some("".into())), here);
         assert_eq!(library_folder(here, Some("shared".into())), Path::new("shared"));
+    }
+
+    #[test]
+    fn a_library_in_an_adapters_folder_counts() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(!library_present(root.path()), "nothing there");
+        let card = root.path().join("adapters").join("hardware-10de-1e07-150319da-a1");
+        std::fs::create_dir_all(&card).unwrap();
+        assert!(!library_present(root.path()), "an empty card folder");
+        std::fs::write(card.join(LIBRARY_FILE), b"x").unwrap();
+        assert!(library_present(root.path()), "the game's per-card library");
+        let flat = tempfile::tempdir().unwrap();
+        std::fs::write(flat.path().join(LIBRARY_FILE), b"x").unwrap();
+        assert!(library_present(flat.path()), "a library in the folder itself, as before");
+        let pending = tempfile::tempdir().unwrap();
+        let other = pending.path().join("adapters").join("hardware-10de-2684-150319da-a1");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("host-pipelines.next"), b"x").unwrap();
+        assert!(library_present(pending.path()), "a save waiting to replace the library");
     }
 
     #[test]
