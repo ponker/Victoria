@@ -93,6 +93,14 @@ upstream describes them:
 
 **→ [The full VIctory-NVIDIA guide (README-VIctory.md)](README-VIctory.md)**
 
+**Precompile before playing:** put [`PRECOMPILE.cmd`](PRECOMPILE.cmd) next to
+`victory.exe` and double-click it. It translates every shader in the game and builds
+the pipelines earlier sessions used (`victory.exe preload`), so the game does not have
+to while you play. It can be stopped and goes on where it left off. On a new install,
+run it once before playing and once more after your first session (the game records
+which pipelines it uses as you play), and again after updating Victoria or your
+graphics driver.
+
 Tip: start the build from the same file name every time (for example always
 `victory.exe`). The graphics driver keeps its shader cache by program path, so a
 new file name means preparing every shader again.
