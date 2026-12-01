@@ -85,6 +85,11 @@ param(
     [string]$DlssDir,
     [string]$StreamlineDir,
     [switch]$NoPrecompile,
+    # Victoria (local): translate the shaders and make the pipelines, then stop without starting the game.
+    [switch]$PrecompileOnly,
+    # Victoria (local): the precompile makes every pipeline the title ever created (leonida warm), not only those
+    # earlier runs drew with (warm --used). Those made before are skipped, so after the first time it is quick.
+    [switch]$WarmAll,
     [switch]$Log,
     [switch]$Capture,
     [hashtable]$More = @{},
@@ -870,7 +875,7 @@ if (-not $NoPrecompile) {
         }
         $pipelineDir = if ($cacheRoot) { Join-Path $cacheRoot 'pipelines' } else { $null }
         $dxNoted = if ($pipelineDir) { Join-Path $pipelineDir 'driver-cache-files.txt' } else { $null }
-        $warmArgs = @('warm', '--used')
+        $warmArgs = if ($WarmAll) { @('warm') } else { @('warm', '--used') }
         $gone = @()
         if ($dxNoted -and (Test-Path $dxNoted)) {
             # Lines are "<file>" (older launchers) or "<file> <bytes>".
@@ -912,6 +917,7 @@ if (-not $NoPrecompile) {
         Pop-Location
     }
 }
+if ($PrecompileOnly) { Write-Host 'Precompile done. The game was not started.'; return }
 $stamp = Get-Date -Format 'MMdd-HHmmss'
 if ($Capture) {
     $env:LEONIDA_CAPTURE = Join-Path $env:LOCALAPPDATA "Leonida\captures\$stamp"
