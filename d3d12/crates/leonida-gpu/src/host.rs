@@ -4250,9 +4250,50 @@ fn sender_ready() -> bool {
 
 /// With [`Host::send_late`]: the submissions published and not taken by [`sender`]
 /// yet, oldest first; how many were published, and how many sent.
-static SENDS: Mutex<(std::collections::VecDeque<Box<Handoff>>, u64, u64)> =
+static SENDS: Mutex<(std::collections::VecDeque<Published>, u64, u64)> =
     Mutex::new((std::collections::VecDeque::new(), 0, 0));
 static SENDS_MOVED: std::sync::Condvar = std::sync::Condvar::new();
+
+/// What [`sender`] takes, in order: a submission, or a present ([`present_sent`]).
+enum Published {
+    Run(Box<Handoff>),
+    Show(Box<Showing>),
+}
+
+/// Victoria (after Darner 5b273e1, `DARNER_PRESENT_SENT`): a present with frame generation is called by
+/// [`sender`] in its place among what is published, so the line's thread goes on preparing the next frame
+/// meanwhile and publishes it behind the present (`LEONIDA_PRESENT_SENT=1`; off by default, a trial). With
+/// frame generation the swap chain's `Present` returns once the card has run the frame and made the generated
+/// one, and the line's thread stood in it for that long. Needs what the sender needs ([`Host::send_late`]'s
+/// overlap): without it nothing changes.
+fn present_sent(host: &Host) -> bool {
+    crate::asked!("LEONIDA_PRESENT_SENT") && crate::fg::active() && relay_exact() && relay_copy() && send::own()
+        && host.relay_copying().is_some() && sender_ready()
+}
+
+/// A present handed to [`sender`]: the swap chain, whether it may tear, and the title's frame.
+struct Showing {
+    chain: IDXGISwapChain3,
+    tearing: bool,
+    frame: u64,
+}
+
+// SAFETY: the swap chain is called by one thread at a time: the line's thread waits for what is published
+// ([`wait_sent`]) before it takes the presenter again.
+unsafe impl Send for Showing {}
+
+/// Whether something published is not done yet: a submission prepared now goes behind it.
+fn sends_pending() -> bool {
+    if !EVER_PUBLISHED.load(Ordering::Relaxed) {
+        return false;
+    }
+    let sends = SENDS.lock().unwrap_or_else(|e| e.into_inner());
+    sends.1 != sends.2
+}
+
+/// Since the last frame-rate line ([`present_sent`]): presents handed to the sender, microseconds of their
+/// calls there, and submissions published behind one.
+static SHOWN_SENT: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
 /// Since the last frame-rate line, of [`sender`]: submissions sent,
 /// microseconds it worked, of them waiting for landings; microseconds other
@@ -4260,10 +4301,10 @@ static SENDS_MOVED: std::sync::Condvar = std::sync::Condvar::new();
 static SEND_STATS: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
 /// A submission is published ([`Host::send_late`]): the sender sends it.
-fn publish(handoff: Box<Handoff>) {
+fn publish(published: Published) {
     EVER_PUBLISHED.store(true, Ordering::Relaxed);
     let mut sends = SENDS.lock().unwrap_or_else(|e| e.into_inner());
-    sends.0.push_back(handoff);
+    sends.0.push_back(published);
     sends.1 += 1;
     drop(sends);
     SENDS_MOVED.notify_all();
@@ -4306,16 +4347,19 @@ fn sender() {
     };
     let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         loop {
-            let handoff = {
+            let published = {
                 let mut sends = SENDS.lock().unwrap_or_else(|e| e.into_inner());
                 loop {
-                    if let Some(handoff) = sends.0.pop_front() {
-                        break handoff;
+                    if let Some(published) = sends.0.pop_front() {
+                        break published;
                     }
                     sends = SENDS_MOVED.wait(sends).unwrap_or_else(|e| e.into_inner());
                 }
             };
-            host.send_published(*handoff);
+            match published {
+                Published::Run(handoff) => host.send_published(*handoff),
+                Published::Show(showing) => host.show_published(*showing),
+            }
             SENDS.lock().unwrap_or_else(|e| e.into_inner()).2 += 1;
             SENDS_MOVED.notify_all();
         }
@@ -5748,6 +5792,14 @@ fn late_line(frames: f64) {
     let [sent, work, _, waited] = std::array::from_fn(|i| SEND_STATS[i].swap(0, Ordering::Relaxed) as f64 / frames);
     if sent > 0.0 {
         tracing::info!("submission sender per frame: {sent:.1} sends, {:.2} ms working, {:.2} ms waiting for previous sends", work / 1000.0, waited / 1000.0);
+    }
+    let [shows, show_us, behind] = std::array::from_fn(|i| SHOWN_SENT[i].swap(0, Ordering::Relaxed) as f64 / frames);
+    if shows > 0.0 {
+        tracing::info!(
+            "presents called by the thread that sends, per frame (LEONIDA_PRESENT_SENT=1): {shows:.2}, {:.2} ms in the call \
+             and what follows it; {behind:.1} submissions prepared meanwhile and published behind one",
+            show_us / 1000.0
+        );
     }
     cross::line_stats(frames);
     ownstamps::line(frames);
@@ -7630,6 +7682,43 @@ impl Host {
         }
     }
 
+    /// [`sender`]: a present handed over ([`present_sent`]), in its place among what is published; then what
+    /// follows a present on the line's thread. The presenter's lock is only tried: the meter and the menu miss a
+    /// frame rather than wait on a thread that may be waiting for this one.
+    fn show_published(&self, s: Showing) {
+        let began = std::time::Instant::now();
+        let _showing = crate::timeline::span("the host's Present (on the sender)");
+        let Showing { chain, tearing, frame } = s;
+        // SAFETY: our live swap chain; nothing else calls it until this has returned (the next present waits).
+        let refused = unsafe {
+            if tearing {
+                let shown = chain.Present(0, DXGI_PRESENT_ALLOW_TEARING);
+                if shown.is_err() {
+                    let _ = chain.Present(0, DXGI_PRESENT(0));
+                }
+                shown.is_err()
+            } else {
+                let _ = chain.Present(0, DXGI_PRESENT(0));
+                false
+            }
+        };
+        crate::smooth::presented();
+        crate::fg::present_end(frame);
+        SHOWN_SENT[1].fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed);
+        if let Ok(mut presenter) = self.presenter.try_lock()
+            && let Some(p) = presenter.as_mut()
+        {
+            if refused {
+                tracing::warn!(frame, "a present shown at once was refused; presenting at the next refresh for the rest of the run");
+                p.presents_tearing = false;
+            }
+            #[cfg(feature = "diagnostics")]
+            p.panel.frame(p.meter.line_due());
+            p.menu.frame();
+            p.meter.frame(p.hwnd);
+        }
+    }
+
     fn send_published(&self, mut h: Handoff) {
         let started = std::time::Instant::now();
         let waited = std::time::Instant::now();
@@ -7668,7 +7757,12 @@ impl Host {
             let runs: Vec<&HostList> = order.iter().map(|&i| lists[i].host()).collect();
             let overlap = crate::asked!("LEONIDA_SUBMIT_SENDER") && relay_exact() && relay_copy()
                 && send::own() && self.relay_copying().is_some() && sender_ready();
-            self.submit_for(&runs, parts, true, overlap)
+            // Victoria: behind a present the sender has not made yet, published too ([`present_sent`]).
+            let behind_present = !overlap && present_sent(self) && sends_pending();
+            if behind_present {
+                SHOWN_SENT[2].fetch_add(1, Ordering::Relaxed);
+            }
+            self.submit_for(&runs, parts, true, overlap || behind_present)
         };
         let Some((mut submitted, sent)) = sent else {
             // (Not reached: a submission sent ahead always comes back.)
@@ -7703,7 +7797,7 @@ impl Host {
             *flying >= late_most()
         };
         if let Some(handoff) = sent.handoff {
-            publish(handoff);
+            publish(Published::Run(handoff));
         }
         LATE_STATS[0].fetch_add(1, Ordering::Relaxed);
         RELAY_MOVED.notify_one();
@@ -13858,6 +13952,9 @@ impl Host {
             format
         };
         let (width, height) = (desc.Width as u32, desc.Height);
+        // Victoria: a present handed to the sender ([`present_sent`]) has returned before the swap chain is
+        // touched again and before the presenter's lock is taken. (Nothing published: one load of a flag.)
+        wait_sent();
         let mut presenter = self.presenter.lock().unwrap_or_else(|e| e.into_inner());
         if presenter.is_none() {
             *presenter = match self.presenter(width, height, format) {
@@ -14208,6 +14305,21 @@ impl Host {
             crate::fg::picture_box((!whole).then_some([placed.left, placed.top, width, height]));
             // (With one plane, the texture whose copy without the interface is tagged.)
             crate::fg::present_start(frame, (!composed).then_some(texture));
+            // Victoria: with frame generation, the call is the sender's, in this present's place among what is
+            // published ([`present_sent`]); what follows it is done there.
+            if present_sent(self) {
+                SHOWN_SENT[0].fetch_add(1, Ordering::Relaxed);
+                publish(Published::Show(Box::new(Showing {
+                    chain: p.swap_chain.clone(),
+                    tearing: p.presents_tearing,
+                    frame,
+                })));
+                showing.end();
+                #[cfg(feature = "diagnostics")]
+                return Some(probe.is_some_and(|b| crate::capture::black(&b)));
+                #[cfg(not(feature = "diagnostics"))]
+                return Some(false);
+            }
             if p.presents_tearing {
                 // ([`tearing`]: shown at once; a refused one ends that for the run.)
                 let shown = p.swap_chain.Present(0, DXGI_PRESENT_ALLOW_TEARING);
