@@ -57,7 +57,9 @@ Tools; every switch is documented in [README-mandy.md](README-mandy.md).
 
 New installs start on these (change them with **F1**):
 
-- **Series X profile** with the **game's own upscaler**, render scale 0.6.
+- **Series S profile** with the **game's own upscaler**, render scale 0.6. On an RTX 2080 Ti
+  with XeSS frame generation: about 31 fps on screen, under 1 % of frames over 100 ms
+  (Series X: 20–25 fps on screen).
 - **Frame generation 2x**: native DLSS frame generation on RTX 40/50 cards. On
   **RTX 20/30**, run `Enable-OptiScaler.cmd` once: OptiScaler turns the request into
   Intel XeSS frame generation. Keep FSR 3 frame generation off while OptiScaler is on.

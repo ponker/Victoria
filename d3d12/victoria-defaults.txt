@@ -1,6 +1,6 @@
 # Victoria's defaults: copied to leonida-settings.txt (the F1 menu's file) on a PC that has none yet.
 # Change them in the game with F1; the menu then keeps your own choices in leonida-settings.txt.
-LEONIDA_MENU_CONSOLE=series-x
+LEONIDA_MENU_CONSOLE=series-s
 LEONIDA_RENDER_SCALE=0.6
 LEONIDA_FRAME_GEN=2
 LEONIDA_RENDER_SCALE_MIN=0.5
