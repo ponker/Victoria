@@ -8,6 +8,16 @@ rem Xbox button glyphs in menus and prompts (also set as a user environment vari
 set "LEONIDA_PROMPTS=xbox"
 call "%~dp0scripts\victoria-game.cmd" || (echo No game folder given.& pause & exit /b 1)
 call "%~dp0scripts\victoria-sdks.cmd"
+rem The Victoria debug menu: a trainer DLL in the trainer folder beside this file (not part of Victoria: your own copy)
+rem is loaded into the game 45 s after the start, told where the game is (its recomp.ini), and the built-in F4 menu is
+rem switched off. Without it the built-in F4 menu stays.
+if exist "%~dp0trainer\GTA6.dll" (
+  set "LEONIDA_LOAD_DLLS=%~dp0trainer\GTA6.dll"
+  set "LEONIDA_MENU=0"
+  if not exist "%LOCALAPPDATA%\Nova\GTA6" mkdir "%LOCALAPPDATA%\Nova\GTA6"
+  (echo [recomp]& echo id=VIctory& echo gamedir=%GAME%)>"%LOCALAPPDATA%\Nova\GTA6\recomp.ini"
+  echo Victoria debug menu: trainer\GTA6.dll is loaded 45 s after the start; the built-in F4 menu is off.
+)
 for /f %%t in ('powershell -NoProfile -Command Get-Date -Format s') do set "VICTORIA_START=%%t"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\play-d3d12.ps1" -Game "%GAME%" -WarmAll -Log %*
 rem What Windows recorded about the graphics driver while the game ran (driver errors, GPU timeouts): saved beside the

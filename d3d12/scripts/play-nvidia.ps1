@@ -430,7 +430,8 @@ if (-not $FrameGen -and -not $NoFrameGen -and ($Resolution -or $Lowest) -and -no
         # when it does not read. LEONIDA_FG_LIMIT_FPS in the F1 menu's file (or -More) sets another.
         $hz = try { (Get-CimInstance Win32_VideoController -ErrorAction Stop | Where-Object { $_.CurrentRefreshRate -gt 1 } |
                 Measure-Object -Property CurrentRefreshRate -Maximum).Maximum } catch { 0 }
-        $settings.LEONIDA_FG_LIMIT_FPS = if ($hz -ge 48) { [string][math]::Floor($hz / 2) } else { '0' }
+        # At most 60 rendered (120 shown): an RTX 4080 SUPER's PC read 518 Hz, and half of that held nothing back.
+        $settings.LEONIDA_FG_LIMIT_FPS = if ($hz -ge 48) { [string][math]::Min(60, [math]::Floor($hz / 2)) } else { '0' }
     }
 }
 if ($Fullscreen) { $settings.LEONIDA_FULLSCREEN = '1' }
@@ -766,7 +767,7 @@ Get-ChildItem (Join-Path (Split-Path $leonida) '*.old-*') -ErrorAction SilentlyC
 # (Other settings left over in this window go; where your files are stays.)
 $paths = 'LEONIDA_CONFIG', 'LEONIDA_GAME_DIR', 'LEONIDA_CACHE_DIR', 'LEONIDA_DATA_DIR'
 # Victoria (local): the button prompts' family the player set (LEONIDA_PROMPTS=xbox keeps the title's Xbox glyphs).
-$paths += 'LEONIDA_PROMPTS', 'LEONIDA_LOAD_DLLS', 'LEONIDA_LOAD_DLLS_DELAY_S', 'LEONIDA_GPU_TIMING', 'LEONIDA_UI_4K_LAYOUT'
+$paths += 'LEONIDA_PROMPTS', 'LEONIDA_LOAD_DLLS', 'LEONIDA_LOAD_DLLS_DELAY_S', 'LEONIDA_GPU_TIMING', 'LEONIDA_UI_4K_LAYOUT', 'LEONIDA_MENU'
 Get-ChildItem Env:LEONIDA_* | Where-Object { $_.Name -notin $paths } | ForEach-Object { Remove-Item "Env:$($_.Name)" }
 foreach ($k in $settings.Keys) { Set-Item "Env:$k" $settings[$k] }
 # Leonida: the keyboard-and-mouse and PlayStation button prompts. The title has only Xbox glyphs; the layer serves
