@@ -20,6 +20,8 @@ if exist "%~dp0trainer\GTA6.dll" (
   echo Victoria debug menu: trainer\GTA6.dll is loaded 12 s after the start; the built-in F4 menu is off.
 )
 for /f %%t in ('powershell -NoProfile -Command Get-Date -Format s') do set "VICTORIA_START=%%t"
+rem CPU, RAM, card memory and card load every 5 s while the game runs (resources-*.csv beside the logs).
+start "" /b powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\victoria-resources.ps1"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\play-d3d12.ps1" -Game "%GAME%" -Log %*
 rem What Windows recorded about the graphics driver while the game ran (driver errors, GPU timeouts): saved beside the
 rem game's logs when there is any, to send with a log after a "device removed" stop.
