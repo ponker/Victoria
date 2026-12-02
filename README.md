@@ -66,3 +66,8 @@ forks, including [VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVID
 [Foxhound](https://github.com/readmet3xt-lab/foxhound). Their full guide is kept as
 [README-mandy.md](README-mandy.md). Licensed GPL-3.0-or-later, as they are
 ([LICENSE](LICENSE)).
+
+Settings tuned for RTX 20-series cards after
+[VIctory-Turing](https://github.com/AirKyzzZ/VIctory-Turing) by AirKyzzZ (GPL-3.0).
+Optional frame generation through [OptiScaler](https://github.com/optiscaler/OptiScaler)
+(GPL-3.0), not Victoria's work: see `optiscaler\README.txt`.
