@@ -63,9 +63,8 @@ New installs start on these (change them with **F1**):
 - **Frame generation 2x**: native DLSS frame generation on RTX 40/50 cards. On
   **RTX 20/30**, run `Enable-OptiScaler.cmd` once: OptiScaler turns the request into
   Intel XeSS frame generation. Keep FSR 3 frame generation off while OptiScaler is on.
-- Tuned for RTX 20-series cards: title memory copied in 64 KiB windows instead of 4 MiB
-  (fewer long freezes, less RAM), and two cheaper shader forms
-  (`LEONIDA_WINDOW_KB`, `LEONIDA_SHADER_OPT`, `LEONIDA_LEGACY_PLAIN`).
+- Tuned for RTX 20-series cards: two cheaper shader forms (`LEONIDA_SHADER_OPT`,
+  `LEONIDA_LEGACY_PLAIN`). Don't set `LEONIDA_WINDOW_KB=64`: here it caused 1–6 s freezes.
 
 ## Known issues
 

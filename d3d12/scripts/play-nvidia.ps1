@@ -371,14 +371,13 @@ $settings = @{
     # p90 139.3 -> 113.9; title memory held for mapping changes 43.2 -> 8.9 ms a frame, the mapping thread 46.2 ->
     # 20.7. Sections of 2 MiB measured the same (91.7, 91.8, 111.4). '0' in -More: one section, as before.
     LEONIDA_SECTION_MB = '16'
-    # Victoria (after AirKyzzZ/VIctory-Turing, GPL-3.0, measured on an RTX 2060, Turing as the 2080 Ti): three switches
-    # this runtime already has, on. Windows over title memory on a 64 KiB grid, not 4 MiB: less of it copied into the
-    # PC's memory around what is read (their 548b189e: freezes over 1 s in play 10 -> 2-3, peak RAM -1 GB; here 3.7 GB
-    # of windows and the card reading 7.4 GB of shared memory over the bus, 2026-12-02). Every translation pass, the
-    # four-dword loads (WIDE) too (7b253686: the card 74.8 -> 71.0 ms a frame), and legacy multiplies as plain products
-    # where the zero rule cannot apply (50056521's data form, 78.4 -> 74.8 ms; about 1 % on an RTX 4060 Ti, findings.md).
-    # Both shader switches are in the shader cache key: setting them translates every shader once again.
-    LEONIDA_WINDOW_KB = '64'
+    # Victoria (after AirKyzzZ/VIctory-Turing, GPL-3.0, measured on an RTX 2060, Turing as the 2080 Ti): two switches
+    # this runtime already has, on. Every translation pass, the four-dword loads (WIDE) too (7b253686: the card 74.8 ->
+    # 71.0 ms a frame), and legacy multiplies as plain products where the zero rule cannot apply (50056521's data form,
+    # 78.4 -> 74.8 ms; about 1 % on an RTX 4060 Ti, findings.md). Both are in the shader cache key: setting them
+    # translates every shader once again. (Their 64 KiB windows, LEONIDA_WINDOW_KB=64, are not taken: here they made
+    # ten times the windows, 22,246 in five minutes, made in bursts that froze the game 1-6 s with the card a third
+    # busy, and 3.2 GB of them over 2.25 GB of title memory; the 4 MiB grid, 2026-12-02 on the 2080 Ti.)
     LEONIDA_SHADER_OPT = '511'
     LEONIDA_LEGACY_PLAIN = '1'
 }
