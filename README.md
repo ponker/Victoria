@@ -30,27 +30,59 @@ draws everything and paces its frames evenly. On the 2080 Ti it is faster as wel
 New places can pause once the first time their pipelines are built; they are recorded
 and built ahead of later starts (see below).
 
-## What Victoria adds here
-
-- **A bad GPU command no longer closes the game.** If the driver refuses a command
-  list (`0x80070057`), that frame's work is dropped and the game keeps running; it
-  still stops if the GPU itself is lost or the same fault repeats 1,000 times.
-- **`Play-Victoria.cmd`**: one click. Before the game starts, every shader is
-  translated and every pipeline the game has ever created is built (`-WarmAll`), not
-  only those earlier runs drew with; pipelines already built are skipped, so after the
-  first time the start is quick. Xbox button prompts, frame generation off, log on.
-- **`PRECOMPILE.cmd`**: the same precompile without starting the game
-  (`-PrecompileOnly`). Run it after an update or a long session, while you do
-  something else.
-
-Both files point at `D:\XBXD\GTA6`; change that path to your own game folder.
-
 ## Getting started
 
-Requirements, setup and every switch are in [README-mandy.md](README-mandy.md). In
-short: Windows 10/11 x64, an SM 6.6 + mesh-shader card, Rust and Visual Studio 2022
-Build Tools (it builds itself on your PC), then `d3d12\Get-NVIDIA-DLSS.cmd` once for
-DLSS, then `Play-Victoria.cmd`.
+1. Download the latest zip from [Releases](https://github.com/ponker/Victoria/releases)
+   and extract it anywhere.
+2. Run **`Play-Victoria.cmd`**. The first time it asks for your game folder (kept in
+   `game-folder.txt`) and fetches NVIDIA's and AMD's runtime files it needs.
+3. The first start translates every shader and builds the pipelines (a few minutes);
+   later starts take seconds. Press **F1** in the game for settings.
+
+Requirements: Windows 10/11 x64 and a card with shader model 6.6 and mesh shaders
+(NVIDIA RTX 20 or newer). Building from source needs Rust and Visual Studio 2022 Build
+Tools; every switch is documented in [README-mandy.md](README-mandy.md).
+
+## What's in the box
+
+| File | What it does |
+|---|---|
+| `Play-Victoria.cmd` | Starts the game: prepares shaders and the pipelines earlier runs used, Xbox button prompts, log on. Afterwards it saves any graphics-driver errors Windows recorded (`gpu-events-*.txt`) and CPU, RAM and video-memory use (`resources-*.csv`) beside the logs in `%LOCALAPPDATA%\Leonida\logs`. |
+| `PRECOMPILE.cmd` | Builds **every** pipeline the game has ever created, without starting it. Long the first time (an hour or more); fewer pauses in new places afterwards. |
+| `Enable-OptiScaler.cmd` / `Disable-OptiScaler.cmd` | Turns optional XeSS frame generation on or off (see below). |
+| `GPU-Timeout.cmd` | Run as administrator: raises Windows' GPU timeout from 2 to 10 s (restart needed), or restores it. For "device removed" crashes. |
+| `trainer\` | Put a `GTA6.dll` trainer here and it becomes the debug menu (loaded 12 s after the start; the built-in F4 menu turns off). |
+
+## Recommended settings
+
+New installs start on these (change them with **F1**):
+
+- **Series X profile** with the **game's own upscaler**, render scale 0.6.
+- **Frame generation 2x**: native DLSS frame generation on RTX 40/50 cards. On
+  **RTX 20/30**, run `Enable-OptiScaler.cmd` once: OptiScaler turns the request into
+  Intel XeSS frame generation. Keep FSR 3 frame generation off while OptiScaler is on.
+- Tuned for RTX 20-series cards: title memory copied in 64 KiB windows instead of 4 MiB
+  (fewer long freezes, less RAM), and two cheaper shader forms
+  (`LEONIDA_WINDOW_KB`, `LEONIDA_SHADER_OPT`, `LEONIDA_LEGACY_PLAIN`).
+
+## Known issues
+
+- **DLSS or stretch as the upscaler shows a black world** (only the HUD). Keep the
+  game's own upscaler for now; frame generation works with it.
+- **"Device removed" / GPU timeout crashes** after a few minutes on some PCs. Running
+  `GPU-Timeout.cmd` helps when a heavy moment just runs long. If it keeps happening,
+  please share the newest `play-*.log` and `gpu-events-*.txt`.
+- **FSR 3 frame generation** can show black patches on skin. XeSS frame generation
+  through OptiScaler does not.
+- High RAM use: about 24–28 GB on a 32 GB PC during play. Close other heavy programs.
+
+## What Victoria adds on top of mandy
+
+- A bad GPU command no longer closes the game: if the driver refuses a command list
+  (`0x80070057`), that frame's work is dropped and the game keeps running.
+- One-click start, game-folder prompt, Xbox prompts, settings defaults, the trainer
+  hook, OptiScaler setup, driver-event and resource logging, the 4K UI layout patch on
+  Series X, and RTX 20-series tuning.
 
 ## Test PCs
 
