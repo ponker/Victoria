@@ -49,3 +49,5 @@ __pycache__/
 *.bcph.stamp
 /game-folder.txt
 /trainer/
+/optiscaler/*
+!/optiscaler/README.txt

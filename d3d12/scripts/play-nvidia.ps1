@@ -664,6 +664,9 @@ if ($console -eq 'series-s' -and $menu['LEONIDA_UPSCALE'] -eq 'dlss' -and $setti
     $settings.Remove('LEONIDA_OWN_UPSCALER')
     $settings.Remove('LEONIDA_RENDER_SCALE')
 }
+# Victoria: OptiScaler beside the exe (Enable-OptiScaler.cmd) blocks the swap chain's change to 10 bits that frame
+# generation brings, which left the picture black: the present stays 8 bits there unless set otherwise.
+if ((Test-Path (Join-Path (Split-Path $leonida) 'dxgi.dll')) -and -not $settings.Contains('LEONIDA_PRESENT_10BIT')) { $settings.LEONIDA_PRESENT_10BIT = '0' }
 # Victoria: DLSS chosen in the F1 menu wins over the title's own upscaler that the default -Lowest 1080 (which nobody
 # typed) brings, on either console; a typed -Resolution or -Lowest, or an own-upscaler setting, still holds it.
 if ($menu['LEONIDA_UPSCALE'] -eq 'dlss' -and $settings.LEONIDA_UPSCALE -eq 'dlss' -and $settings.LEONIDA_OWN_UPSCALER -eq '1' -and
