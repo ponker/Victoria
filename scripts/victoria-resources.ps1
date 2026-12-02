@@ -3,7 +3,8 @@
 param([int]$Every = 5, [int]$WaitStart = 600)
 $cores = [Environment]::ProcessorCount
 $p = $null
-for ($i = 0; $i -lt $WaitStart -and -not $p; $i++) { $p = Get-Process leonida -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $p) { Start-Sleep 1 } }
+# The game's process is the one with a window: the precompile's leonida.exe processes before it have none.
+for ($i = 0; $i -lt $WaitStart -and -not $p; $i++) { $p = Get-Process leonida -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1; if (-not $p) { Start-Sleep 1 } }
 if (-not $p) { return }
 $out = Join-Path $env:LOCALAPPDATA ("Leonida\logs\resources-{0}.csv" -f (Get-Date -Format 'MMdd-HHmmss'))
 'time,cpu_pct,ram_mb,vram_mb,shared_mb,gpu3d_pct' | Set-Content $out -Encoding utf8
