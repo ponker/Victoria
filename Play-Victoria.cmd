@@ -7,5 +7,6 @@ rem the powershell line for a run without it.
 rem Xbox button glyphs in menus and prompts (also set as a user environment variable).
 set "LEONIDA_PROMPTS=xbox"
 call "%~dp0scripts\victoria-game.cmd" || (echo No game folder given.& pause & exit /b 1)
+call "%~dp0scripts\victoria-sdks.cmd"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\play-d3d12.ps1" -Game "%GAME%" -WarmAll -Log %*
 pause
