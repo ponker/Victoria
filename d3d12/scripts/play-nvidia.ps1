@@ -425,7 +425,12 @@ if (-not $FrameGen -and -not $NoFrameGen -and ($Resolution -or $Lowest) -and -no
         # median with 28 and 4.8 to 10.6 with the others. Frame generation itself costs the card some 8 to 10 ms of
         # a rendered frame here (57 to 60 ms without it at like draws), so 30 shown is not there yet to hold.
         # -More @{LEONIDA_FG_LIMIT_FPS='0'}: no limit.
-        $settings.LEONIDA_FG_LIMIT_FPS = '28'
+        # Victoria (local): 28 held a faster card down (an RTX 4080 SUPER renders 30 to 42 here): half the display's
+        # refresh instead, so the frames shown match the display (60 Hz: 30 rendered, 60 shown; 144 Hz: 72), none
+        # when it does not read. LEONIDA_FG_LIMIT_FPS in the F1 menu's file (or -More) sets another.
+        $hz = try { (Get-CimInstance Win32_VideoController -ErrorAction Stop | Where-Object { $_.CurrentRefreshRate -gt 1 } |
+                Measure-Object -Property CurrentRefreshRate -Maximum).Maximum } catch { 0 }
+        $settings.LEONIDA_FG_LIMIT_FPS = if ($hz -ge 48) { [string][math]::Floor($hz / 2) } else { '0' }
     }
 }
 if ($Fullscreen) { $settings.LEONIDA_FULLSCREEN = '1' }

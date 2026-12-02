@@ -79,6 +79,10 @@ pub enum Request {
     /// The player's ped set so many metres above (or below) its place in the world (GET_ENTITY_COORDS, then
     /// [`Request::Teleport`]).
     Lift(f32),
+    /// Repair, clean or set upright the vehicle the player is using (Victoria, local).
+    Vehicle(VehicleAct),
+    /// One of [`KEEP_IDS`] on or off, given to the title at once (and kept up while on).
+    Keep(usize, bool),
     /// A native by its hash with these argument slots, its first four result slots into the log (for tests: the
     /// arguments are the caller's to get right).
     Native { hash: u64, args: Vec<u64> },
@@ -206,6 +210,81 @@ const CLEAR_PLAYER_WANTED_LEVEL: u64 = 0x6D73_8559_B1B4_6693;
 /// the world's coordinates SET_ENTITY_COORDS takes: a place read at +0x70 and set through the native was elsewhere
 /// (run d195, the player in the bay far from the deck the numbers were read on).
 const GET_ENTITY_COORDS: u64 = 0x6C66_0BB2_5792_A0F9;
+
+/// Victoria (local): the natives behind the menu items that said "needs the title's script natives", by their hash
+/// in the same database (GTA VI NativeDB from ScriptHook VI, CC BY 4.0, build 1.0.2.1). A ped's or vehicle's
+/// reference is two slots, a float the low half of one, a BOOL or int one slot each.
+const GET_VEHICLE_PED_IS_USING: u64 = 0xE5D1_5782_9F6B_52FE;
+const SET_VEHICLE_FIXED: u64 = 0x562E_51A9_867E_ED7D;
+const SET_VEHICLE_DIRT_LEVEL: u64 = 0x116E_A2F5_8A73_CB9F;
+const SET_VEHICLE_ON_GROUND_PROPERLY: u64 = 0xFE1F_80AD_8D9C_CCDA;
+const SET_VEHICLE_CAN_BE_VISIBLY_DAMAGED: u64 = 0x17EE_ABE3_B407_ECE5;
+const SET_ENTITY_VISIBLE: u64 = 0x37B2_7ED0_E86B_4B03;
+const SET_PED_CAN_RAGDOLL: u64 = 0xA95A_B1D5_4ED7_C88F;
+const SET_GRAVITY_LEVEL: u64 = 0x469B_4D71_49A5_CD26;
+const SET_WIND_SPEED: u64 = 0x23FB_5660_2FF3_D27D;
+const SET_MAX_WANTED_LEVEL: u64 = 0x11DC_91E6_D75B_42D3;
+const SET_POLICE_IGNORE_PLAYER: u64 = 0x3CDC_5451_252F_7504;
+const SET_PED_DENSITY_MULTIPLIER_THIS_FRAME: u64 = 0x20E1_0293_D13A_DD21;
+const SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME: u64 = 0x5E3F_C767_85AA_9EBC;
+const SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME: u64 = 0x03D8_4ECC_9F9C_8B14;
+const SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME: u64 = 0x6F1E_15F3_E06E_2BBB;
+const SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME: u64 = 0xC729_E2B5_0120_5689;
+
+/// The menu's toggles kept up by natives: the vehicle invincible, the player invisible, no ragdoll, low gravity,
+/// no traffic, no pedestrians, no police, strong wind.
+const KEEP_IDS: [&str; 8] = [
+    "vehicle.god",
+    "player.invisible",
+    "player.no_ragdoll",
+    "world.moon_gravity",
+    "world.no_traffic",
+    "world.no_peds",
+    "world.no_police",
+    "weather.wind",
+];
+const KEEP_VEHICLE_GOD: usize = 0;
+const KEEP_INVISIBLE: usize = 1;
+const KEEP_NO_RAGDOLL: usize = 2;
+const KEEP_GRAVITY: usize = 3;
+const KEEP_NO_TRAFFIC: usize = 4;
+const KEEP_NO_PEDS: usize = 5;
+const KEEP_NO_POLICE: usize = 6;
+const KEEP_WIND: usize = 7;
+static KEEP: [AtomicBool; 8] = [const { AtomicBool::new(false) }; 8];
+/// The update the kept toggles were last given to the title at (a new ped or vehicle loses them).
+static KEEP_AT: AtomicU64 = AtomicU64::new(0);
+
+/// The natives each toggle needs, for whether the menu offers it.
+fn keep_natives(index: usize) -> &'static [u64] {
+    match index {
+        KEEP_VEHICLE_GOD => &[PLAYER_PED_ID, GET_VEHICLE_PED_IS_USING, SET_ENTITY_INVINCIBLE, SET_VEHICLE_CAN_BE_VISIBLY_DAMAGED],
+        KEEP_INVISIBLE => &[PLAYER_PED_ID, SET_ENTITY_VISIBLE],
+        KEEP_NO_RAGDOLL => &[PLAYER_PED_ID, SET_PED_CAN_RAGDOLL],
+        KEEP_GRAVITY => &[SET_GRAVITY_LEVEL],
+        KEEP_NO_TRAFFIC => &[
+            SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME,
+            SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME,
+            SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME,
+        ],
+        KEEP_NO_PEDS => &[SET_PED_DENSITY_MULTIPLIER_THIS_FRAME, SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME],
+        KEEP_NO_POLICE => &[PLAYER_PED_ID, SET_MAX_WANTED_LEVEL, SET_POLICE_IGNORE_PLAYER],
+        _ => &[SET_WIND_SPEED],
+    }
+}
+
+/// What the menu's vehicle actions do to the vehicle the player is using.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VehicleAct {
+    Repair,
+    Clean,
+    Flip,
+}
+
+/// A float as one native argument slot.
+fn slot_f32(value: f32) -> u64 {
+    u64::from(value.to_bits())
+}
 
 /// The most argument slots a native call passes.
 const NATIVE_SLOTS: usize = 32;
@@ -707,6 +786,24 @@ impl Game {
                 // SAFETY: as above.
                 unsafe { self.perform(&Request::Teleport { to: [x, y, z + by] }, frame) }
             }
+            Request::Vehicle(act) => {
+                // SAFETY: forwarded from this function's contract.
+                let car = unsafe { self.vehicle() }?.ok_or("you are not in a vehicle")?;
+                match act {
+                    // SAFETY: as above; the vehicle's two slots.
+                    VehicleAct::Repair => unsafe { self.native(SET_VEHICLE_FIXED, &car) }?,
+                    // SAFETY: as above; and the dirt level, 0.
+                    VehicleAct::Clean => unsafe { self.native(SET_VEHICLE_DIRT_LEVEL, &[car[0], car[1], slot_f32(0.0)]) }?,
+                    // SAFETY: as above; its three further arguments off (what they choose is not checked).
+                    VehicleAct::Flip => unsafe { self.native(SET_VEHICLE_ON_GROUND_PROPERLY, &[car[0], car[1], 0, 0, 0]) }?,
+                };
+                Ok(format!("vehicle {act:?} (reference {:#x} {:#x})", car[0], car[1]))
+            }
+            Request::Keep(index, on) => {
+                KEEP[index].store(on, Ordering::Relaxed);
+                // SAFETY: forwarded from this function's contract.
+                unsafe { self.keep(index, on) }
+            }
             Request::Native { hash, ref args } => {
                 // SAFETY: forwarded from this function's contract; the arguments are the asker's.
                 let out = unsafe { self.native(hash, args) }?;
@@ -715,6 +812,94 @@ impl Game {
             // SAFETY: forwarded from this function's contract.
             Request::Info => Ok(unsafe { self.info(frame) }),
         }
+    }
+
+    /// The vehicle the player is using: its reference (two slots), or `None` on foot.
+    ///
+    /// # Safety
+    /// On the title's thread, from the deferred call.
+    unsafe fn vehicle(&self) -> Result<Option<[u64; 2]>, String> {
+        // SAFETY: forwarded from this function's contract; PLAYER_PED_ID takes no arguments.
+        let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
+        if me[0] == 0 {
+            return Err("no player reference".into());
+        }
+        // SAFETY: as above; GET_VEHICLE_PED_IS_USING with the ped's two slots and its flag off.
+        let car = unsafe { self.native(GET_VEHICLE_PED_IS_USING, &[me[0], me[1], 0]) }?;
+        Ok((car[0] != 0).then_some([car[0], car[1]]))
+    }
+
+    /// The player's ped reference (two slots and the rest of the result).
+    ///
+    /// # Safety
+    /// On the title's thread, from the deferred call.
+    unsafe fn me(&self) -> Result<[u64; 4], String> {
+        // SAFETY: forwarded from this function's contract; PLAYER_PED_ID takes no arguments.
+        let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
+        if me[0] == 0 { Err("no player reference".into()) } else { Ok(me) }
+    }
+
+    /// Gives toggle `index` ([`KEEP_IDS`]) to the title, on or off.
+    ///
+    /// # Safety
+    /// On the title's thread, from the deferred call.
+    unsafe fn keep(&self, index: usize, on: bool) -> Result<String, String> {
+        let flag = u64::from(on);
+        // SAFETY (each call below): forwarded from this function's contract, with the arguments the native takes.
+        unsafe {
+            match index {
+                KEEP_VEHICLE_GOD => match self.vehicle()? {
+                    Some(car) => {
+                        self.native(SET_ENTITY_INVINCIBLE, &[car[0], car[1], flag])?;
+                        self.native(SET_VEHICLE_CAN_BE_VISIBLY_DAMAGED, &[car[0], car[1], u64::from(!on)])?;
+                    }
+                    None => return Ok("vehicle invincible: on foot now, given to the next vehicle".into()),
+                },
+                KEEP_INVISIBLE => {
+                    let me = self.me()?;
+                    self.native(SET_ENTITY_VISIBLE, &[me[0], me[1], u64::from(!on)])?;
+                }
+                KEEP_NO_RAGDOLL => {
+                    let me = self.me()?;
+                    self.native(SET_PED_CAN_RAGDOLL, &[me[0], me[1], u64::from(!on)])?;
+                }
+                KEEP_GRAVITY => {
+                    self.native(SET_GRAVITY_LEVEL, &[u64::from(on)])?;
+                }
+                KEEP_NO_POLICE => {
+                    let me = self.me()?;
+                    self.native(SET_MAX_WANTED_LEVEL, &[if on { 0 } else { 5 }])?;
+                    self.native(SET_POLICE_IGNORE_PLAYER, &[me[0], me[1], flag])?;
+                }
+                KEEP_WIND => {
+                    self.native(SET_WIND_SPEED, &[slot_f32(if on { 12.0 } else { 0.0 })])?;
+                }
+                // The densities are given every update while on ([`Game::densities`]); off, they lapse.
+                _ => {}
+            }
+        }
+        Ok(format!("{} {}", KEEP_IDS[index], if on { "on" } else { "off" }))
+    }
+
+    /// No traffic and no pedestrians: the densities of this update at 0 (they last one update).
+    ///
+    /// # Safety
+    /// On the title's thread, from the deferred call.
+    unsafe fn densities(&self) -> Result<(), String> {
+        let zero = [slot_f32(0.0)];
+        // SAFETY (each call): forwarded from this function's contract; each takes one float.
+        unsafe {
+            if KEEP[KEEP_NO_TRAFFIC].load(Ordering::Relaxed) {
+                self.native(SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, &zero)?;
+                self.native(SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, &zero)?;
+                self.native(SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, &zero)?;
+            }
+            if KEEP[KEEP_NO_PEDS].load(Ordering::Relaxed) {
+                self.native(SET_PED_DENSITY_MULTIPLIER_THIS_FRAME, &zero)?;
+                self.native(SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME, &zero)?;
+            }
+        }
+        Ok(())
     }
 
     /// The player's place in the world ([`GET_ENTITY_COORDS`] on PLAYER_PED_ID's reference).
@@ -879,6 +1064,23 @@ impl Game {
                 log(&format!("update {frame}: god mode kept up: {why}"));
             }
         }
+        if densities_on() {
+            // SAFETY: forwarded from this function's contract.
+            if let Err(why) = unsafe { self.densities() } {
+                log(&format!("update {frame}: densities: {why}"));
+            }
+        }
+        if keeps_on() && frame >= KEEP_AT.load(Ordering::Relaxed) + GOD_EVERY {
+            KEEP_AT.store(frame, Ordering::Relaxed);
+            for index in [KEEP_VEHICLE_GOD, KEEP_INVISIBLE, KEEP_NO_RAGDOLL, KEEP_GRAVITY, KEEP_NO_POLICE, KEEP_WIND] {
+                if KEEP[index].load(Ordering::Relaxed) {
+                    // SAFETY: forwarded from this function's contract.
+                    if let Err(why) = unsafe { self.keep(index, true) } {
+                        log(&format!("update {frame}: {} kept up: {why}", KEEP_IDS[index]));
+                    }
+                }
+            }
+        }
         if CLOCK_SYNC.load(Ordering::Relaxed) && self.sites.has(CLOCK_SITES) {
             let (hour, minute, second) = local_time();
             if self.clock().is_some_and(|(h, m, _)| (h, m) != (hour, minute)) {
@@ -919,6 +1121,20 @@ fn work_waits(frame: u64) -> bool {
         || (frame.is_multiple_of(30) && (NEVER_WANTED.load(Ordering::Relaxed) || CLOCK_SYNC.load(Ordering::Relaxed)))
         || (GOD.load(Ordering::Relaxed) && frame >= GOD_AT.load(Ordering::Relaxed) + GOD_EVERY)
         || (WORLD_ON.load(Ordering::Relaxed) && frame >= WORLD_AT.load(Ordering::Relaxed) + WORLD_EVERY)
+        || densities_on()
+        || (keeps_on() && frame >= KEEP_AT.load(Ordering::Relaxed) + GOD_EVERY)
+}
+
+/// Whether no traffic or no pedestrians is on (given every update).
+fn densities_on() -> bool {
+    KEEP[KEEP_NO_TRAFFIC].load(Ordering::Relaxed) || KEEP[KEEP_NO_PEDS].load(Ordering::Relaxed)
+}
+
+/// Whether a toggle kept up every [`GOD_EVERY`] updates is on.
+fn keeps_on() -> bool {
+    [KEEP_VEHICLE_GOD, KEEP_INVISIBLE, KEEP_NO_RAGDOLL, KEEP_GRAVITY, KEEP_NO_POLICE, KEEP_WIND]
+        .iter()
+        .any(|&i| KEEP[i].load(Ordering::Relaxed))
 }
 
 /// How many of the title's updates apart god mode is given to the player again while it is on.
@@ -1034,6 +1250,28 @@ fn available(id: &str) -> Option<Result<(), String>> {
                 .ok_or_else(|| "Not in this executable: the title's natives for it were not found.".to_owned())
         }),
         id if SPAWNS.contains(&id) => game.ready(CHEAT_SITES, true),
+        "vehicle.repair" | "vehicle.clean" | "vehicle.flip" => game.ready(&[], true).and_then(|()| {
+            let act = match id {
+                "vehicle.repair" => SET_VEHICLE_FIXED,
+                "vehicle.clean" => SET_VEHICLE_DIRT_LEVEL,
+                _ => SET_VEHICLE_ON_GROUND_PROPERLY,
+            };
+            [PLAYER_PED_ID, GET_VEHICLE_PED_IS_USING, act]
+                .iter()
+                .all(|&hash| game.natives.find(hash).is_some())
+                .then_some(())
+                .ok_or_else(|| "Not in this executable: the title's natives for it were not found.".to_owned())
+        }),
+        id if KEEP_IDS.contains(&id) => {
+            let index = KEEP_IDS.iter().position(|k| *k == id).unwrap_or(0);
+            game.ready(&[], true).and_then(|()| {
+                keep_natives(index)
+                    .iter()
+                    .all(|&hash| game.natives.find(hash).is_some())
+                    .then_some(())
+                    .ok_or_else(|| "Not in this executable: the title's natives for it were not found.".to_owned())
+            })
+        }
         "player.wanted" | "player.clear_wanted" | "player.never_wanted" => game.ready(WANTED_SITES, true),
         "time.hour" | "time.forward" | "time.back" | "time.system" => game.ready(CLOCK_SITES, false),
         "time.paused" => game.ready(PAUSE_SITES, false),
@@ -1054,6 +1292,9 @@ fn value(id: &str) -> Option<Value> {
         }
         "player.never_wanted" => Value::Bool(NEVER_WANTED.load(Ordering::Relaxed)),
         "player.god" => Value::Bool(GOD.load(Ordering::Relaxed)),
+        id if KEEP_IDS.contains(&id) => {
+            Value::Bool(KEEP[KEEP_IDS.iter().position(|k| *k == id).unwrap_or(0)].load(Ordering::Relaxed))
+        }
         "time.hour" => Value::Number(f64::from(game.clock().map_or(0, |(hour, _, _)| hour))),
         "time.paused" => {
             let paused = game.at(Site::ClockPaused).and_then(|at| mem::read_vec(at, 1));
@@ -1095,6 +1336,15 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
             // Shown at once; the title's answer replaces it at its next update.
             WANTED.store(level, Ordering::Relaxed);
             asked(Request::Wanted(level), format!("Asked for wanted level {level}."))
+        }
+        ("vehicle.repair", _) => asked(Request::Vehicle(VehicleAct::Repair), "Asked to repair the vehicle you are in.".into()),
+        ("vehicle.clean", _) => asked(Request::Vehicle(VehicleAct::Clean), "Asked to clean the vehicle you are in.".into()),
+        ("vehicle.flip", _) => asked(Request::Vehicle(VehicleAct::Flip), "Asked to set the vehicle you are in upright.".into()),
+        (id, Value::Bool(on)) if KEEP_IDS.contains(&id) => {
+            let index = KEEP_IDS.iter().position(|k| *k == id).unwrap_or(0);
+            // Shown at once; kept up on the title's thread while on.
+            KEEP[index].store(on, Ordering::Relaxed);
+            asked(Request::Keep(index, on), format!("{} {}.", KEEP_IDS[index], if on { "on" } else { "off" }))
         }
         ("player.clear_wanted", _) => asked(Request::Wanted(0), "Asked for the wanted level to be cleared.".into()),
         ("player.god", Value::Bool(on)) => {
