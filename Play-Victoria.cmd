@@ -8,6 +8,11 @@ rem Xbox button glyphs in menus and prompts (also set as a user environment vari
 set "LEONIDA_PROMPTS=xbox"
 call "%~dp0scripts\victoria-game.cmd" || (echo No game folder given.& pause & exit /b 1)
 call "%~dp0scripts\victoria-sdks.cmd"
+rem XeSS frame generation through OptiScaler on RTX 20 and 30 cards, whose drivers have no DLSS frame generation: turned
+rem on here once (Enable-OptiScaler.cmd fetches it from OptiScaler's GitHub), unless Disable-OptiScaler.cmd turned it off.
+if not exist "%~dp0d3d12\target\diag\dxgi.dll" if not exist "%~dp0optiscaler\off.txt" (
+  powershell -NoProfile -Command "if ((Get-CimInstance Win32_VideoController).Name -match 'RTX\s*(20|30)\d\d') { exit 0 } else { exit 1 }" && call "%~dp0Enable-OptiScaler.cmd" quiet
+)
 rem The Victoria debug menu: a trainer DLL in the trainer folder beside this file (not part of Victoria: your own copy)
 rem is loaded into the game 12 s after the start, told where the game is (its recomp.ini), and the built-in F4 menu is
 rem switched off. Without it the built-in F4 menu stays.
