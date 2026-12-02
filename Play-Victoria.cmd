@@ -8,5 +8,9 @@ rem Xbox button glyphs in menus and prompts (also set as a user environment vari
 set "LEONIDA_PROMPTS=xbox"
 call "%~dp0scripts\victoria-game.cmd" || (echo No game folder given.& pause & exit /b 1)
 call "%~dp0scripts\victoria-sdks.cmd"
+for /f %%t in ('powershell -NoProfile -Command Get-Date -Format s') do set "VICTORIA_START=%%t"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\play-d3d12.ps1" -Game "%GAME%" -WarmAll -Log %*
+rem What Windows recorded about the graphics driver while the game ran (driver errors, GPU timeouts): saved beside the
+rem game's logs when there is any, to send with a log after a "device removed" stop.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\victoria-gpu-events.ps1" -Since "%VICTORIA_START%"
 pause
