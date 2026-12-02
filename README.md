@@ -53,7 +53,7 @@ Tools; every switch is documented in [README-mandy.md](README-mandy.md).
 | `PRECOMPILE.cmd` | Builds **every** pipeline the game has ever created, without starting it. Long the first time (an hour or more); fewer pauses in new places afterwards. |
 | `Enable-OptiScaler.cmd` / `Disable-OptiScaler.cmd` | Turns optional XeSS frame generation on or off (see below). |
 | `GPU-Timeout.cmd` | Run as administrator: raises Windows' GPU timeout from 2 to 10 s (restart needed), or restores it. For "device removed" crashes. |
-| `trainer\` | Put a `GTA6.dll` trainer here and it becomes the debug menu (loaded 12 s after the start; the built-in F4 menu turns off). |
+| `trainer\` | The **Victoria Debug Menu**, the in-game trainer by Travers on UnknownCheats, included with his permission. Loaded 12 s after the start; the built-in F4 menu turns off. Remove `GTA6.dll` to use F4 instead. |
 
 ## Recommended settings
 
@@ -63,8 +63,9 @@ New installs start on these (change them with **F1**):
   with XeSS frame generation: about 31 fps on screen, under 1 % of frames over 100 ms
   (Series X: 20–25 fps on screen).
 - **Frame generation 2x**: native DLSS frame generation on RTX 40/50 cards. On
-  **RTX 20/30**, run `Enable-OptiScaler.cmd` once: OptiScaler turns the request into
-  Intel XeSS frame generation. Keep FSR 3 frame generation off while OptiScaler is on.
+  **RTX 20/30**, `Play-Victoria.cmd` turns on OptiScaler by itself (fetched from its own
+  GitHub release): it turns the request into Intel XeSS frame generation. Keep FSR 3 frame
+  generation off while OptiScaler is on; `Disable-OptiScaler.cmd` turns it off.
 - Tuned for RTX 20-series cards: two cheaper shader forms (`LEONIDA_SHADER_OPT`,
   `LEONIDA_LEGACY_PLAIN`). Don't set `LEONIDA_WINDOW_KB=64`: here it caused 1–6 s freezes.
 
@@ -106,3 +107,6 @@ Settings tuned for RTX 20-series cards after
 [VIctory-Turing](https://github.com/AirKyzzZ/VIctory-Turing) by AirKyzzZ (GPL-3.0).
 Optional frame generation through [OptiScaler](https://github.com/optiscaler/OptiScaler)
 (GPL-3.0), not Victoria's work: see `optiscaler\README.txt`.
+The Victoria Debug Menu (`trainer\GTA6.dll`) is the in-game trainer made by **Travers on
+UnknownCheats**; all credit for it is his, and it is included with his permission
+(`trainer\README.txt`).
