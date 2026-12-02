@@ -2,8 +2,8 @@
 rem Starts Victoria on your game (the folder is asked for once, then kept in game-folder.txt). Extra switches (-SeriesS, -RayTracing, ...) go at the end of the powershell line, before %*.
 rem Before the game starts: every shader translated, and the pipelines earlier runs drew with built (a few minutes after
 rem a translator change, seconds otherwise). PRECOMPILE.cmd builds every pipeline the game ever created (long, once).
-rem Frame generation as the F1 menu has it (on where the card supports it: RTX 40 and 50). Add -NoFrameGen to
-rem the powershell line for a run without it.
+rem Upscaler and frame generation as the F1 menu has them, nothing forced: DLSS frame generation runs on RTX 40 and 50,
+rem and on RTX 20 and 30 only through a frame generation unlocker placed beside d3d12\target\diag\leonida.exe.
 rem Xbox button glyphs in menus and prompts (also set as a user environment variable).
 set "LEONIDA_PROMPTS=xbox"
 call "%~dp0scripts\victoria-game.cmd" || (echo No game folder given.& pause & exit /b 1)

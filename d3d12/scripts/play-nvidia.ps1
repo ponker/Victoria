@@ -664,6 +664,13 @@ if ($console -eq 'series-s' -and $menu['LEONIDA_UPSCALE'] -eq 'dlss' -and $setti
     $settings.Remove('LEONIDA_OWN_UPSCALER')
     $settings.Remove('LEONIDA_RENDER_SCALE')
 }
+# Victoria: DLSS chosen in the F1 menu wins over the title's own upscaler that the default -Lowest 1080 (which nobody
+# typed) brings, on either console; a typed -Resolution or -Lowest, or an own-upscaler setting, still holds it.
+if ($menu['LEONIDA_UPSCALE'] -eq 'dlss' -and $settings.LEONIDA_UPSCALE -eq 'dlss' -and $settings.LEONIDA_OWN_UPSCALER -eq '1' -and
+    $typedNames -notcontains 'Lowest' -and $typedNames -notcontains 'Resolution' -and
+    -not $menu.Contains('LEONIDA_OWN_UPSCALER') -and -not $More.ContainsKey('LEONIDA_OWN_UPSCALER')) {
+    $settings.Remove('LEONIDA_OWN_UPSCALER')
+}
 # DLSS frame generation and real ray tracing do not work together yet (0.1 frames a second): with ray tracing
 # on, frame generation is left off and Smooth Motion can do the extra frames.
 if ($settings.LEONIDA_BVH_BUILDER -eq '1' -and $settings.LEONIDA_FRAME_GEN -and $settings.LEONIDA_FG_WITH_RT -ne '1') {
@@ -704,7 +711,8 @@ if ($settings.LEONIDA_FSR_FRAMEGEN -eq '1') {
 # the HUD over it, 2026-11-27). Frame generation alone keeps the title's own upscaler: its depth and motion
 # vectors are the G-buffer pass's (leonida-gpu's fg.rs, LEONIDA_FG_GBUFFER).
 if ($console -eq 'series-x') {
-    if ($settings.LEONIDA_UPSCALE -eq 'dlss' -and -not $Dlss -and -not $More.ContainsKey('LEONIDA_UPSCALE')) {
+    # Victoria: a DLSS chosen in the F1 menu is the player's to try (the world may be unlit): only an implied one is undone.
+    if ($settings.LEONIDA_UPSCALE -eq 'dlss' -and -not $Dlss -and -not $More.ContainsKey('LEONIDA_UPSCALE') -and $menu['LEONIDA_UPSCALE'] -ne 'dlss') {
         # Asked for by -FrameGen alone ($wantDlss above), not by -Dlss: the title's own upscaler stays.
         $settings.Remove('LEONIDA_UPSCALE')
         if (-not $settings.LEONIDA_RENDER_SCALE) { $settings.LEONIDA_RENDER_SCALE = $dlssScale.quality }
