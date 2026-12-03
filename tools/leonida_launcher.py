@@ -720,6 +720,13 @@ def tool_command(name: str, repo: str = REPO, windows: bool = WINDOWS) -> list[s
     if name == "build":
         return ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                 os.path.join(runtime, "scripts", "build-nvidia.ps1")]
+    # Victoria: XeSS frame generation through OptiScaler on and off, and the GPU timeout fix (asks for admin rights).
+    if name == "optiscaler_on":
+        return ["cmd", "/c", os.path.join(repo, "Enable-OptiScaler.cmd"), "quiet"]
+    if name == "optiscaler_off":
+        return ["cmd", "/c", os.path.join(repo, "Disable-OptiScaler.cmd")]
+    if name == "gpu_timeout":
+        return ["cmd", "/c", os.path.join(repo, "GPU-Timeout.cmd")]
     raise ValueError(f"unknown tool {name}")
 
 

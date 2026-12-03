@@ -725,6 +725,23 @@ if ($console -eq 'series-s' -and $menu['LEONIDA_UPSCALE'] -eq 'dlss' -and $setti
     $settings.Remove('LEONIDA_OWN_UPSCALER')
     $settings.Remove('LEONIDA_RENDER_SCALE')
 }
+# Victoria: what Play-Victoria.cmd sets up, for starts that do not come through it (the launcher's PLAY): the debug menu
+# (trainer\GTA6.dll, loaded 12 s in, the built-in F4 menu off, its recomp.ini naming the game folder) and, on RTX 20
+# and 30 cards, XeSS frame generation through OptiScaler unless Disable-OptiScaler.cmd turned it off. Each step only
+# when nothing set it up already, so a start through Play-Victoria.cmd is as before.
+$victoria = Split-Path $root
+$trainer = Join-Path $victoria 'trainer\GTA6.dll'
+if (-not $DryRun -and (Test-Path $trainer) -and -not $env:LEONIDA_LOAD_DLLS -and -not $settings.Contains('LEONIDA_LOAD_DLLS')) {
+    $settings.LEONIDA_LOAD_DLLS = $trainer; $settings.LEONIDA_MENU = '0'; $settings.LEONIDA_LOAD_DLLS_DELAY_S = '12'
+    "[recomp]`r`nid=VIctory`r`ngamedir=$(Split-Path $Exe)`r`n" | Set-Content -LiteralPath (Join-Path $victoria 'trainer\recomp.ini') -Encoding ascii -NoNewline
+    Write-Host 'Victoria debug menu: trainer\GTA6.dll is loaded 12 s after the start; the built-in F4 menu is off.'
+}
+$optiOff = Join-Path $victoria 'optiscaler\off.txt'
+$optiOn = Join-Path $victoria 'Enable-OptiScaler.cmd'
+if (-not $DryRun -and (Test-Path $optiOn) -and -not (Test-Path (Join-Path (Split-Path $leonida) 'dxgi.dll')) -and -not (Test-Path $optiOff) -and
+    ((Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue).Name -match 'RTX\s*(20|30)\d\d')) {
+    & cmd /c $optiOn quiet
+}
 # Victoria: OptiScaler beside the exe (Enable-OptiScaler.cmd) blocks the swap chain's change to 10 bits that frame
 # generation brings, which left the picture black: the present stays 8 bits there unless set otherwise.
 if ((Test-Path (Join-Path (Split-Path $leonida) 'dxgi.dll')) -and -not $settings.Contains('LEONIDA_PRESENT_10BIT')) { $settings.LEONIDA_PRESENT_10BIT = '0' }

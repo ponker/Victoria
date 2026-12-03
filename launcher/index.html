@@ -5,29 +5,37 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- launcher/serve.py writes this run's token here; opened as a file, the page shows sample data instead. -->
 <meta name="leonida-token" content="">
-<title>Leonida Launcher</title>
+<title>Victoria Launcher</title>
 <style>
 /* Layout, after the usual shape of a publisher's game launcher: a slim black rail of square tiles with a selection
    bar, picture art over the whole window, the sections as uppercase words top right, the logo with one big light
    button and a small menu button beside it. The other pages are a dark sheet over the art.
    The page loads nothing from the network: system fonts, the repository's assets/logo.svg, and the background
    picture the server keeps on this PC (else art drawn here). */
+/* Victoria: the look of the Victoria status site (watchvictoria.base44.app): deep violet, hot pink with a neon glow,
+   lavender and cyan; Inter Tight, Inter and JetBrains Mono (SIL OFL, launcher/fonts), served by launcher/serve.py. */
+@font-face { font-family: "Inter Tight"; src: url("/fonts/InterTight.ttf") format("truetype"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("/fonts/Inter.ttf") format("truetype"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("/fonts/JetBrainsMono.ttf") format("truetype"); font-weight: 100 800; font-display: swap; }
 :root {
   color-scheme: dark;
-  --ink: #0b0b0d;          /* text on the light button, and the dark sheet */
-  --panel: #18181b;
-  --panel-2: #212125;
-  --line: #2e2e33;
-  --text: #f4f4f5;
-  --muted: #a3a3ab;
-  --faint: #6e6e77;
-  --accent: #fa5776;       /* from the middle of the logo's gradient: the selection bar, switches that are on */
-  --accent-2: #fc724f;
+  --ink: #0d0819;          /* text on the light button, and the dark sheet */
+  --panel: hsl(265 59% 14%);
+  --panel-2: hsl(265 54% 17%);
+  --line: hsl(266 45% 22%);
+  --text: hsl(270 100% 97%);
+  --muted: hsl(263 24% 72%);
+  --faint: hsl(263 18% 52%);
+  --accent: #ff57b8;       /* the site's hot pink: the selection bar, switches that are on */
+  --accent-2: #b9a6ff;     /* lavender */
+  --cyan: hsl(186 100% 50%);
+  --violet: hsl(262 61% 11%);
+  --glow: 0 0 36px -10px rgba(255, 45, 170, .9);
   --warn: #ffc15a;
   --bad: #ff6b5e;
-  --font: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, "Liberation Sans", sans-serif;
-  --font-heavy: "Segoe UI Black", "Arial Black", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "Cascadia Mono", Consolas, "DejaVu Sans Mono", ui-monospace, monospace;
+  --font: "Inter", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font-heavy: "Inter Tight", "Segoe UI Black", "Arial Black", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
   --pad: 58px;
 }
 *, *::before, *::after { box-sizing: border-box; }
@@ -229,6 +237,25 @@ h2.label { font: 700 12px/1 var(--font); letter-spacing: .16em; text-transform: 
   .field { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* ---- Victoria theme (after watchvictoria.base44.app): violet surfaces, pink neon on what is chosen or pressed ---- */
+body { background: var(--violet); }
+.rail { background: hsl(263 66% 7%); border-right: 1px solid var(--line); }
+.rail .logo img { width: 64px; height: 64px; filter: drop-shadow(0 0 10px rgba(255, 45, 170, .45)); }
+.top nav a[aria-current="page"] { color: #fff; text-shadow: 0 0 14px rgba(255, 87, 184, .9); }
+.top nav a:hover { color: #fff; }
+.play { color: #fff; background: linear-gradient(180deg, #ff6ec4 0%, #ff57b8 55%, #e0399c 100%); border-color: rgba(255, 87, 184, .8);
+        box-shadow: 0 0 46px -8px rgba(255, 45, 170, .95); font-family: var(--font-heavy); }
+.play:hover { background: linear-gradient(180deg, #ff86ce 0%, #ff6ec4 55%, #ff57b8 100%); box-shadow: 0 0 56px -6px rgba(255, 45, 170, 1); }
+.play.is-stop { color: #fff; background: linear-gradient(180deg, #ff7a6e, #d8463b); box-shadow: 0 0 40px -10px rgba(255, 80, 60, .9); }
+.kebab { background: var(--panel-2); color: var(--text); border-color: var(--line); }
+.kebab:hover { background: var(--line); }
+.btn { background: var(--panel-2); border-color: var(--line); border-radius: 10px; }
+.btn:hover { border-color: var(--accent); box-shadow: var(--glow); }
+.page-head h1 { font-family: var(--font-heavy); background: linear-gradient(90deg, #fff, var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.wordmark-logo { width: min(420px, 60vw); height: auto; filter: drop-shadow(0 0 24px rgba(255, 45, 170, .5)); }
+pre, code { font-family: var(--font-mono); }
+.logsheet, .logchip { background: hsl(265 59% 9% / .94); backdrop-filter: blur(12px); }
 </style>
 </head>
 <body>
@@ -243,11 +270,11 @@ h2.label { font: 700 12px/1 var(--font); letter-spacing: .16em; text-transform: 
 
 <div class="app" id="app" data-rail="narrow">
   <aside class="rail">
-    <a class="logo" href="#play" aria-label="Leonida"><img data-logo src="../assets/logo.svg" alt=""><b>LEONIDA</b></a>
+    <a class="logo" href="#play" aria-label="Victoria"><img src="/assets/victoria-logo.png" alt=""><b>VICTORIA</b></a>
     <nav class="lib" aria-label="Library">
-      <a class="game" href="#play" aria-current="page" title="Leonida">
-        <span class="tile" id="game-tile"><img data-logo src="../assets/logo.svg" alt=""></span>
-        <span class="name"><b>Leonida</b><small id="game-state">Ready</small></span>
+      <a class="game" href="#play" aria-current="page" title="Victoria">
+        <span class="tile" id="game-tile"><img data-logo src="/assets/victoria-logo.png" alt=""></span>
+        <span class="name"><b>Victoria</b><small id="game-state">Ready</small></span>
       </a>
     </nav>
     <button class="rail-toggle" type="button" id="rail-toggle" aria-label="Show or hide the names" title="Show or hide the names"><svg class="ic" aria-hidden="true"><use href="#i-panel"/></svg></button>
@@ -262,15 +289,14 @@ h2.label { font: 700 12px/1 var(--font); letter-spacing: .16em; text-transform: 
       <nav aria-label="Sections" id="nav">
         <a href="#play">Play</a><a href="#mods">Mods</a><a href="#saves">Saves</a><a href="#captures">Captures</a><a href="#tools">Tools</a><a href="#settings">Settings</a>
       </nav>
-      <button class="avatar" type="button" id="avatar" aria-label="About Leonida" title="About Leonida"><img data-logo src="../assets/logo.svg" alt=""></button>
+      <button class="avatar" type="button" id="avatar" aria-label="About Victoria" title="About Victoria"><img data-logo src="/assets/victoria-logo.png" alt=""></button>
     </header>
 
     <div class="scroll" id="scroll">
       <!-- Play -->
       <section id="page-play">
         <div class="title">
-          <img class="biglogo" data-logo src="../assets/logo.svg" alt="">
-          <h1 class="wordmark">Leonida</h1>
+          <h1 class="wordmark"><img class="wordmark-logo" src="/assets/victoria-logo.png" alt="Victoria"></h1>
           <div class="cta">
             <button class="play" type="button" id="play">Play</button>
             <button class="kebab" type="button" id="kebab" aria-label="More for this start" aria-haspopup="menu" aria-expanded="false"><i></i></button>
@@ -345,7 +371,7 @@ h2.label { font: 700 12px/1 var(--font); letter-spacing: .16em; text-transform: 
              game's executable and a Direct3D 12 layer that draws its frames on your graphics card.</p>
           <p>It is an unofficial, independent project. It is not made, endorsed or supported by the game's publisher, and it contains none of
              the game: you build it from a copy you own, and the game itself never goes online. The picture behind PLAY is the
-             game's key art, fetched once from rockstargames.com and kept on this PC, unless you choose your own in Settings; the logo is the repository's assets/logo.svg.</p>
+             art the launcher draws itself, unless you choose your own picture in Settings; the logo is Victoria's (assets/victoria-logo.png). The launcher fetches nothing from the internet.</p>
           <h2 class="label" style="margin:10px 0 0">Built on the work of others</h2>
           <ul>
             <li>VIctory by Marvisak and its contributors: the loader, the runtime services, the Direct3D 12 back end, the shader recompiler</li>
@@ -459,7 +485,7 @@ const GROUPS = [
     { key: "log", kind: "switch", label: "Write a log file", windows: true, help: "The runtime's log goes to %LOCALAPPDATA%\\Leonida\\logs." } ] },
   { title: "Launcher", fields: [
     { key: "background", kind: "file", label: "Background picture", placeholder: "The key art, kept in %APPDATA%\\Leonida",
-      help: "A picture of your own behind PLAY. Without one, the launcher fetches the game's key art from rockstargames.com once and keeps it in %APPDATA%\\Leonida. Pictures are never part of the repository." } ] },
+      help: "A picture of your own behind PLAY. Without one, the launcher draws its own background (it fetches nothing). Keeps it in %APPDATA%\\Leonida. Pictures are never part of the repository." } ] },
 ];
 // Four ready setups, offered in the menu beside PLAY.
 const PRESETS = [
@@ -747,6 +773,10 @@ const TOOLS = [
   { id: "dry_run", name: "Check this start", text: "Runs the start script with -DryRun: it prints the settings this start would run with and stops. Nothing is built or started.", button: "Check" },
   { id: "get_dlss", name: "Fetch NVIDIA's DLSS files", text: "DLSS and frame generation need a few of NVIDIA's own files that no repository may carry. This fetches about 70 MB from NVIDIA's GitHub, once.", button: "Fetch", confirm: "This downloads about 70 MB from NVIDIA's GitHub." },
   { id: "build", name: "Rebuild the runtime", text: "Builds d3d12 again (d3d12\\scripts\\build-nvidia.ps1). Minutes; needed after NVIDIA's files arrive or the code changes.", button: "Rebuild" },
+  { id: "precompile_all", name: "Precompile everything", text: "Translates every shader and builds every pipeline the game has ever created, without starting it: fewer pauses in new places. An hour or more the first time; set NVIDIA's Shader Cache Size to Unlimited.", button: "Precompile", confirm: "This can take an hour or more." },
+  { id: "optiscaler_on", name: "XeSS frame generation on", text: "OptiScaler (free, GPL-3.0, not Victoria's work) turns DLSS frame generation into Intel XeSS frame generation, for RTX 20 and 30 cards. Fetched from OptiScaler's own release the first time.", button: "Turn on" },
+  { id: "optiscaler_off", name: "XeSS frame generation off", text: "Removes OptiScaler from beside the game (RTX 40 and 50 cards use NVIDIA's own frame generation).", button: "Turn off" },
+  { id: "gpu_timeout", name: "GPU timeout fix", text: "Raises the time Windows waits on the graphics card from 2 to 10 seconds, for \"device removed\" stops. Asks for administrator rights; restart the PC after.", button: "Apply", confirm: "Windows will ask for administrator rights." },
   { id: "open_logs", name: "Logs", text: "The runtime's log files, when Write a log file is on: %LOCALAPPDATA%\\Leonida\\logs.", button: "Open the folder", open: "logs" },
 ];
 function runTool(id) { act("tool", { name: id }).then(() => showLog(true)); }

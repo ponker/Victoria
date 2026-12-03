@@ -145,6 +145,15 @@ def background_picture(settings: dict, folder: str | None = None) -> str:
     return max(found)[1] if found else ""
 
 
+# Victoria: the only files served besides the page: the logo and the fonts it names (launcher/fonts, SIL OFL).
+STATIC = {
+    "/assets/victoria-logo.png": ("assets/victoria-logo.png", "image/png"),
+    "/fonts/Inter.ttf": ("launcher/fonts/Inter.ttf", "font/ttf"),
+    "/fonts/InterTight.ttf": ("launcher/fonts/InterTight.ttf", "font/ttf"),
+    "/fonts/JetBrainsMono.ttf": ("launcher/fonts/JetBrainsMono.ttf", "font/ttf"),
+}
+
+
 def fetch_art(folder: str, url: str = ART_URL, timeout: float = 30.0) -> str:
     """Downloads the picture at `url` into `folder` as background.<its type> and returns that path. Raises OSError
     (no network, an HTTP error) or ValueError (not a PNG, JPEG or WebP, or too big); nothing is kept then. The request
@@ -396,6 +405,12 @@ class Launcher:
                 if not core.WINDOWS:
                     raise ValueError("The dry run is a switch of the Windows start script.")
                 command = core.play_command(settings, repo=self.repo) + ["-DryRun"]
+            elif name == "precompile_all":
+                # Victoria: every pipeline the game ever created, without starting it (as PRECOMPILE.cmd).
+                settings = self.settings()
+                if not core.WINDOWS:
+                    raise ValueError("The precompile is a switch of the Windows start script.")
+                command = core.play_command(settings, repo=self.repo) + ["-PrecompileAll", "-PrecompileOnly"]
             else:
                 command = core.tool_command(name, repo=self.repo)
         except ValueError as err:
@@ -544,9 +559,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             f'<meta name="leonida-token" content="{self.token}">', 1).encode("utf-8")
         self._head(200, "text/html; charset=utf-8", len(body), {
             "Set-Cookie": f"leonida={self.token}; HttpOnly; SameSite=Strict; Path=/",
-            "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+            "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src 'self'; "
                                        "img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
         })
+        self.wfile.write(body)
+
+    def _static(self, path: str) -> None:
+        """Victoria: the logo and the fonts the page names, from the fixed list STATIC (never a path from the page)."""
+        name, kind = STATIC[path]
+        try:
+            with open(os.path.join(REPO, *name.split("/")), "rb") as f:
+                body = f.read()
+        except OSError:
+            self._refuse(404, "Nothing here.")
+            return
+        self._head(200, kind, len(body), {"Cache-Control": "max-age=86400"})
         self.wfile.write(body)
 
     def _logo(self) -> None:
@@ -623,6 +650,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._page()
         elif path == "/assets/logo.svg":
             self._logo()
+        elif path in STATIC:
+            self._static(path)
         elif path == "/api/state":
             if self._has_token():
                 self._json(200, self.launcher.state())
@@ -734,7 +763,9 @@ def main() -> int:
     ap.add_argument("--repo", default=REPO,
                     help="the checkout whose start scripts and builds are meant (default: the one this file is in)")
     ap.add_argument("--no-art", action="store_true",
-                    help="do not fetch the key art when there is no background picture yet")
+                    help="do not fetch the key art when there is no background picture yet (the default in Victoria)")
+    ap.add_argument("--art", action="store_true",
+                    help="Victoria: do fetch the game's key art from rockstargames.com when there is no background yet")
     a = ap.parse_args()
 
     launcher = Launcher(settings_path=a.settings, can_run=not a.no_run, repo=os.path.abspath(a.repo))
@@ -747,7 +778,8 @@ def main() -> int:
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"launcher: {url}" + ("  (preview: nothing is started)" if a.no_run else ""), flush=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    if not a.no_art:
+    # Victoria: the game's key art is fetched only when asked for (--art); the page draws its own background.
+    if a.art and not a.no_art:
         threading.Thread(target=launcher.ensure_art, daemon=True).start()
     if not a.no_window:
         open_window(url)
