@@ -256,6 +256,11 @@ body { background: var(--violet); }
 .wordmark-logo { width: min(420px, 60vw); height: auto; filter: drop-shadow(0 0 24px rgba(255, 45, 170, .5)); }
 pre, code { font-family: var(--font-mono); }
 .logsheet, .logchip { background: hsl(265 59% 9% / .94); backdrop-filter: blur(12px); }
+/* Victoria: no rail; the round button top right is the logo alone, without the white disc behind it. */
+.rail { display: none !important; }
+.app, .app[data-rail="wide"] { grid-template-columns: minmax(0, 1fr) !important; }
+.avatar { background: none !important; box-shadow: none !important; border: 0 !important; border-radius: 0 !important; width: 72px; height: 40px; overflow: visible; }
+.avatar img { width: 72px; height: 40px; object-fit: contain; filter: drop-shadow(0 0 8px rgba(255, 45, 170, .55)); }
 </style>
 </head>
 <body>
@@ -367,20 +372,29 @@ pre, code { font-family: var(--font-mono); }
       <section class="page" id="page-about" hidden>
         <header class="page-head"><h1>About</h1><p id="build"></p></header>
         <div class="prose">
-          <p>Leonida is a compatibility runtime that runs your own copy of the Xbox Series build of GTA VI on a PC: a loader that maps the
-             game's executable and a Direct3D 12 layer that draws its frames on your graphics card.</p>
+          <p><b>Victoria</b> runs your own copy of the Xbox Series build of GTA VI on a Windows PC. It is a performance fork of
+             mandy (ProjectLeonida's Leonida runtime: a loader that maps the game's executable and a Direct3D 12 layer that draws its
+             frames on your graphics card), tuned for RTX 20-series cards and made easy to set up.</p>
+          <p>What Victoria adds: a one-click start and this launcher; settings tuned for RTX 20 cards (Series S profile, the RTX 20
+             shader settings); XeSS frame generation on RTX 20 and 30 cards through OptiScaler, turned on by itself; the Victoria
+             Debug Menu (a trainer by Travers on UnknownCheats, with his permission); a full precompile; a fix for the GPU timeout;
+             logs of driver errors and of CPU, RAM and video-memory use; and fixes ported from the forks below.</p>
           <p>It is an unofficial, independent project. It is not made, endorsed or supported by the game's publisher, and it contains none of
              the game: you build it from a copy you own, and the game itself never goes online. The picture behind PLAY is the
              art the launcher draws itself, unless you choose your own picture in Settings; the logo is Victoria's (assets/victoria-logo.png). The launcher fetches nothing from the internet.</p>
           <h2 class="label" style="margin:10px 0 0">Built on the work of others</h2>
           <ul>
+            <li>ProjectLeonida/mandy and its contributors: the runtime Victoria is built on</li>
             <li>VIctory by Marvisak and its contributors: the loader, the runtime services, the Direct3D 12 back end, the shader recompiler</li>
             <li>avatarmanz/VIctory-7900XTX, the fork this one started from</li>
             <li>fxceless/victory-fork, DexNom/VIctory, Belobug/VIctory-Belobug-AMD, FQY55kai/ZJOU-VICTORY, myokex/victory-amd</li>
             <li>Aki-Developer, who shared the aki-runtime port for reference</li>
+            <li>trustno1-coder/VIctory-NVIDIA, Kemerd/Broadside-RT, readmet3xt-lab/Foxhound, Darner (the present port) and
+                AirKyzzZ/VIctory-Turing (the RTX 20 settings)</li>
+            <li>OptiScaler (GPL-3.0) for XeSS frame generation, and Travers on UnknownCheats for the Victoria Debug Menu</li>
             <li>NVIDIA's DLSS and Streamline, which you fetch yourself under NVIDIA's own licences</li>
           </ul>
-          <p>Full credits are in d3d12/README.md and README.md. Licence: GPL-3.0-or-later (the LICENSE file). The launcher is part of it.</p>
+          <p>Full credits are in README.md and README-mandy.md. Licence: GPL-3.0-or-later (the LICENSE file). The launcher is part of it.</p>
         </div>
       </section>
     </div>
@@ -807,7 +821,7 @@ function route() {
   paintArt();
 }
 function render() {
-  $("build").textContent = "Leonida " + S.version + ", for package " + S.package + (S.can_run ? "." : S.sample ? ". Sample data." : ". Preview: nothing is started.");
+  $("build").textContent = "Victoria " + S.version + ", for package " + S.package + (S.can_run ? "." : S.sample ? ". Sample data." : ". Preview: nothing is started.");
   renderPlay(); renderSettings(); renderMods(); renderSaves(); renderCaptures(); renderTools();
   $("log").textContent = S.log.join("\n");
 }
