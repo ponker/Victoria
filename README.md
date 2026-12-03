@@ -34,7 +34,8 @@ and built ahead of later starts (see below).
 
 Ready-made release downloads are paused; this repository holds the source only.
 
-1. Clone or download this repository and install Rust and Visual Studio 2022 Build Tools.
+1. Clone it with its submodule, `git clone --recursive https://github.com/ponker/Victoria`, and
+   install Rust and Visual Studio 2022 Build Tools.
 2. Run **`Play-Victoria.cmd`**. The first time it asks for your game folder (kept in
    `game-folder.txt`), fetches NVIDIA's and AMD's runtime files it needs, and builds the
    layer (a few minutes).

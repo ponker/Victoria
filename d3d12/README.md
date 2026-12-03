@@ -20,7 +20,7 @@ title's choice sits at its 1080 floor there. The card is busy about 92% of the f
 files are there (`Get-NVIDIA-DLSS.cmd`): it shows twice the frames, held by Reflex a little under the rate
 the machine renders at (the default, `LEONIDA_FG_LIMIT_FPS` unset or `auto`, however generation is turned on; a number fixes the
 frames shown a second, `0` removes the limit) with presents paced evenly (`LEONIDA_PRESENT_SMOOTH`); `-NoFrameGen` turns it off. The
-measurements and what is still wrong in the picture are in the [top-level README](../README.md#where-it-stands).
+measurements and what is still wrong in the picture are in the [top-level README](../README-mandy.md#where-it-stands).
 
 ## Leonida's picture fixes
 
