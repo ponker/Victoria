@@ -177,6 +177,29 @@ pub(crate) fn limited_host_ram() -> bool {
     *LIMITED.get_or_init(|| memory_status().is_some_and(|s| s.ullTotalPhys <= 32 * GIB))
 }
 
+/// Host memory pressure by the PC's own sizes ([`next_pressure_relative`]), and half the texture budget under it
+/// instead of a flat 64 MB. On by default above 16 GB of RAM, where the fixed rule held a 32 GB PC under pressure for
+/// most of play; `LEONIDA_PRESSURE_RELATIVE=0` keeps the fixed rule (port of Foxhound 804431e1 / 2f1fb79b).
+pub(crate) fn pressure_relative() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| match std::env::var("LEONIDA_PRESSURE_RELATIVE") {
+        Ok(v) => v.trim() == "1",
+        Err(_) => memory_status().is_some_and(|s| s.ullTotalPhys > 16 * GIB),
+    })
+}
+
+/// Commit entered at max(3 GB, 8 % of the commit limit) left, left at 1.5 times that; physical entered at 6 % of
+/// RAM free, left at 10 %. Either enters; both must clear to leave.
+fn next_pressure_relative(was: bool, physical: u64, commit: u64, total_physical: u64, commit_limit: u64) -> bool {
+    let commit_line = (3 * GIB).max(commit_limit / 100 * 8);
+    let (physical_in, physical_out) = (total_physical / 100 * 6, total_physical / 10);
+    if was {
+        commit < commit_line / 2 * 3 || physical < physical_out
+    } else {
+        commit <= commit_line || physical <= physical_in
+    }
+}
+
 fn next_pressure(was: bool, physical: u64, commit: u64) -> bool {
     if was {
         physical < 5 * GIB || commit < 6 * GIB
@@ -191,7 +214,11 @@ pub(crate) fn refresh() {
     let (physical, commit) = (status.ullAvailPhys, status.ullAvailPageFile);
     HEADROOM.store(physical.min(commit), Ordering::Relaxed);
     let was = pressured();
-    let pressure = next_pressure(was, physical, commit);
+    let pressure = if pressure_relative() {
+        next_pressure_relative(was, physical, commit, status.ullTotalPhys, status.ullTotalPageFile)
+    } else {
+        next_pressure(was, physical, commit)
+    };
     count(SAID_LOOKS);
     if pressure {
         count(SAID_PRESSURED);
@@ -250,6 +277,8 @@ pub(crate) fn critical_commit() -> bool {
 pub(crate) fn prefetch_limit(bytes: u64, pressure: bool, critical: bool, limited: bool, staging: u64) -> u64 {
     if critical {
         bytes.min(16 << 20)
+    } else if pressure && pressure_relative() && !(limited && staging >= GIB) {
+        bytes / 2
     } else if pressure || (limited && staging >= GIB) {
         bytes.min(64 << 20)
     } else {
@@ -277,6 +306,22 @@ mod tests {
     }
 
     #[test]
+    fn relative_pressure_goes_by_the_pcs_own_sizes() {
+        let r = next_pressure_relative;
+        // 32 GB RAM, 64 GB commit limit: commit line 5.1 GB; physical in 1.9 GB, out 3.2 GB.
+        assert!(!r(false, 2560 * MIB, 26 * GIB, 32 * GIB, 64 * GIB));
+        assert!(r(false, 1800 * MIB, 26 * GIB, 32 * GIB, 64 * GIB));
+        assert!(r(false, 8 * GIB, 5 * GIB, 32 * GIB, 64 * GIB));
+        assert!(r(true, 3 * GIB, 26 * GIB, 32 * GIB, 64 * GIB));
+        assert!(!r(true, 4 * GIB, 26 * GIB, 32 * GIB, 64 * GIB));
+        assert!(r(true, 8 * GIB, 7 * GIB, 32 * GIB, 64 * GIB));
+        // 16 GB RAM, 32 GB commit limit: commit line 3 GB; physical in 0.96 GB.
+        assert!(!r(false, 1200 * MIB, 10 * GIB, 16 * GIB, 32 * GIB));
+        assert!(r(false, 900 * MIB, 10 * GIB, 16 * GIB, 32 * GIB));
+        assert!(r(false, 4 * GIB, 3 * GIB, 16 * GIB, 32 * GIB));
+    }
+
+    #[test]
     fn either_constraint_enters_pressure_and_both_must_recover() {
         assert!(next_pressure(false, 12 * GIB, 4 * GIB));
         assert!(next_pressure(false, 3 * GIB, 16 * GIB));
@@ -293,7 +338,7 @@ mod tests {
         assert_eq!(prefetch_limit(512 << 20, false, false, false, 2 * GIB), 512 << 20);
         assert_eq!(prefetch_limit(0, true, true, false, 0), 0);
         assert_eq!(prefetch_limit(8 << 20, true, true, false, 0), 8 << 20);
-        assert_eq!(prefetch_limit(512 << 20, true, false, false, 0), 64 << 20);
+        assert_eq!(prefetch_limit(512 << 20, true, false, false, 0), if pressure_relative() { 256 << 20 } else { 64 << 20 });
         assert_eq!(prefetch_limit(512 << 20, true, true, false, 0), 16 << 20);
         assert_eq!(prefetch_limit(192 << 20, false, false, false, 0), 192 << 20);
     }
