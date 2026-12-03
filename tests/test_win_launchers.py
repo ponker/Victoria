@@ -235,7 +235,7 @@ function Get-ItemProperty {
     if ("$Path" -like 'stub*') {
         $value = @($global:vram)[[int]("$Path".Substring(4))]
         if ($value -is [string] -and $value -eq 'THROW') { throw [System.Security.SecurityException]::new('Requested registry access is not allowed.') }
-        return [pscustomobject]@{ 'HardwareInformation.qwMemorySize' = $value }
+        return [pscustomobject]@{ DriverDesc = 'NVIDIA GeForce RTX 4070'; 'HardwareInformation.qwMemorySize' = $value }
     }
     Microsoft.PowerShell.Management\Get-ItemProperty -Path $Path -Name $Name @Rest
 }
@@ -353,6 +353,19 @@ Show-Case 'S-auto-none' 8GB @{ Lowest = '1080' }
             command = r"""
 $ErrorActionPreference = 'Stop'
 $global:cards = @('AMD Radeon RX 9070')
+# Card names now come from the registry's DriverDesc (the WMI workaround); one adapter per $global:cards entry.
+function Get-ChildItem {
+    [CmdletBinding()]
+    param([Parameter(Position = 0)]$Path, [Parameter(ValueFromRemainingArguments = $true)]$Rest)
+    if ("$Path" -like 'HKLM:*{4d36e968*') { return @(for ($i = 0; $i -lt @($global:cards).Count; $i++) { [pscustomobject]@{ PSPath = "stub$i" } }) }
+    Microsoft.PowerShell.Management\Get-ChildItem -Path $Path @Rest
+}
+function Get-ItemProperty {
+    [CmdletBinding()]
+    param([Parameter(Position = 0)]$Path, [string]$Name, [Parameter(ValueFromRemainingArguments = $true)]$Rest)
+    if ("$Path" -like 'stub*') { return [pscustomobject]@{ DriverDesc = @($global:cards)[[int]("$Path".Substring(4))] } }
+    Microsoft.PowerShell.Management\Get-ItemProperty -Path $Path -Name $Name @Rest
+}
 function Get-CimInstance {
     param([string]$ClassName)
     if ($ClassName -eq 'Win32_VideoController') { return @($global:cards | ForEach-Object { [pscustomobject]@{ Name = $_ } }) }

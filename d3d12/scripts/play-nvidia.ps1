@@ -161,7 +161,9 @@ if (-not $DryRun -and -not (Test-Path $leonida)) { Write-Host "No $leonida. Buil
 # Windows 10's own Direct3D 12 stops at shader model 6.5 and refuses every translated pipeline (6.6): there the
 # exe needs Microsoft's newer runtime beside it, which it asks Windows for (apps\leonida\src\agility.rs).
 # Nothing is downloaded here: Get-D3D12.cmd fetches it once.
-$windowsBuild = [int](Get-CimInstance Win32_OperatingSystem).BuildNumber
+# Victoria: no WMI on the way to the game (a hung WMI service held every start at its first query, 2026-12-03).
+$winVer = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue
+$windowsBuild = if ($winVer.CurrentBuildNumber) { [int]$winVer.CurrentBuildNumber } else { 22000 }
 $agility = Join-Path (Split-Path $leonida) 'D3D12\D3D12Core.dll'
 if ($windowsBuild -lt 22000 -and -not (Test-Path $agility)) {
     Write-Host "Windows 10 (build $windowsBuild): its own Direct3D 12 refuses the game's shaders (shader model 6.6)."
@@ -405,7 +407,9 @@ $vram = 0
 # it), the launcher's card_memory too: anything else (a shorter or longer array, a string) is no size. Each adapter is
 # read in its own try and the class is listed without stopping at an error, so one unreadable or odd adapter skips
 # that adapter only, never the ones after it.
+$gpuNames = @()
 foreach ($key in @(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}' -ErrorAction SilentlyContinue)) {
+    try { $gpuNames += "$((Get-ItemProperty $key.PSPath -Name DriverDesc -ErrorAction Stop).DriverDesc)" } catch { }
     try {
         $q = (Get-ItemProperty $key.PSPath -Name 'HardwareInformation.qwMemorySize' -ErrorAction Stop).'HardwareInformation.qwMemorySize'
         if ($q -is [byte[]]) { $q = if ($q.Length -eq 8) { [BitConverter]::ToUInt64($q, 0) } else { $null } }
@@ -468,7 +472,7 @@ if (-not $FrameGen -and -not $NoFrameGen -and -not (@($CardMask) -contains 'NoFr
     # The card the title runs on: with -Adapter, the cards whose name holds it (any case, as the runtime picks it;
     # every card when none does), so an AMD card chosen beside an RTX 40 gets no DLSS frame generation (review of
     # #3272); without it, every card, as before.
-    $cardNames = @(try { Get-CimInstance Win32_VideoController -ErrorAction Stop | ForEach-Object { "$($_.Name)" } } catch { })
+    $cardNames = @($gpuNames | Where-Object { $_ })
     if ($Adapter) {
         $picked = @($cardNames | Where-Object { $_.IndexOf($Adapter, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
         if ($picked.Count) { $cardNames = $picked }
@@ -588,7 +592,7 @@ if ($PSBoundParameters.ContainsKey('WindowsBarMB')) {
     # Under 48 GB since 2026-11-27: on a 32 GB PC the layer held 28 GB (19 of it in memory), the PC had 745 MB
     # free and read 100-200 pages a second from the page file; with the windows in the card's memory it held 24.7
     # GB and the PC had 3 GB free. The frame took as long either way.
-    $ram = try { (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory } catch { 0 }
+    $ram = try { Add-Type -AssemblyName Microsoft.VisualBasic; (New-Object Microsoft.VisualBasic.Devices.ComputerInfo).TotalPhysicalMemory } catch { 0 }
     if ($ram -gt 0 -and $ram -lt 48GB -and -not $smallCard) {
         $settings.LEONIDA_WINDOWS_BAR_MB = '3072'
         # Only a card with GPU upload heaps (resizable BAR, and a Windows and driver that offer it) has that memory;
@@ -739,8 +743,16 @@ if (-not $DryRun -and (Test-Path $trainer) -and -not $env:LEONIDA_LOAD_DLLS -and
 $optiOff = Join-Path $victoria 'optiscaler\off.txt'
 $optiOn = Join-Path $victoria 'Enable-OptiScaler.cmd'
 if (-not $DryRun -and (Test-Path $optiOn) -and -not (Test-Path (Join-Path (Split-Path $leonida) 'dxgi.dll')) -and -not (Test-Path $optiOff) -and
-    ((Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue).Name -match 'RTX\s*(20|30)\d\d')) {
+    (@($gpuNames) -match 'RTX\s*(20|30)\d\d')) {
     & cmd /c $optiOn quiet
+}
+# Victoria: with OptiScaler on, the DLSS-G menu reads its version from nvngx_dlssg.dll beside the game; without the
+# file it shows 0.0.0 and stays greyed out. Get-NVIDIA-DLSS.cmd fetches it into nvidia-sdk\Streamline\bin\x64.
+$optiDlssg = Join-Path (Split-Path $leonida) 'nvngx_dlssg.dll'
+if (-not $DryRun -and (Test-Path (Join-Path (Split-Path $leonida) 'dxgi.dll')) -and -not (Test-Path $optiDlssg) -and
+    (Test-Path (Join-Path $sdkStreamline 'nvngx_dlssg.dll'))) {
+    Copy-Item (Join-Path $sdkStreamline 'nvngx_dlssg.dll') $optiDlssg -Force
+    Write-Host 'OptiScaler: nvngx_dlssg.dll copied beside the game (DLSS-G frame generation through Streamline).'
 }
 # Victoria: OptiScaler beside the exe (Enable-OptiScaler.cmd) blocks the swap chain's change to 10 bits that frame
 # generation brings, which left the picture black: the present stays 8 bits there unless set otherwise.

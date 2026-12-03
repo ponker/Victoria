@@ -262,8 +262,8 @@ class MenuRestartArgsTests(unittest.TestCase):
                 (without, here, "-Resolution 720 -MenuRestart", True, "dlss", None),
                 # A -Resolution typed for this start wins over the menu's choice, and the build is asked for all the same.
                 (without, here, "-Resolution 720", True, None, "1"),
-                # Series X drops a DLSS choice that -Dlss did not make; the SDK still asks for the build.
-                (without, here, "-SeriesX -MenuRestart", True, None, "1"),
+                # Series X keeps a DLSS the F1 menu saved (only an implied one is undone); the SDK still asks for the build.
+                (without, here, "-SeriesX -MenuRestart", True, "dlss", None),
                 # No menu file: Series S asks for DLSS by itself, and the dry run shows it after the build too.
                 (without, here - {"menu"}, "", True, "dlss", None),
                 (with_dlss, here, "-Resolution 720 -MenuRestart", False, "dlss", None),
