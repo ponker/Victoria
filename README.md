@@ -50,7 +50,7 @@ Tools; every switch is documented in [README-mandy.md](README-mandy.md).
 
 | File | What it does |
 |---|---|
-| `Victoria-Launcher.cmd` | The **Victoria Launcher**: a window with PLAY, every setting, Precompile everything, XeSS frame generation on/off, the GPU timeout fix, mods, saves, captures and logs. Needs Python 3.12+; fetches nothing from the internet. |
+| `Victoria Launcher.exe` | The **Victoria Launcher**: a window with PLAY, every setting, controls, mods, saves, tools and updates. Built by `launcherbuild-exe.cmd` (Python 3.12+ and PyInstaller, once); keep it in the Victoria folder. `Victoria-Launcher.cmd` opens the browser version. |
 | `Play-Victoria.cmd` | Starts the game: prepares shaders and the pipelines earlier runs used, Xbox button prompts, log on. Afterwards it saves any graphics-driver errors Windows recorded (`gpu-events-*.txt`) and CPU, RAM and video-memory use (`resources-*.csv`) beside the logs in `%LOCALAPPDATA%\Leonida\logs`. |
 | `PRECOMPILE.cmd` | Builds **every** pipeline the game has ever created, without starting it. Long the first time (an hour or more); fewer pauses in new places afterwards. |
 | `Enable-OptiScaler.cmd` / `Disable-OptiScaler.cmd` | Turns optional XeSS frame generation on or off (see below). |

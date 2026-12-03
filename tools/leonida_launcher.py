@@ -746,8 +746,8 @@ def state_for_line(state: str, line: str) -> str:
 
 # ---------------------------------------------------------------- updates
 
-REPO_URL = "https://github.com/ProjectLeonida/mandy.git"   # what a zip copy becomes a clone of (README's)
-REPO_BRANCH = "main"
+REPO_URL = "https://github.com/ponker/Victoria.git"   # what a zip copy becomes a clone of (README's)
+REPO_BRANCH = "victoria-base"
 GIT_WINGET = ["install", "--id", "Git.Git", "-e", "--source", "winget", "--silent", "--accept-package-agreements",
               "--accept-source-agreements"]
 
