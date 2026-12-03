@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mandy Launcher (formerly Leonida): a desktop window to start the port, set its options and look after it.
+"""Victoria Launcher (formerly Leonida): a desktop window to start the port, set its options and look after it.
 
 Pages: Play (the PLAY button, the launcher's output and the state), Settings (game and data folders, the switches of
 scripts/play-d3d12.ps1), Mods (the enabled switches of mods/*/mod.json), Tools (fetch NVIDIA's DLSS files, rebuild the
@@ -725,6 +725,8 @@ def tool_command(name: str, repo: str = REPO, windows: bool = WINDOWS) -> list[s
         return ["cmd", "/c", os.path.join(repo, "Enable-OptiScaler.cmd"), "quiet"]
     if name == "optiscaler_off":
         return ["cmd", "/c", os.path.join(repo, "Disable-OptiScaler.cmd")]
+    if name == "precompile_all":
+        return ["cmd", "/c", os.path.join(repo, "PRECOMPILE.cmd")]
     if name == "gpu_timeout":
         return ["cmd", "/c", os.path.join(repo, "GPU-Timeout.cmd")]
     raise ValueError(f"unknown tool {name}")
@@ -867,10 +869,10 @@ def update_note(status: dict) -> str:
     """The line the launcher shows for an update status ("" when there is nothing to say)."""
     kind = status.get("kind")
     if kind == "behind":
-        return t("Update available: {n} new commit(s): the Update button, or Tools > Update Mandy.",
+        return t("Update available: {n} new commit(s): the Update button, or Tools > Update Victoria.",
                  n=status["behind"])
     if kind == "zip":
-        return t("This copy was downloaded as a zip: Update Mandy turns it into a git copy that updates itself.")
+        return t("This copy was downloaded as a zip: Update Victoria turns it into a git copy that updates itself.")
     if kind == "nogit":
         return t("Git is not installed: the launcher cannot check for updates.")
     if kind == "error":
@@ -964,7 +966,7 @@ def zip_to_clone(repo: str, git=_git, backup: str | None = None, url: str = REPO
         try:
             if os.path.isdir(git_dir):
                 _remove_tree(git_dir)
-            print("This copy is a zip copy again: press Update Mandy to try again.", flush=True)
+            print("This copy is a zip copy again: press Update Victoria to try again.", flush=True)
         except OSError as exc:
             print(f"The new .git folder could not be removed ({exc}): delete {git_dir} before trying again.",
                   flush=True)
@@ -1005,7 +1007,7 @@ def zip_to_clone(repo: str, git=_git, backup: str | None = None, url: str = REPO
         if blocked:
             shown = ", ".join(blocked[:5]) + (f" and {len(blocked) - 5} more" if len(blocked) > 5 else "")
             return give_up(f"these are in the way of the repository's files: {shown}. Move or rename them, then "
-                           "press Update Mandy again")
+                           "press Update Victoria again")
         for path in kept:
             source = os.path.join(repo, *path.split("/"))
             target = os.path.join(backup, *path.split("/"))
@@ -1031,7 +1033,7 @@ def zip_to_clone(repo: str, git=_git, backup: str | None = None, url: str = REPO
         return give_up("git took too long")
     head = git(repo, "rev-parse", "--short", "HEAD").stdout.strip()
     print(f"This copy is now a git copy of {branch} ({head}): {len(replaced)} file(s) updated. "
-          "Next time, Update Mandy is a git pull.", flush=True)
+          "Next time, Update Victoria is a git pull.", flush=True)
     return 0, any(p.startswith("d3d12/") for p in replaced)
 
 
@@ -1060,7 +1062,7 @@ def run_update(repo: str, git=_git, build=None, windows: bool = WINDOWS, install
     if status["kind"] == "zip":
         if find() is None:
             if not (install or (ask is not None and ask())):
-                print("A zip copy needs Git to update, and Git is not installed: use the launcher's Update Mandy, "
+                print("A zip copy needs Git to update, and Git is not installed: use the launcher's Update Victoria, "
                       "or install Git (https://git-scm.com/download/win) and update again.", flush=True)
                 return 1
             if (get_git or (lambda: install_git(windows)))() is None:
@@ -1706,7 +1708,7 @@ def page_file_steps(total_phys: int | None) -> str:
 
 def info_text(settings: dict, version: str, cards: list[tuple[str, str]], python: str, tk_version: str,
               system: str, memory: tuple = (None, None)) -> str:
-    """What "Copy my info" puts on the clipboard, to paste when asking for help: the Mandy commit, the cards and
+    """What "Copy my info" puts on the clipboard, to paste when asking for help: the Victoria commit, the cards and
     drivers, Windows, the RAM and commit limit (`memory`: commit_limit_bytes, physical_memory_bytes), Python and the
     options PLAY passes. No folder names: they can carry the user's name."""
     lines = ["Victoria launcher info", f"Victoria: {version}"]
@@ -1847,7 +1849,7 @@ def _inside(path: str, folder: str) -> bool:
 def cache_dir_problem(path: str, settings: dict, windows: bool = WINDOWS, environ=None) -> str | None:
     """Why `path` must not be deleted as the shader cache, or None. Clear shader cache deletes it whole, and an
     Advanced LEONIDA_CACHE_DIR makes it whatever was typed: a drive's root, the home folder, or a folder that holds or
-    sits in the saves, the game, Mandy's own folder or the data folder is refused (review of #3272)."""
+    sits in the saves, the game, Victoria's own folder or the data folder is refused (review of #3272)."""
     full = os.path.realpath(path)
     if os.path.dirname(full) == full:
         return t("{path} is a drive's root.", path=full)
@@ -1985,6 +1987,31 @@ TIP_BG = PANEL2
 TIP_LINE = LINE
 TIP_TEXT = MUTED
 FIELD = "#110722"
+
+
+def glass_pixels(size: int, radius: float, fill: str, outer: str, top: str, bottom: str) -> list[list[str]]:
+    """Victoria's glass, as rows of #rrggbb: a rounded square of `fill` (anti-aliased onto `outer`, what is behind
+    it), a 1 px rim going from `top` (the light catching the upper edge) to `bottom`, and a faint sheen inside the
+    upper rim. ttk stretches it as nine slices (glass_element), so any panel or button gets the same corners."""
+    half = size / 2
+    rows = []
+    for y in range(size):
+        row = []
+        for x in range(size):
+            qx = abs(x + 0.5 - half) - (half - radius)
+            qy = abs(y + 0.5 - half) - (half - radius)
+            d = (max(qx, 0) ** 2 + max(qy, 0) ** 2) ** 0.5 + min(max(qx, qy), 0) - radius
+            cover = min(max(0.5 - d, 0.0), 1.0)
+            rim = blend(top, bottom, min(1.0, (y / size) ** 1.5))
+            if d > -1.25:
+                colour = rim
+            elif d > -4 and y < half:
+                colour = blend(fill, top, 0.16 * (1 - y / half) * (1 + d / 4))
+            else:
+                colour = fill
+            row.append(blend(outer, colour, cover))
+        rows.append(row)
+    return rows
 
 
 def blend(a: str, b: str, f: float) -> str:
@@ -2195,7 +2222,7 @@ def run_gui() -> int:
                 self.window = None
 
     class PrimaryButton(tk.Canvas):
-        """The page's main button (Save, Update Mandy): off-white with dark text, no gradient (that is PLAY's)."""
+        """The page's main button (Save, Update Victoria): off-white with dark text, no gradient (that is PLAY's)."""
 
         def __init__(self, parent, text, command, k, bg=BG):
             import tkinter.font as tkfont
@@ -2203,7 +2230,9 @@ def run_gui() -> int:
             w, h = font.measure(text) + int(32 * k), int(36 * k)
             super().__init__(parent, width=w, height=h, bg=bg, highlightthickness=0, cursor="hand2")
             self.command = command
-            self.face = self.create_rectangle(0, 0, w, h, fill=TEXT, outline="")
+            r = h // 2   # Victoria: round ends (a smoothed polygon: Tk's canvas has no rounded rectangle)
+            self.face = self.create_polygon(r, 0, w - r, 0, w, 0, w, r, w, h - r, w, h, w - r, h, r, h, 0, h, 0, h - r,
+                                            0, r, 0, 0, fill=TEXT, outline="", smooth=True)
             self.create_text(w // 2, h // 2, text=text, fill=BG, font=font)
             self.bind("<Button-1>", lambda _e: self.command())
             self.bind("<Enter>", lambda _e: self.itemconfigure(self.face, fill="#ffffff"))
@@ -2246,7 +2275,7 @@ def run_gui() -> int:
             self.hint_font = tkfont.Font(family="Consolas", size=9)
 
             win = self.win = tk.Toplevel(app.root)
-            win.title(t("Advanced mode") + " · Mandy")
+            win.title(t("Advanced mode") + " · Victoria")
             win.configure(bg=BG)
             width = min(px(1000), int(win.winfo_screenwidth() * 0.9))
             height = min(px(740), int(win.winfo_screenheight() * 0.85))
@@ -2825,15 +2854,15 @@ def run_gui() -> int:
             except tk.TclError:
                 pass
             root.configure(bg=BG)
-            width, height = self.px(1120), self.px(740)
+            width, height = self.px(1180), self.px(940)
             width = min(width, int(root.winfo_screenwidth() * 0.94))
             height = min(height, int(root.winfo_screenheight() * 0.88))
             root.geometry(f"{width}x{height}")
             root.minsize(min(self.px(900), width), min(self.px(600), height))
             root.protocol("WM_DELETE_WINDOW", self.close)
             root.report_callback_exception = self.callback_failed
-            root.columnconfigure(1, weight=1)
-            root.rowconfigure(0, weight=1)
+            root.columnconfigure(0, weight=1)
+            root.rowconfigure(1, weight=1)
             self.build_all("Play")
             # The F1 menu saves while the game runs: what the Play card shows of it is read again when the window
             # comes back to the front (and when a run ends, in finished()).
@@ -2877,7 +2906,7 @@ def run_gui() -> int:
             self.style()
             self.build_nav()
             self.content = tk.Frame(self.root, bg=BG)
-            self.content.grid(row=0, column=1, sticky="nsew")
+            self.content.grid(row=1, column=0, sticky="nsew")
             self.content.columnconfigure(0, weight=1)
             self.content.rowconfigure(0, weight=1)
             self.pages = {name: tk.Frame(self.content, bg=BG) for name in self.PAGES}
@@ -2911,6 +2940,7 @@ def run_gui() -> int:
             s.map("TButton", background=[("active", RAISED), ("disabled", NAV)], bordercolor=[("active", EDGE)],
                   foreground=[("disabled", FAINT)])
             s.configure("TEntry", insertcolor=TEXT, padding=px(5))
+            self.glass_style(s)
             s.configure("TCombobox", arrowcolor=TEXT, padding=px(4), fieldbackground=PANEL2, background=PANEL2)
             s.map("TCombobox", fieldbackground=[("disabled", PANEL), ("readonly", PANEL2)],
                   foreground=[("disabled", DISABLED), ("readonly", TEXT)], arrowcolor=[("disabled", DISABLED)],
@@ -2932,54 +2962,85 @@ def run_gui() -> int:
                         lightcolor=PANEL, darkcolor=PANEL)
             s.map("Vertical.TScrollbar", background=[("active", LINE)])
 
-        def build_nav(self):
+        def glass_image(self, size, radius, fill, outer, top, bottom):
+            image = tk.PhotoImage(width=size, height=size)
+            image.put(" ".join("{" + " ".join(row) + "}" for row in glass_pixels(size, radius, fill, outer, top, bottom)))
+            self.glass_keep.append(image)   # Tk forgets an image Python no longer holds
+            return image
+
+        def glass_style(self, s):
+            """Victoria: rounded glass for the cards (Glass.TFrame), the buttons (TButton) and the round icon buttons
+            (Icon.TButton), as ttk image elements stretched in nine slices. Made once per window."""
             px = self.px
-            nav = tk.Frame(self.root, bg=NAV, width=px(170))
-            nav.grid(row=0, column=0, sticky="ns")
-            nav.grid_propagate(False)
+            if getattr(self, "glass_done", False):
+                return
+            self.glass_done, self.glass_keep = True, []
+            rim_top, rim_low = blend(PANEL, "#ffffff", 0.42), blend(PANEL, PINK, 0.38)
+            r = px(14)
+            panel = self.glass_image(r * 4, r, PANEL, BG, rim_top, rim_low)
+            s.element_create("Glass.panel", "image", panel, border=r + 2, sticky="nsew")
+            s.layout("Glass.TFrame", [("Glass.panel", {"sticky": "nsew"})])
+            s.configure("Glass.TFrame", background=PANEL)
+            b = px(10)
+            images = {state: self.glass_image(b * 4, b, fill, PANEL, top, low) for state, fill, top, low in (
+                ("normal", PANEL2, blend(PANEL2, "#ffffff", 0.34), blend(PANEL2, PINK, 0.30)),
+                ("active", RAISED, blend(RAISED, "#ffffff", 0.48), blend(RAISED, PINK, 0.55)),
+                ("pressed", PANEL, blend(PANEL, PINK, 0.55), blend(PANEL, "#ffffff", 0.20)),
+                ("disabled", NAV, blend(NAV, "#ffffff", 0.12), blend(NAV, "#ffffff", 0.06)))}
+            s.element_create("Glass.button", "image", images["normal"], ("pressed", images["pressed"]),
+                             ("active", images["active"]), ("disabled", images["disabled"]), border=b + 2,
+                             padding=(px(6), px(3)), sticky="nsew")
+            for style in ("TButton", "Icon.TButton"):
+                s.layout(style, [("Glass.button", {"sticky": "nsew", "children": [
+                    ("Button.padding", {"sticky": "nsew", "children": [("Button.label", {"sticky": "nsew"})]})]})])
+            s.configure("TButton", background=PANEL, relief="flat")
+            s.configure("Icon.TButton", font=("Segoe MDL2 Assets", 12), padding=(px(6), px(6)), width=3,
+                        anchor="center")
+
+        def build_nav(self):
+            """Victoria: a bar across the top (the logo, the pages as tabs, the state at the right) in place of the
+            rail. nav_buttons keeps (frame, mark, label): mark is the tab's underline."""
+            px = self.px
+            nav = tk.Frame(self.root, bg=NAV, height=px(58))
+            nav.grid(row=0, column=0, sticky="ew")
             nav.pack_propagate(False)
-            # Victoria: the logo in place of the name (the name if the picture cannot be read).
             try:
-                self.logo_img = tk.PhotoImage(file=os.path.join(REPO, "assets", "victoria-logo.png")).subsample(4)
+                self.logo_img = tk.PhotoImage(file=os.path.join(REPO, "assets", "victoria-logo.png")).subsample(6)
             except tk.TclError:
                 self.logo_img = None
             tk.Label(nav, image=self.logo_img, text="" if self.logo_img else "Victoria", bg=NAV, fg=TEXT,
-                     font=("Segoe UI Semibold", 15), anchor="w", padx=0, pady=0).pack(fill="x", padx=px(16), pady=(px(16), 0))
-            tk.Label(nav, text=t("Launcher"), bg=NAV, fg=MUTED, font=("Segoe UI", 9),
-                     anchor="w").pack(fill="x", padx=px(16), pady=(0, px(16)))
+                     font=("Segoe UI Semibold", 15)).pack(side="left", padx=(px(18), px(22)))
             names = {"Play": t("Play"), "Settings": t("Settings"), "Controls": t("Controls"), "Mods": t("Mods"),
                      "Saves": t("Saves"), "Tools": t("Tools"), "About": t("About")}
             for name in self.PAGES:
                 row = tk.Frame(nav, bg=NAV, cursor="hand2")
-                row.pack(fill="x", pady=(0, px(2)))
-                mark = tk.Frame(row, bg=NAV, width=px(3))
-                mark.pack(side="left", fill="y")
-                label = tk.Label(row, text=names[name], bg=NAV, fg=MUTED, font=("Segoe UI", 10), anchor="w",
-                                 padx=px(13), pady=px(6), cursor="hand2")
-                label.pack(side="left", fill="x", expand=True)
+                row.pack(side="left", fill="y", padx=(0, px(4)))
+                mark = tk.Frame(row, bg=NAV, height=px(3))
+                mark.pack(side="bottom", fill="x", padx=px(10))
+                label = tk.Label(row, text=names[name].upper(), bg=NAV, fg=MUTED, font=("Segoe UI Semibold", 10),
+                                 padx=px(12), cursor="hand2")
+                label.pack(side="top", fill="both", expand=True)
                 for widget in (row, label):
                     widget.bind("<Button-1>", lambda _e, n=name: self.show(n))
                     widget.bind("<Enter>", lambda _e, n=name: self.nav_hover(n, True))
                     widget.bind("<Leave>", lambda _e, n=name: self.nav_hover(n, False))
                 self.nav_buttons[name] = (row, mark, label)
-            # At the bottom of the rail, as in the mockup: up to date or not, the commit, the card and its driver.
+            # At the right: up to date or not and when it was checked, the commit and the card.
             foot = tk.Frame(nav, bg=NAV)
-            foot.pack(side="bottom", fill="x", padx=px(16), pady=(0, px(16)))
-            state = tk.Frame(foot, bg=NAV)
-            state.pack(fill="x")
-            self.rail_dot = self.status_dot(state, NAV)
-            self.rail_dot.pack(side="left", anchor="n")
-            self.rail_state = tk.StringVar(value="")
-            tk.Label(state, textvariable=self.rail_state, bg=NAV, fg=TEXT, font=("Segoe UI", 8), anchor="w",
-                     justify="left", wraplength=px(120)).pack(side="left", padx=(px(4), 0))
-            self.rail_checked = tk.StringVar(value="")
-            tk.Label(foot, textvariable=self.rail_checked, bg=NAV, fg=MUTED, font=("Segoe UI", 8),
-                     anchor="w").pack(fill="x", pady=(0, px(4)))
+            foot.pack(side="right", padx=px(18))
             self.rail_info = tk.StringVar(value=self.rail_seen)
-            tk.Label(foot, textvariable=self.rail_info, bg=NAV, fg=FAINT, font=("Segoe UI", 8), anchor="w",
-                     justify="left", wraplength=px(136)).pack(fill="x")
-            tk.Label(foot, text=t("Unofficial \u00b7 Runs your own copy"), bg=NAV, fg=FAINT, font=("Segoe UI", 8),
-                     anchor="w", wraplength=px(136), justify="left").pack(fill="x", pady=(px(8), 0))
+            tk.Label(foot, textvariable=self.rail_info, bg=NAV, fg=FAINT, font=("Segoe UI", 8), anchor="e",
+                     justify="right").pack(side="right", padx=(px(14), 0))
+            state = tk.Frame(foot, bg=NAV)
+            state.pack(side="right")
+            self.rail_dot = self.status_dot(state, NAV)
+            self.rail_dot.pack(side="left")
+            self.rail_state = tk.StringVar(value="")
+            tk.Label(state, textvariable=self.rail_state, bg=NAV, fg=TEXT, font=("Segoe UI", 8)).pack(
+                side="left", padx=(px(4), 0))
+            self.rail_checked = tk.StringVar(value="")
+            tk.Label(state, textvariable=self.rail_checked, bg=NAV, fg=MUTED, font=("Segoe UI", 8)).pack(
+                side="left", padx=(px(8), 0))
 
         def read_rail(self):
             """The commit and the card for the rail, read off the window's thread (the card takes a second)."""
@@ -3000,16 +3061,14 @@ def run_gui() -> int:
         def nav_hover(self, name, inside):
             if name != self.current:
                 row, mark, label = self.nav_buttons[name]
-                for widget in (row, label):
-                    widget.configure(bg=PANEL if inside else NAV)
+                label.configure(fg=TEXT if inside else MUTED)
 
         def show(self, name):
             self.current = name
             self.pages[name].tkraise()
             for key, (row, mark, label) in self.nav_buttons.items():
                 chosen = key == name
-                row.configure(bg=PANEL if chosen else NAV)
-                label.configure(bg=PANEL if chosen else NAV, fg=TEXT if chosen else MUTED)
+                label.configure(fg=TEXT if chosen else MUTED)
                 mark.configure(bg=PINK if chosen else NAV)
             if name == "Mods":
                 self.refresh_mods()
@@ -3033,14 +3092,10 @@ def run_gui() -> int:
             page = self.pages["Play"]
             page.columnconfigure(0, weight=1, uniform="play")
             page.columnconfigure(1, weight=1, uniform="play")
-            page.rowconfigure(2, weight=1)
-            tk.Frame(page, bg=BG, height=px(24)).grid(row=0, column=0, columnspan=2)
+            page.rowconfigure(2, weight=1, minsize=px(190))   # Victoria: the output keeps room under the hero
+            self.build_hero(page)
 
-            play = self.card(page, 1, 0, t("Play"), t("Runs your own copy of GTA VI \u00b7 Unofficial"))
-            self.play_canvas = tk.Canvas(play, bg=PANEL, highlightthickness=0, width=px(260), height=px(64))
-            self.play_canvas.grid(row=play.next_row, column=0, columnspan=2, sticky="w", padx=px(16),
-                                  pady=(px(8), px(10)))
-            play.next_row += 1
+            play = self.card(page, 1, 0, t("Status"), t("Runs your own copy of GTA VI \u00b7 Unofficial"))
             # PLAY (Stop while something runs): a rounded pill in the violet-to-pink gradient, lighter under the
             # pointer.
             self.button_hover = False
@@ -3282,7 +3337,7 @@ def run_gui() -> int:
             if kind in ("behind", "zip"):
                 holder = tk.Frame(body, bg=PANEL)
                 holder.grid(row=row, column=0, sticky="w", pady=(px(12), 0))
-                PrimaryButton(holder, t("Update Mandy"), self.update, self.k, bg=PANEL).pack(side="left")
+                PrimaryButton(holder, t("Update Victoria"), self.update, self.k, bg=PANEL).pack(side="left")
             self.render_rail()
 
         def dot_colour(self):
@@ -3307,7 +3362,7 @@ def run_gui() -> int:
             elif kind == "current":
                 text = t("Up to date")
             elif kind == "zip":
-                text = t("Zip copy: press Update Mandy")
+                text = t("Zip copy: press Update Victoria")
             elif kind == "nogit":
                 text = t("Git not installed")
             elif kind == "noupstream":
@@ -3384,6 +3439,46 @@ def run_gui() -> int:
             last = max(1, len(lines) - 1)
             for i, item in enumerate(lines):
                 self.play_canvas.itemconfigure(item, fill=blend(left, right, i / last))
+
+        def build_hero(self, page):
+            """Victoria: the banner (assets/hero.png, a picture of the player's own that stays out of the repository,
+            else Victoria's skyline) with the logo over its lower left, and under it a bar with PLAY and shortcuts."""
+            px = self.px
+            hero = tk.Frame(page, bg=BG)
+            hero.grid(row=0, column=0, columnspan=2, sticky="ew")
+            hero.columnconfigure(0, weight=1)
+            art = tk.Canvas(hero, bg=BG, highlightthickness=0, height=px(200))
+            art.grid(row=0, column=0, sticky="ew")
+            self.hero_imgs = []
+            for name in ("hero.png", "victoria-hero.png"):
+                try:
+                    self.hero_imgs.append(tk.PhotoImage(file=os.path.join(REPO, "assets", name)))
+                    break
+                except tk.TclError:
+                    continue
+            try:
+                self.hero_imgs.append(tk.PhotoImage(file=os.path.join(REPO, "assets", "victoria-logo.png")).subsample(2))
+            except tk.TclError:
+                pass
+            def place(_e=None):
+                art.delete("all")
+                w, h = art.winfo_width(), art.winfo_height()
+                if self.hero_imgs and self.hero_imgs[0].width() > 600:
+                    art.create_image(w // 2, h, image=self.hero_imgs[0], anchor="s")
+                if self.hero_imgs and self.hero_imgs[-1].width() <= 600:
+                    art.create_image(px(28), h - px(6), image=self.hero_imgs[-1], anchor="sw")
+            art.bind("<Configure>", place)
+            bar = ttk.Frame(hero, style="Glass.TFrame", padding=px(3))
+            bar.grid(row=1, column=0, sticky="ew", padx=px(24), pady=(0, px(16)))
+            self.play_canvas = tk.Canvas(bar, bg=PANEL, highlightthickness=0, width=px(260), height=px(64))
+            self.play_canvas.pack(side="left", padx=px(16), pady=px(10))
+            # Shortcuts at the right of the bar, as Segoe's icon font draws them (Windows 10 and 11 have it).
+            for glyph, name, tip in (("\ue946", "About", t("About")), ("\ue90f", "Tools", t("Tools")),
+                                     ("\ue7fc", "Controls", t("Controls")), ("\ue713", "Settings", t("Settings"))):
+                icon = ttk.Button(bar, text=glyph, style="Icon.TButton", cursor="hand2",
+                                  command=lambda n=name: self.show(n))
+                icon.pack(side="right", padx=(0, px(14) if name == "Settings" else px(6)))
+                Tip([icon], tip, self.k)
 
         def draw_button(self):
             """The pill: one vertical line a pixel wide per column, cut to the rounded ends, so the gradient keeps
@@ -3725,7 +3820,7 @@ def run_gui() -> int:
             if not os.path.exists(os.path.join(REPO, ".git")):
                 self.update_zip()
                 return
-            if not messagebox.askokcancel(t("Update Mandy"), t(
+            if not messagebox.askokcancel(t("Update Victoria"), t(
                     "This runs git pull in the launcher's folder, then rebuilds the runtime if it changed (a few "
                     "minutes).\n\nContinue?")):
                 return
@@ -3737,10 +3832,10 @@ def run_gui() -> int:
             the folder a clone (zip_to_clone)."""
             missing = find_git() is None
             if missing and not WINDOWS:
-                messagebox.showinfo(t("Update Mandy"), t("Git is not installed: install it with your package manager, "
-                                                         "then press Update Mandy again."))
+                messagebox.showinfo(t("Update Victoria"), t("Git is not installed: install it with your package manager, "
+                                                         "then press Update Victoria again."))
                 return
-            text = t("This copy was downloaded as a zip, so it cannot update itself. Update Mandy makes this folder a "
+            text = t("This copy was downloaded as a zip, so it cannot update itself. Update Victoria makes this folder a "
                      "git copy of the repository: it downloads the repository, keeps a copy of every file that "
                      "differs in {folder}, puts the current version in their place, then rebuilds the runtime (a few "
                      "minutes). Your settings, saves and builds are not touched.",
@@ -3748,7 +3843,7 @@ def run_gui() -> int:
             if missing:
                 text += "\n\n" + t("Git is not installed: it is installed first, with winget (Windows may ask for "
                                     "permission).")
-            if not messagebox.askokcancel(t("Update Mandy"), text + "\n\n" + t("Continue?")):
+            if not messagebox.askokcancel(t("Update Victoria"), text + "\n\n" + t("Continue?")):
                 return
             self.show("Play")
             self.run(update_command(install_git=missing), "update", t("the update"), "Updating")
@@ -3805,7 +3900,7 @@ def run_gui() -> int:
             """A section of a page, as in the mockup: a panel with a title and a short line, its options in rows
             (the name on the left, the control on the right)."""
             px = self.px
-            frame = tk.Frame(parent, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
+            frame = ttk.Frame(parent, style="Glass.TFrame", padding=px(3))
             left = px(24) if column == 0 else px(8)
             right = px(24) if wide or column == 1 else px(8)
             frame.grid(row=row, column=column, columnspan=2 if wide else 1, sticky="nsew", padx=(left, right),
@@ -4123,7 +4218,7 @@ def run_gui() -> int:
                 side="left", padx=(px(8), 0))
             self.saved_var = tk.StringVar()
             tk.Label(actions, textvariable=self.saved_var, bg=BG, fg=MUTED, font=("Segoe UI", 8)).pack(side="right")
-            legend = tk.Label(inner, text=t("Copy my info copies the Mandy commit, GPU, driver and options for a bug "
+            legend = tk.Label(inner, text=t("Copy my info copies the Victoria commit, GPU, driver and options for a bug "
                                             "report. Run in diagnostic mode starts with the log and crash tracing "
                                             "on, then opens the logs folder."),
                               bg=BG, fg=MUTED, font=("Segoe UI", 8), anchor="w", justify="left", wraplength=px(700),
@@ -4936,7 +5031,7 @@ def run_gui() -> int:
             inner.grid(row=0, column=0, sticky="nsew")
             ttk.Label(inner, text=t("Tools"), font=("Segoe UI Semibold", 20)).grid(row=0, column=0, columnspan=2,
                                                                                    sticky="w", pady=(0, px(16)))
-            items = ((t("Update Mandy"), t("git pull, then a rebuild if the runtime changed"), self.update),
+            items = ((t("Update Victoria"), t("git pull, then a rebuild if the runtime changed"), self.update),
                      (t("Fetch NVIDIA DLSS files"), t("Downloads about 70 MB from NVIDIA's GitHub, once"),
                       self.fetch_dlss),
                      (t("Fetch AMD FidelityFX files"), t("Downloads about 29 MB from AMD's GitHub, once (FSR 3)"),
@@ -4944,14 +5039,25 @@ def run_gui() -> int:
                      (t("Rebuild the runtime"), t("d3d12\\scripts\\build-nvidia.ps1 (a few minutes)"), self.rebuild),
                      (t("Run in diagnostic mode"), t("PLAY with a log file and crash tracing, then the logs folder"),
                       self.play_diagnostic),
-                     (t("Copy my info"), t("Your card, driver, Mandy version and options, to paste in a report"),
+                     (t("Copy my info"), t("Your card, driver, Victoria version and options, to paste in a report"),
                       self.copy_info),
                      (t("Clear shader cache"), t("Deletes the shaders and pipelines made so far; your saves stay"),
                       self.clear_cache),
                      (t("Open the logs folder"), t("The files -Log and the diagnostic mode write"),
                       lambda: self.open(logs_dir())),
                      (t("Open the screenshots folder"), t("The F4 menu's screenshots, else the F9 captures"),
-                      self.open_screenshots))
+                      self.open_screenshots),
+                     # Victoria's tools.
+                     (t("Precompile everything"), t("Every pipeline the game has made, without starting it (an hour "
+                                                    "or more the first time)"),
+                      lambda: self.run_tool("precompile_all", t("the full precompile"), "Preparing shaders")),
+                     (t("XeSS frame generation on"), t("OptiScaler for RTX 20 and 30 cards (fetched from its GitHub "
+                                                       "release once)"),
+                      lambda: self.run_tool("optiscaler_on", t("OptiScaler"), "Running")),
+                     (t("XeSS frame generation off"), t("Removes OptiScaler from the game's folder"),
+                      lambda: self.run_tool("optiscaler_off", t("OptiScaler"), "Running")),
+                     (t("Fix GPU timeouts"), t("Raises Windows' GPU timeout to 10 s (administrator, then restart)"),
+                      lambda: self.run_tool("gpu_timeout", t("the GPU timeout fix"), "Running")))
             for row, (title, note, command) in enumerate(items, start=1):
                 ttk.Button(inner, text=title, command=command).grid(row=row, column=0, sticky="ew", pady=(0, px(8)))
                 ttk.Label(inner, text=note, style="Muted.TLabel").grid(row=row, column=1, sticky="w", padx=(px(16), 0),

@@ -302,7 +302,7 @@ class UpdateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             status = launcher.update_status(self.repo(tmp, git=False), FakeGit({}))
         self.assertEqual(status["kind"], "zip")
-        self.assertIn("Update Mandy", launcher.update_note(status))
+        self.assertIn("Update Victoria", launcher.update_note(status))
 
     def test_git_is_found_where_git_for_windows_installs_it(self):
         # A launcher started before Git was installed has a PATH without it.
@@ -1057,7 +1057,7 @@ class NoControlCharactersTests(unittest.TestCase):
 
 class CacheDirGuardTests(unittest.TestCase):
     """Clear shader cache with an Advanced LEONIDA_CACHE_DIR (review of #3272, P1): a relative value is made absolute
-    from where the runtime starts, and a path that holds or sits in the saves, the game, Mandy's folder, the data
+    from where the runtime starts, and a path that holds or sits in the saves, the game, Victoria's folder, the data
     folder or the home folder, or a drive's root, is never deleted."""
 
     def settings(self, tmp, cache):
@@ -1071,7 +1071,7 @@ class CacheDirGuardTests(unittest.TestCase):
                              os.path.normpath(os.path.join(launcher.REPO, "d3d12", "my-cache")))
             self.assertEqual(launcher.shader_cache_dir(s, windows=False),
                              os.path.normpath(os.path.join(launcher.REPO, "my-cache")))
-            # Inside Mandy's own folder: refused, nothing deleted.
+            # Inside Victoria's own folder: refused, nothing deleted.
             done, message = launcher.clear_shader_cache(s, running=lambda: False, windows=True)
             self.assertFalse(done)
             self.assertIn("not deleted", message)
