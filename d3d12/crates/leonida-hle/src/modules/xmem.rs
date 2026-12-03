@@ -2378,7 +2378,27 @@ pub struct WorkingSet {
     pub kernel_pool_limit: u32,
 }
 
-/// The title's budget and our process's commit as what it uses. No tools
+/// `LEONIDA_TITLE_MEMORY=process`: the title is told the process's whole
+/// commit as what it uses, as before. Read once.
+fn title_memory_process() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("LEONIDA_TITLE_MEMORY").is_ok_and(|v| v.trim().eq_ignore_ascii_case("process"))
+    })
+}
+
+/// What the title is told it uses: the process's commit, held to 85 % of its
+/// limit. The commit is mostly the layer's (host copies of title memory,
+/// translated shaders, the driver: 24 to 28 GB in a long run on a 32 GB PC)
+/// and passes the title's 13.5 GB limit within minutes; a title told it is
+/// past its limit evicts and streams again, or stops with its own
+/// breakpoint. A console never reports itself past its limit, so neither do
+/// we. Port of Darner 55722bd (trustno1-coder), GPL-3.0.
+fn title_used(process_commit: usize, limit: usize, process: bool) -> usize {
+    if process { process_commit } else { process_commit.min(limit / 100 * 85) }
+}
+
+/// The title's budget and our process's commit (held under it) as what it uses. No tools
 /// memory: a retail console.
 // shortcut: all fields are filled whatever the flags ask for, and use is
 // not split by bandwidth class (GPU-optimal use reads 0); track
@@ -2394,9 +2414,10 @@ pub extern "system" fn XMemGetWorkingSetStatistics(_which: u32, out: *mut Workin
     // SAFETY: our own process and a sized structure.
     unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
     let (gpu_optimal, standard) = leonida_gpu::console::current().title_memory();
+    let title_limit = gpu_optimal + standard - TRANSFERRED.load(Ordering::Relaxed);
     let stats = WorkingSet {
-        title_limit: gpu_optimal + standard - TRANSFERRED.load(Ordering::Relaxed),
-        title_used: counters.PagefileUsage,
+        title_limit,
+        title_used: title_used(counters.PagefileUsage, title_limit, title_memory_process()),
         gpu_optimal_limit: gpu_optimal,
         ..Default::default()
     };
@@ -2416,6 +2437,7 @@ pub extern "system" fn XMemGetWorkingSetStatistics(_which: u32, out: *mut Workin
             which = _which,
             limit_mb = stats.title_limit >> 20,
             used_mb = stats.title_used >> 20,
+            commit_mb = counters.PagefileUsage >> 20,
             "the title asks how much memory it uses"
         );
     }
@@ -2532,6 +2554,14 @@ pub(crate) fn module() -> HleModule {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_title_is_never_told_it_is_past_its_limit() {
+        let limit = 13_824usize << 20;
+        assert_eq!(super::title_used(27_000 << 20, limit, false), limit / 100 * 85);
+        assert_eq!(super::title_used(6_670 << 20, limit, false), 6_670 << 20, "under it: as it is");
+        assert_eq!(super::title_used(27_000 << 20, limit, true), 27_000 << 20, "process: as before");
+    }
+
     use super::*;
 
     const G: usize = 1 << 30;
@@ -2750,6 +2780,7 @@ mod tests {
     fn transfers_shrink_the_title_budget() {
         let mut before = WorkingSet::default();
         assert_eq!(XMemGetWorkingSetStatistics(0x2000_0001, &mut before), 1);
+        assert!(before.title_used < before.title_limit, "never told it is past its limit");
         assert!(before.title_used > 0);
         assert_eq!(XMemTransferMemory(0, 128 * MIB - 1), 1);
         assert_eq!(XMemTransferMemory(2, MIB), 0, "no tools memory");
