@@ -1709,7 +1709,7 @@ def info_text(settings: dict, version: str, cards: list[tuple[str, str]], python
     """What "Copy my info" puts on the clipboard, to paste when asking for help: the Mandy commit, the cards and
     drivers, Windows, the RAM and commit limit (`memory`: commit_limit_bytes, physical_memory_bytes), Python and the
     options PLAY passes. No folder names: they can carry the user's name."""
-    lines = ["Mandy launcher info", f"Mandy: {version}"]
+    lines = ["Victoria launcher info", f"Victoria: {version}"]
     for name, driver in cards or [("unknown", "")]:
         shown = driver
         if "nvidia" in name.lower() and nvidia_driver(driver):
@@ -1962,21 +1962,21 @@ def open_folder(path: str) -> None:
 # grey with a little blue in it. Violet and pink are kept for what matters: the PLAY pill (their only gradient), the
 # rail's mark on the page shown and a switch that is on. Three text roles: TEXT, MUTED (secondary, 4.5:1 or more on
 # PANEL) and FAINT (what can be missed).
-BG = "#14121f"
-PANEL = "#1b1829"
-PANEL2 = "#221f33"
-RAISED = "#2c2940"
-NAV = "#100e19"
-LINE = "#2a2738"
-EDGE = "#46425a"
-ROW_LINE = "#242131"
-TEXT = "#ecebf3"
-MUTED = "#a9a6bd"
-FAINT = "#7d7a93"
+BG = "#170b2d"
+PANEL = "#200f39"
+PANEL2 = "#271443"
+RAISED = "#341f51"
+NAV = "#0f061e"
+LINE = "#351f51"
+EDGE = "#533875"
+ROW_LINE = "#2b1943"
+TEXT = "#f7f0ff"
+MUTED = "#b4a6c9"
+FAINT = "#8778a1"
 DISABLED = "#5c596f"
-VIOLET = "#8b5cf6"
+VIOLET = "#9b7bff"
 VIOLET_DEEP = "#7c3aed"   # a chosen segment: white text on it at 5.7:1 (VIOLET gives 4.2)
-PINK = "#ec4899"
+PINK = "#ff57b8"
 ON_ACCENT = "#ffffff"
 OK = "#4cc38a"
 WARN = "#d9a441"
@@ -1984,7 +1984,7 @@ DANGER = "#ec5a5f"
 TIP_BG = PANEL2
 TIP_LINE = LINE
 TIP_TEXT = MUTED
-FIELD = "#110f1a"
+FIELD = "#110722"
 
 
 def blend(a: str, b: str, f: float) -> str:
@@ -1994,12 +1994,15 @@ def blend(a: str, b: str, f: float) -> str:
     return "#%02x%02x%02x" % tuple(int(p + (q - p) * f) for p, q in zip(x, y))
 
 
-ABOUT = """Mandy (formerly Leonida) is a compatibility runtime that runs your own copy of the Xbox Series build of GTA VI on a PC: a \
+ABOUT = """Victoria is a performance fork of mandy (formerly Leonida), tuned for RTX 20-series cards: a one-click start, XeSS frame generation on RTX 20 and 30 cards through OptiScaler, the Victoria Debug Menu (a trainer by Travers on UnknownCheats, with his permission), a full precompile and a GPU timeout fix. Like mandy, it runs your own copy of the Xbox Series build of GTA VI on a PC: a \
 loader that maps the game's executable and a Direct3D 12 layer that draws its frames on your graphics card. It is an \
 unofficial, independent project. It is not made, endorsed or supported by the game's publisher, and it contains none of \
 the game: you build it from a copy you own, and nothing goes online."""
 
-CREDITS = """Built on the work of others (full credits in d3d12/README.md):
+CREDITS = """Built on the work of others (full credits in README.md and README-mandy.md):
+  - ProjectLeonida/mandy and its contributors: the runtime Victoria is built on
+  - trustno1-coder/VIctory-NVIDIA, Kemerd/Broadside-RT, readmet3xt-lab/Foxhound, Darner and AirKyzzZ/VIctory-Turing
+  - OptiScaler (GPL-3.0) for XeSS frame generation; Travers on UnknownCheats for the Victoria Debug Menu
   - VIctory by Marvisak and its contributors: the loader, the runtime services, the Direct3D 12 back end, the shader \
 recompiler
   - avatarmanz/VIctory-7900XTX, the fork this one started from
@@ -2814,7 +2817,13 @@ def run_gui() -> int:
             self.rail_seen = ""
             # Tk sizes fonts in points, which follow the screen's scale; sizes in pixels go through px().
             self.k = max(1.0, root.winfo_fpixels("1i") / 96.0)
-            root.title("Mandy Launcher")
+            root.title("Victoria Launcher")
+            # Victoria: the logo as the window's and the taskbar's icon.
+            try:
+                self.icon_img = tk.PhotoImage(file=os.path.join(REPO, "assets", "victoria-logo.png"))
+                root.iconphoto(True, self.icon_img)
+            except tk.TclError:
+                pass
             root.configure(bg=BG)
             width, height = self.px(1120), self.px(740)
             width = min(width, int(root.winfo_screenwidth() * 0.94))
@@ -2929,8 +2938,13 @@ def run_gui() -> int:
             nav.grid(row=0, column=0, sticky="ns")
             nav.grid_propagate(False)
             nav.pack_propagate(False)
-            tk.Label(nav, text="Mandy", bg=NAV, fg=TEXT, font=("Segoe UI Semibold", 15), anchor="w",
-                     padx=0, pady=0).pack(fill="x", padx=px(16), pady=(px(16), 0))
+            # Victoria: the logo in place of the name (the name if the picture cannot be read).
+            try:
+                self.logo_img = tk.PhotoImage(file=os.path.join(REPO, "assets", "victoria-logo.png")).subsample(4)
+            except tk.TclError:
+                self.logo_img = None
+            tk.Label(nav, image=self.logo_img, text="" if self.logo_img else "Victoria", bg=NAV, fg=TEXT,
+                     font=("Segoe UI Semibold", 15), anchor="w", padx=0, pady=0).pack(fill="x", padx=px(16), pady=(px(16), 0))
             tk.Label(nav, text=t("Launcher"), bg=NAV, fg=MUTED, font=("Segoe UI", 9),
                      anchor="w").pack(fill="x", padx=px(16), pady=(0, px(16)))
             names = {"Play": t("Play"), "Settings": t("Settings"), "Controls": t("Controls"), "Mods": t("Mods"),
@@ -3569,7 +3583,7 @@ def run_gui() -> int:
 
         def run(self, command, kind, what, state, clear=True):
             if self.process is not None:
-                messagebox.showinfo("Mandy", t("Something is already running. Stop it first."))
+                messagebox.showinfo("Victoria", t("Something is already running. Stop it first."))
                 return
             if clear:
                 self.log.configure(state="normal")
@@ -3672,7 +3686,7 @@ def run_gui() -> int:
                                      f"{platform.system()} {platform.release()} ({platform.version()})",
                                      (commit_limit_bytes(), physical_memory_bytes()))
                 except Exception as exc:
-                    text = f"Mandy launcher info\n(could not be read: {exc})\n"
+                    text = f"Victoria launcher info\n(could not be read: {exc})\n"
                 self.lines.put(("info", None, text))
             self.set_status_note(t("Reading the graphics card ..."))
             threading.Thread(target=work, daemon=True).start()
@@ -3749,7 +3763,7 @@ def run_gui() -> int:
 
         def close(self):
             if self.process is not None:
-                if not messagebox.askyesno("Mandy", t("{what} is still running. Stop it and close the launcher?",
+                if not messagebox.askyesno("Victoria", t("{what} is still running. Stop it and close the launcher?",
                                                         what=self.what)):
                     return
                 stop_tree(self.process)
@@ -4998,7 +5012,7 @@ def run_gui() -> int:
             try:
                 open_folder(path)
             except OSError as exc:
-                messagebox.showerror("Mandy", t("Could not open {path}: {error}", path=path, error=exc))
+                messagebox.showerror("Victoria", t("Could not open {path}: {error}", path=path, error=exc))
 
         def open_screenshots(self):
             shots = [d for d in screenshot_dirs() if os.path.isdir(d)]
@@ -5035,6 +5049,13 @@ def run_gui() -> int:
     settings = load_settings()
     STRINGS.clear()
     STRINGS.update(load_strings(pick_language(settings["language"], system_language())))
+    # Victoria: an app id of its own, so the taskbar groups this window under Victoria's icon, not Python's.
+    if WINDOWS:
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Victoria.Launcher")
+        except (AttributeError, OSError):
+            pass
     root = tk.Tk()
     try:
         Launcher(root, settings)
@@ -5043,7 +5064,7 @@ def run_gui() -> int:
         text = traceback.format_exc()
         print(text, file=sys.stderr)
         try:
-            messagebox.showerror("Mandy Launcher", "The launcher could not open its window:\n\n" + text[-1500:])
+            messagebox.showerror("Victoria Launcher", "The launcher could not open its window:\n\n" + text[-1500:])
         except tk.TclError:
             pass
         return 1

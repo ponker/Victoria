@@ -4,7 +4,7 @@ rem so the launcher starts without a Python install. Needs Python 3.12+ with PyI
 rem The exe runs launcher\serve.py from the folder it sits in; the standard-library modules the launcher and its tools
 rem load at run time are named here, as PyInstaller cannot follow those loads.
 cd /d "%~dp0.."
-set "MODS=argparse collections ctypes dataclasses datetime fractions glob hashlib hmac http.server importlib.util json locale math pathlib platform queue re secrets shlex shutil signal stat struct subprocess tempfile threading traceback types urllib.request webbrowser winreg zipfile zlib"
+set "MODS=argparse array ast base64 binascii bisect builtins codecs collections collections.abc concurrent.futures contextlib contextvars copy csv ctypes ctypes.wintypes dataclasses datetime decimal errno fnmatch fractions functools gc glob hashlib hmac http.server importlib importlib.util io itertools json locale math mimetypes mmap msvcrt multiprocessing ntpath operator os pathlib platform posixpath queue random re secrets select shlex shutil signal socketserver stat statistics struct subprocess sys tempfile textwrap threading time tkinter tkinter.filedialog tkinter.font tkinter.messagebox tkinter.simpledialog tkinter.ttk tokenize traceback tty types typing unicodedata urllib.error urllib.parse urllib.request uuid warnings webbrowser winreg xml.etree xml.etree.ElementTree xml.parsers.expat zipfile zlib"
 set "HIDDEN="
 for %%M in (%MODS%) do call set "HIDDEN=%%HIDDEN%% --hidden-import %%M"
 python -m PyInstaller --noconfirm --onefile --windowed --name "Victoria Launcher" --icon "%CD%\launcher\victoria.ico" ^

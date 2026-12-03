@@ -14,8 +14,9 @@ if getattr(sys, "frozen", False):
         sys.stderr = sys.stdout
 else:
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-serve = os.path.join(root, "launcher", "serve.py")
-if not os.path.isfile(serve):
-    sys.exit(f"Victoria Launcher.exe must sit in the Victoria folder (no {serve}).")
-sys.argv[0] = serve
-runpy.run_path(serve, run_name="__main__")
+# The native window (tools/leonida_launcher.py, Tkinter): no browser, so Windows shows this exe's own icon.
+gui = os.path.join(root, "tools", "leonida_launcher.py")
+if not os.path.isfile(gui):
+    sys.exit(f"Victoria Launcher.exe must sit in the Victoria folder (no {gui}).")
+sys.argv[0] = gui
+runpy.run_path(gui, run_name="__main__")
