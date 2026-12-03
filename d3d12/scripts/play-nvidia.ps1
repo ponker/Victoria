@@ -1028,7 +1028,8 @@ try {
     if ($Log) {
         $logs = Join-Path $env:LOCALAPPDATA 'Leonida\logs'
         New-Item -ItemType Directory -Force $logs | Out-Null
-        Get-ChildItem $logs -Filter 'play-*.log' | Sort-Object LastWriteTime -Descending | Select-Object -Skip 4 | Remove-Item -ErrorAction SilentlyContinue
+        # Victoria: the 12 newest kept (5 before), so a log asked about after a few restarts is still there.
+        Get-ChildItem $logs -Filter 'play-*.log' | Sort-Object LastWriteTime -Descending | Select-Object -Skip 11 | Remove-Item -ErrorAction SilentlyContinue
         Write-Host "log: $logs\play-$stamp.log"
         $start.RedirectStandardError = "$logs\play-$stamp.log"
     }
