@@ -1,14 +1,12 @@
 @echo off
-rem Builds "Victoria Launcher.exe" at the repository root: one file with Python inside and the Victoria logo as its icon,
-rem so the launcher starts without a Python install. Needs Python 3.12+ with PyInstaller to build (pip install pyinstaller).
-rem The exe runs launcher\serve.py from the folder it sits in; the standard-library modules the launcher and its tools
-rem load at run time are named here, as PyInstaller cannot follow those loads.
+rem Builds "Victoria Launcher.exe" at the repository root: the Rust launcher (launcher\victoria-native, egui), the main
+rem launcher since 2026-12-04 (the Tkinter one, tools\leonida_launcher.py, is started only with LEONIDA_TK_LAUNCHER=1).
+rem Needs Rust (rustup, the MSVC toolchain). The exe finds the repository from the folder it sits in: keep it there.
+setlocal
 cd /d "%~dp0.."
-set "MODS=argparse array ast base64 binascii bisect builtins codecs collections collections.abc concurrent.futures contextlib contextvars copy csv ctypes ctypes.wintypes dataclasses datetime decimal errno fnmatch fractions functools gc glob hashlib hmac http.server importlib importlib.util io itertools json locale math mimetypes mmap msvcrt multiprocessing ntpath operator os pathlib platform posixpath queue random re secrets select shlex shutil signal socketserver stat statistics struct subprocess sys tempfile textwrap threading time tkinter tkinter.filedialog tkinter.font tkinter.messagebox tkinter.simpledialog tkinter.ttk tokenize traceback tty types typing unicodedata urllib.error urllib.parse urllib.request uuid warnings webbrowser winreg xml.etree xml.etree.ElementTree xml.parsers.expat zipfile zlib"
-set "HIDDEN="
-for %%M in (%MODS%) do call set "HIDDEN=%%HIDDEN%% --hidden-import %%M"
-python -m PyInstaller --noconfirm --onefile --windowed --name "Victoria Launcher" --icon "%CD%\launcher\victoria.ico" ^
-  --distpath . --workpath "%TEMP%\victoria-launcher-build" --specpath "%TEMP%\victoria-launcher-build" %HIDDEN% "%CD%\launcher\victoria_launcher_exe.py"
-if errorlevel 1 (echo The build failed.& pause & exit /b 1)
-rmdir /s /q "%TEMP%\victoria-launcher-build" 2>nul
+where cargo >nul 2>nul || (echo Rust is needed to build the launcher: https://rustup.rs/& if not defined LEONIDA_NO_PAUSE pause& exit /b 1)
+cargo build --release --manifest-path "%CD%\launcher\victoria-native\Cargo.toml"
+if errorlevel 1 (echo The build failed.& if not defined LEONIDA_NO_PAUSE pause& exit /b 1)
+copy /y "%CD%\launcher\victoria-native\target\release\victoria-launcher.exe" "%CD%\Victoria Launcher.exe" >nul
+if errorlevel 1 (echo Could not put "Victoria Launcher.exe" in place: is it running? Close it and build again.& if not defined LEONIDA_NO_PAUSE pause& exit /b 1)
 echo Built: "%CD%\Victoria Launcher.exe"

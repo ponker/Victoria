@@ -17,11 +17,18 @@ goto :start
 ::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 exit /b %ERRORLEVEL%
 :start
-title Leonida - Launcher
-rem It needs Python 3.12 or newer with Tcl/Tk (the window). Without one it offers to install Python 3.12 for this
-rem user (no admin), as Build.bat does. LEONIDA_PY_INSTALL_DRYRUN=1 prints the install commands and skips them.
+title Victoria - Launcher
 setlocal
 cd /d "%~dp0"
+rem Victoria: the main launcher is the Rust one ("Victoria Launcher.exe", launcher\build-exe.cmd builds it from
+rem launcher\victoria-native). Built here the first time; LEONIDA_TK_LAUNCHER=1 starts the old Tkinter window instead.
+if not defined LEONIDA_TK_LAUNCHER (
+  if not exist "%~dp0Victoria Launcher.exe" call "%~dp0launcher\build-exe.cmd" || exit /b 1
+  start "" "%~dp0Victoria Launcher.exe" %*
+  exit /b 0
+)
+rem The old window needs Python 3.12 or newer with Tcl/Tk. Without one it offers to install Python 3.12 for this
+rem user (no admin), as Build.bat does. LEONIDA_PY_INSTALL_DRYRUN=1 prints the install commands and skips them.
 set "PY_EXE="
 set "PY_ARG="
 set "PY_NOTK="

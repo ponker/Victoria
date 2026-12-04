@@ -1,0 +1,32 @@
+[package]
+name = "victoria-launcher"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Victoria's native launcher: play, settings, controls, mods, saves, tools and about"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "victoria-launcher"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+egui = "0.38"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+dirs = "6"
+rfd = "0.18"
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+chrono = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+windows-sys = { version = "0.61", features = ["Win32_Globalization"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
