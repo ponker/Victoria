@@ -106,6 +106,7 @@ const ITEMS: &[Item] = &[
     Item { var: "LEONIDA_CARD_REHASH_RUNS", label: "CARD REHASH RUNS", values: OFF_ON, live: false },
     Item { var: "LEONIDA_MAP_THREADS", label: "MAP THREADS", values: OFF_ON, live: false },
     Item { var: "LEONIDA_TITLE_PRIORITIES", label: "TITLE THREAD PRIORITIES", values: OFF_ON, live: false },
+    Item { var: "LEONIDA_TITLE_PRIORITY_MAX", label: "TITLE PRIORITY TOP", values: &[("", "2 AS ASKED"), ("0", "0 NORMAL"), ("1", "1 ABOVE"), ("2", "2 HIGHEST")], live: false },
     Item { var: "LEONIDA_CARD_AWAKE", label: "KEEP CARD AWAKE", values: OFF_ON, live: false },
     Item { var: "LEONIDA_SHOW_AFTER", label: "SHOW AFTER", values: OFF_ON, live: false },
     Item { var: "LEONIDA_PIPELINE_WAIT_MS", label: "SHADER WAIT MS", values: &[("10000", "10000"), ("30000", "30000"), ("1000", "1000"), ("0", "0 SKIP")], live: false },

@@ -6,7 +6,7 @@ It says which names exist and what the code's own comments say of them. It is **
 settings and says nothing of what a switch gains: for that read [findings.md](findings.md) first,
 and [how to measure frame rates](../../docs/measuring_fps.md) before trying one.
 
-690 names; 649 have a sentence of a comment below, the others no comment or only a bare list.
+693 names; 652 have a sentence of a comment below, the others no comment or only a bare list.
 
 - **Kind**: how the code reads it, where that can be told. "see the code" is a number, a path, a list or a
   switch read some other way; its default is not given here.
@@ -45,8 +45,8 @@ and [how to measure frame rates](../../docs/measuring_fps.md) before trying one.
 | `LEONIDA_KBM_SPEED` | see the code |  |  |  | `leonida/player_context.rs` | `LEONIDA_PLAYER_VEHICLE_AT=off` leaves it unused. - `LEONIDA_KBM_SPEED=1`: how fast the ped moves ([`SpeedRule`]). |
 | `LEONIDA_KEYS` | see the code |  |  |  | `leonida/leonida.rs` +2 | The scripted keys (`LEONIDA_KEYS`) also press the first pad's buttons, by the stand-in pad's table: with a real pad connected the stand-in is not there, and a title that listens to the pad (the title's start screen) saw... |
 | `LEONIDA_KEYS_FILE` | see the code |  |  |  | `leonida/player_find.rs` +2 | Then, for `&lt;seconds&gt;`, it reads every candidate's position every `LEONIDA_PLAYER_INTERVAL_MS` (250) together with the keys held at that moment (the file `LEONIDA_KEYS_FILE` names). |
-| `LEONIDA_LOAD_DLLS` | see the code |  |  |  | `leonida/run.rs` +1 | DLLs the player asks to have loaded into the game once it runs (`LEONIDA_LOAD_DLLS`, paths separated by `;`), after `LEONIDA_LOAD_DLLS_DELAY_S` seconds (45 when unset: the title, its window and the card are up by then),... |
-| `LEONIDA_LOAD_DLLS_DELAY_S` | see the code |  |  |  | `leonida/run.rs` +1 | DLLs the player asks to have loaded into the game once it runs (`LEONIDA_LOAD_DLLS`, paths separated by `;`), after `LEONIDA_LOAD_DLLS_DELAY_S` seconds (45 when unset: the title, its window and the card are up by then),... |
+| `LEONIDA_LOAD_DLLS` | see the code |  | yes |  | `leonida/run.rs` +1 | DLLs the player asks to have loaded into the game once it runs (`LEONIDA_LOAD_DLLS`, paths separated by `;`), after `LEONIDA_LOAD_DLLS_DELAY_S` seconds (45 when unset: the title, its window and the card are up by then),... |
+| `LEONIDA_LOAD_DLLS_DELAY_S` | see the code |  | yes |  | `leonida/run.rs` +1 | DLLs the player asks to have loaded into the game once it runs (`LEONIDA_LOAD_DLLS`, paths separated by `;`), after `LEONIDA_LOAD_DLLS_DELAY_S` seconds (45 when unset: the title, its window and the card are up by then),... |
 | `LEONIDA_LUA` | see the code |  |  |  | `leonida/run.rs` +2 | `LEONIDA_LUA=0` turns it all off: no thread, and a present pays one atomic load in [`tick`]. |
 | `LEONIDA_NATIVE_ALL` | see the code |  |  |  | `leonida/native_scan.rs` | ... handlers for a run to be listed and to enter the union. - `LEONIDA_NATIVE_ALL=1`: also scan read-only and image-backed memory (the default is private/mapped memory a program can write to). - `LEONIDA_NATIVE_LOOSE=1`: a... |
 | `LEONIDA_NATIVE_LOOSE` | see the code |  |  |  | `leonida/native_scan.rs` | ...efault is private/mapped memory a program can write to). - `LEONIDA_NATIVE_LOOSE=1`: a pointer into code counts even when the target is not a function start (the default needs a `.pdata` function start, or a 16-aligned b... |
@@ -336,8 +336,7 @@ and [how to measure frame rates](../../docs/measuring_fps.md) before trying one.
 | `LEONIDA_JOIN_PARTS_AB` | see the code |  |  | yes | `leonida-gpu/host.rs` | Named in `LEONIDA_AB`: the parts asked for (8 when not asked) against `LEONIDA_JOIN_PARTS_AB` (1 when not set). |
 | `LEONIDA_KEEP_BY_LIST` | on, `0` turns it off | yes |  | yes | `leonida-gpu/descriptor/host.rs` | `LEONIDA_KEEP_BY_LIST=0`: each slot keeps its own, as before; by turns under A/B (a slot keeps what it showed during a phase without it until it is made again without it). |
 | `LEONIDA_KEEP_FREED` | see the code |  |  |  | `leonida-gpu/host.rs` | Whether memory the card was given stays with it while there is room (on by default; `LEONIDA_KEEP_FREED=0`: it is given back as before). |
-| `LEONIDA_KEEP_SHOWN` | see the code | yes |  |  | `leonida-gpu/descriptor/host.rs` +1 | ...it shows until the new one is made and its upload has run (`LEONIDA_KEEP_SHOWN`): 0: never, it reads as zeros, then as the neutral texture; 1: one of the same kind in another place or size; 2: any of the same dimension.... |
-| `LEONIDA_PRESSURE_RELATIVE` | on above 16 GB RAM | yes |  |  | `leonida-gpu/residency.rs` | Host memory pressure by the PC's own sizes (6 % of RAM free to enter, 10 % to leave; commit at max(3 GB, 8 %)) and half the texture budget under it instead of 64 MB; 0 keeps the fixed 3/4 GB rule. |
+| `LEONIDA_KEEP_SHOWN` | see the code | yes |  |  | `leonida-gpu/descriptor/host.rs` +1 | ...it shows until the new one is made and its upload has run (`LEONIDA_KEEP_SHOWN`): 0: never, it reads as zeros, then as the neutral texture; 1: one of the same kind in another place or size; 2: any of the same dimension (... |
 | `LEONIDA_KEEP_SNAPSHOTS` | see the code |  |  |  | `leonida-gpu/shadow.rs` | Whether a copy's snapshot is kept from one submission to the next and only the pieces that changed in between are taken again (`LEONIDA_KEEP_SNAPSHOTS=1`; off by default). |
 | `LEONIDA_KEEP_SNAPSHOTS_MB` | see the code |  |  |  | `leonida-gpu/shadow.rs` | `LEONIDA_KEEP_SNAPSHOTS_MB`, 256 unless set (it was 768: run 80, with kept snapshots beside copies in the card's memory, ran the PC out of memory in 27 s; kept snapshots are the PC's memory, all of it resident). |
 | `LEONIDA_KEEP_VIEWS` | see the code |  |  |  | `leonida-gpu/descriptor/host.rs` | `LEONIDA_KEEP_VIEWS=0` makes it null at once, as before. |
@@ -382,7 +381,7 @@ and [how to measure frame rates](../../docs/measuring_fps.md) before trying one.
 | `LEONIDA_MEMORY_CARD_MB` | see the code |  |  |  | `leonida-gpu/shadow.rs` | At most so much on the card's own memory (4 GiB unless `LEONIDA_MEMORY_CARD_MB` says otherwise), and while it has room; past that the side shaders see is in the PC's memory. |
 | `LEONIDA_MEMORY_DUMP` | see the code |  |  |  | `leonida-gpu/memory.rs` | `LEONIDA_MEMORY_DUMP=&lt;folder&gt;`: when a file `go` appears there, the arenas as the card holds them are copied out and written (`arena-&lt;n&gt;.bin`), with `pages.txt` (title page, arena, offset) and the structures the walking... |
 | `LEONIDA_MEMORY_MAP` | see the code |  | yes | yes | `leonida-gpu/copystat.rs` +1 | `LEONIDA_MEMORY_MAP=0` leaves the walk out. |
-| `LEONIDA_MENU` | see the code |  |  |  | `leonida-gpu/host/trainer.rs` +4 | Whether the menu is on: unless `LEONIDA_MENU=0`. |
+| `LEONIDA_MENU` | see the code |  | yes |  | `leonida-gpu/host/trainer.rs` +4 | Whether the menu is on: unless `LEONIDA_MENU=0`. |
 | `LEONIDA_MENU_ARGS` | see the code |  | yes |  | `leonida-gpu/host/menu.rs` +1 | ... RESTART" starts play.ps1 again (`LEONIDA_MENU_PLAY`, with `LEONIDA_MENU_ARGS`) and ends this run.... |
 | `LEONIDA_MENU_CONSOLE` | see the code |  | yes |  | `leonida-gpu/host/menu.rs` +1 |  |
 | `LEONIDA_MENU_FILE` | see the code |  | yes |  | `leonida-gpu/host/menu.rs` +1 | Most settings are read once at start, so a change is saved to the file `LEONIDA_MENU_FILE` names (play.ps1 sets it to the play folder's settings.txt and applies it at every start) and takes effect at the next start; "SAV... |
@@ -451,6 +450,7 @@ and [how to measure frame rates](../../docs/measuring_fps.md) before trying one.
 | `LEONIDA_PRESENT_SCALE` | see the code |  | yes |  | `leonida-gpu/aspect.rs` +4 | Read by leonida-hle's `lifecycle.rs`, which widens the window the title asks for. - `LEONIDA_PRESENT_SCALE=fit\|stretch`: `fit` keeps the picture's shape in a window of another one, centred, with black bars beside it (or... |
 | `LEONIDA_PRESENT_SENT` | off unless set and not `0` | yes |  |  | `leonida-gpu/host.rs` | ... next frame meanwhile and publishes it behind the present (`LEONIDA_PRESENT_SENT=1`; off by default, a trial).... |
 | `LEONIDA_PRESENT_SMOOTH` | see the code | yes |  | yes | `leonida-gpu/host.rs` +1 | `LEONIDA_PRESENT_SMOOTH=&lt;fraction&gt;`: each host present is held until at least that fraction of the recent mean interval between presents has passed since the one before, so a quick frame after a slow one waits a little i... |
+| `LEONIDA_PRESSURE_RELATIVE` | see the code |  |  |  | `leonida-gpu/residency.rs` | `LEONIDA_PRESSURE_RELATIVE=0` keeps the fixed rule (port of Foxhound 804431e1 / 2f1fb79b). |
 | `LEONIDA_PROFILE` | see the code |  |  | yes | `leonida-gpu/copystat.rs` +1 | `LEONIDA_PROFILE=&lt;from&gt;,&lt;to&gt;,&lt;ms&gt;,&lt;file&gt;` samples the stacks of the busiest threads every `&lt;ms&gt;` milliseconds between two times (seconds, as `LEONIDA_STACKS`), and writes them counted to `&lt;file&gt;` at the end (several of t... |
 | `LEONIDA_QUEUE_MARKS` | off unless set and not `0` | yes |  | yes | `leonida-gpu/descriptor/host.rs` | Off by default (`LEONIDA_QUEUE_MARKS=1`; `LEONIDA_AB` can name it): here no one waited for that lock, and by turns the submitting thread worked +0.27 and +0.06 ms a frame with the marks (runs d41). |
 | `LEONIDA_QUEUE_WAIT` | see the code |  |  |  | `leonida-gpu/queue.rs` | `LEONIDA_QUEUE_WAIT=0`: they do not, and every submission runs when it is made (as before). |
@@ -579,7 +579,8 @@ and [how to measure frame rates](../../docs/measuring_fps.md) before trying one.
 | `LEONIDA_TIMELINE_AT` | see the code |  |  |  | `leonida-gpu/timeline.rs` +1 | Immediate arming with LEONIDA_TIMELINE_AT=0, uppercase .JSON extension, and non-multiple-of-1000 frequency rounding up. |
 | `LEONIDA_TIMELINE_FRAMES` | see the code |  |  |  | `leonida-gpu/timeline.rs` +1 | Valid stall mode: plain path with spaces, commas and Unicode; default 60s warm-up; LEONIDA_TIMELINE_FRAMES ignored in stall mode. |
 | `LEONIDA_TIMELINE_STALL_MS` | see the code |  |  |  | `leonida-gpu/timeline.rs` +2 | Stall mode (`LEONIDA_TIMELINE_STALL_MS`) feeds the same events into a preallocated rolling `VecDeque` (`ROLLING_CAPACITY` entries, ~4 MiB on x64) behind a non-blocking `Mutex::try_lock()` producer path guarded by a plain... |
-| `LEONIDA_TITLE_PRIORITIES` | see the code |  | yes |  | `leonida-gpu/host/menu.rs` +3 | `LEONIDA_TITLE_PRIORITIES=0`: as the title sets them. |
+| `LEONIDA_TITLE_PRIORITIES` | see the code |  | yes |  | `leonida-gpu/host/menu.rs` +3 | The title's thread priorities, but for the lowest two, which become "below normal" (unless `as_set`: `LEONIDA_TITLE_PRIORITIES=0`, as the title sets them). |
+| `LEONIDA_TITLE_PRIORITY_MAX` | see the code |  |  |  | `leonida-gpu/host/menu.rs` +1 | `most` (`LEONIDA_TITLE_PRIORITY_MAX`) holds "above normal" and "highest" asks down, in every mode but for time critical ones. |
 | `LEONIDA_TRAIL` | see the code |  |  |  | `leonida-gpu/host.rs` | `LEONIDA_TRAIL=0`: nothing is kept and nothing is said. |
 | `LEONIDA_TRANSLATOR` | see the code |  |  |  | `leonida-gpu/shader_cache.rs` |  |
 | `LEONIDA_TWIN_BIAS` | see the code |  |  |  | `leonida-gpu/descriptor/host.rs` | `LEONIDA_TWIN_BIAS=0`: null, as before (programs then add a bias of 0). |
@@ -678,6 +679,7 @@ and [how to measure frame rates](../../docs/measuring_fps.md) before trying one.
 | `LEONIDA_SECTION_WINDOW` | see the code |  |  |  | `leonida-hle/modules/xmem.rs` | `LEONIDA_SECTION_WINDOW=0`: a view for each write, as before. |
 | `LEONIDA_STREAM_NOTICE` | see the code |  |  |  | `leonida-hle/modules/xmem.rs` | `LEONIDA_STREAM_NOTICE=0`: not told; what is then done is `LEONIDA_PAGE_WRITES`' to say (`leonida_gpu::title_memory_written`). |
 | `LEONIDA_STREAM_PRIORITY` | see the code |  |  |  | `leonida-hle/modules/xmem.rs` | Called where that thread maps and submits: lifts a thread that is below normal to above it (`LEONIDA_STREAM_PRIORITY=0`: left as the title set it). |
+| `LEONIDA_TITLE_MEMORY` | see the code |  |  |  | `leonida-hle/modules/xmem.rs` | `LEONIDA_TITLE_MEMORY=process`: the title is told the process's whole commit as what it uses, as before. |
 | `LEONIDA_WINDOW_MAX` | see the code |  |  |  | `leonida-hle/modules/lifecycle.rs` | `LEONIDA_WINDOW_MAX=WIDTHxHEIGHT` applies a smaller limit without changing the title's render targets. |
 | `LEONIDA_XMA_DUMP` | see the code |  |  |  | `leonida-hle/modules/audio.rs` | `LEONIDA_XMA_DUMP=&lt;dir&gt;`: saves the context words (`&lt;n&gt;-&lt;index&gt;.ctx`) and input buffer 0 (`.xma`) of the first 32 voices enabled, to test the decoder on a title's streams outside the title. |
 
