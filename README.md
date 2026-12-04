@@ -2,11 +2,13 @@
   <img src="https://github.com/ponker/Victoria/raw/assets/victoria-logo.png" alt="Victoria" width="360">
 </p>
 
-<p align="center">
-  <b>victoria-base</b>: Victoria's next base. Runs the Xbox Series version of the game
+
+## victoria-base 
+
+Victoria's next base. Runs the Xbox Series version of the game
 on a Windows PC from your own copy, with cleaner rendering, fewer dropped draws and
 less CPU time per frame than Victoria's earlier branch.
-</p>
+
 
 <p align="center">
 No game files are in this repository and never will be. Bring your own copy of the
