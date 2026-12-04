@@ -220,6 +220,14 @@ pub(crate) enum OwnedGeometry {
         index_buffer: u64,
         vertex_buffer: u64,
         vertex_stride: u64,
+        /// The transform's 12 floats as the title left them when it recorded
+        /// the build, and the frame it did: a build deferred to a later frame
+        /// (the budget) takes these, the title having used that memory for
+        /// something else since (63 of 690 deferred builds read garbage there,
+        /// 2e18 and up: kilometre-wide triangles that shadowed and mirrored
+        /// what is not there; none of 217 built at once).
+        tx_copy: Option<[u32; 12]>,
+        asked: u64,
     },
     Aabbs {
         flags: u32,
@@ -245,6 +253,13 @@ pub(crate) struct OwnedBuild {
 pub(crate) enum HwRtOp {
     Build(Vec<OwnedBuild>),
     Copy { dest: u64, src: u64, mode: u32 },
+}
+
+/// `LEONIDA_HW_RT_TX_COPY` (on unless `0`): deferred builds take the
+/// transforms recorded with them ([`OwnedGeometry::Triangles::tx_copy`]).
+fn tx_copy_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !std::env::var_os("LEONIDA_HW_RT_TX_COPY").is_some_and(|v| v == "0"))
 }
 
 /// Converts a slice of `XboxGeometryDesc` (array or array-of-pointers) into
@@ -277,6 +292,8 @@ unsafe fn read_geometries(inputs: &XboxBuildInputs) -> Vec<OwnedGeometry> {
                     index_buffer: 0,
                     vertex_buffer: 0,
                     vertex_stride: 0,
+                    tx_copy: None,
+                    asked: 0,
                 });
                 continue;
             }
@@ -295,6 +312,10 @@ unsafe fn read_geometries(inputs: &XboxBuildInputs) -> Vec<OwnedGeometry> {
             let index_buffer = g.data[3];
             let vertex_buffer = g.data[4];
             let vertex_stride = g.data[5];
+            let tx_copy = (transform3x4 != 0 && title_readable(transform3x4, 48)).then(|| {
+                // SAFETY: `title_readable(transform3x4, 48)` verified.
+                unsafe { (transform3x4 as *const [u32; 12]).read_unaligned() }
+            });
             out.push(OwnedGeometry::Triangles {
                 flags: g.flags & 0x3,
                 transform3x4,
@@ -305,6 +326,8 @@ unsafe fn read_geometries(inputs: &XboxBuildInputs) -> Vec<OwnedGeometry> {
                 index_buffer,
                 vertex_buffer,
                 vertex_stride,
+                tx_copy,
+                asked: crate::frame::current(),
             });
         } else {
             out.push(OwnedGeometry::Aabbs {
@@ -3331,6 +3354,8 @@ impl HwRtManager {
             index_buffer,
             vertex_buffer,
             vertex_stride,
+            tx_copy,
+            asked,
         } = *g
         else {
             return None;
@@ -3576,7 +3601,18 @@ impl HwRtManager {
             (vfmt, host_vb, vstride) = (DXGI_FORMAT_R32G32B32_FLOAT, dst, 12);
         }
 
-        let host_tx = if transform3x4 != 0 {
+        // A build deferred past the frame the title recorded it in takes the
+        // transform as it was then ([`OwnedGeometry::Triangles::tx_copy`]);
+        // `LEONIDA_HW_RT_TX_COPY=0`: the title's memory at build time, as before.
+        let deferred_tx = (tx_copy_on() && crate::frame::current() != asked).then_some(tx_copy).flatten();
+        let host_tx = if let Some(words) = deferred_tx {
+            let tx_off = align_stage(stage);
+            for w in words {
+                stage.extend_from_slice(&w.to_le_bytes());
+            }
+            staged |= 4;
+            tx_off
+        } else if transform3x4 != 0 {
             if let Some(sh) = crate::shadow::find(transform3x4, 48) {
                 sh.refresh(list, transform3x4, 48);
                 list.keep(&sh.buffer);
@@ -3703,15 +3739,17 @@ impl HwRtManager {
                     // The TLAS keeps the BLASes the table names until its
                     // next build (those its builds in flight name are
                     // retired, past them).
-                    let tlas = {
+                    // Under the map's read lock, with no clone of the TLAS held: a clone
+                    // raised its count, and a build recorded meanwhile on a worker thread
+                    // (LEONIDA_THIN) then took a new buffer and named it in the views before
+                    // it was built (`alloc_or_reuse_as`). (`refs` is locked only here.)
+                    let old = {
                         let map = mgr.as_map.read().unwrap_or_else(|e| e.into_inner());
-                        map.get(&tlas_va).filter(|e| e.kind == AsKind::Tlas).cloned()
+                        match map.get(&tlas_va).filter(|e| e.kind == AsKind::Tlas) {
+                            Some(tlas) => tlas.refs.lock().unwrap_or_else(|e| e.into_inner()).replace(refs),
+                            None => Some(refs),
+                        }
                     };
-                    let old = match &tlas {
-                        Some(tlas) => tlas.refs.lock().unwrap_or_else(|e| e.into_inner()).replace(refs),
-                        None => Some(refs),
-                    };
-                    drop(tlas);
                     if let Some(old) = old {
                         retire(old);
                     }
@@ -3962,9 +4000,18 @@ impl HwRtManager {
                     let words = [(0u64, size as u32), (4, (size >> 32) as u32)].map(|(k, v)| {
                         D3D12_WRITEBUFFERIMMEDIATE_PARAMETER { Dest: at + k, Value: v }
                     });
-                    // SAFETY: open list; the shadow buffer is written by
-                    // copies here as below (common state, promoted).
-                    unsafe { list4.WriteBufferImmediate(2, words.as_ptr(), None) };
+                    for step in postbuild_steps(PostbuildAnswer::Size(size)) {
+                        // SAFETY: open list; the shadow buffer is written by
+                        // copies here as below (common state, promoted), then
+                        // set back to common (see [`PostbuildStep::ShadowToCommon`]).
+                        unsafe {
+                            match step {
+                                PostbuildStep::WriteImmediate => list4.WriteBufferImmediate(2, words.as_ptr(), None),
+                                PostbuildStep::ShadowToCommon => list4.ResourceBarrier(&[shadow_to_common(&sh.buffer)]),
+                                _ => unreachable!("a size is written, not copied"),
+                            }
+                        }
+                    }
                     continue;
                 }
                 PostbuildAnswer::Host(t, bytes) => (t, bytes),
@@ -4004,12 +4051,24 @@ impl HwRtManager {
                     }),
                 },
             };
-            // SAFETY: open list, live buffers kept on list.
-            unsafe {
-                list4.EmitRaytracingAccelerationStructurePostbuildInfo(&pb_desc, &[as_gpu_va]);
-                list4.ResourceBarrier(&[to_src]);
-                list4.CopyBufferRegion(&sh.buffer, sh.offset(dest_va), &pb_buf, 0, bytes);
-                list4.ResourceBarrier(&[to_uav]);
+            let after_copy = [to_uav, shadow_to_common(&sh.buffer)];
+            for step in postbuild_steps(PostbuildAnswer::Host(pc_type, bytes)) {
+                // SAFETY: open list, live buffers kept on list.
+                unsafe {
+                    match step {
+                        PostbuildStep::Emit => {
+                            list4.EmitRaytracingAccelerationStructurePostbuildInfo(&pb_desc, &[as_gpu_va])
+                        }
+                        PostbuildStep::ScratchToSource => list4.ResourceBarrier(std::slice::from_ref(&to_src)),
+                        PostbuildStep::Copy => {
+                            list4.CopyBufferRegion(&sh.buffer, sh.offset(dest_va), &pb_buf, 0, bytes)
+                        }
+                        PostbuildStep::ScratchToUavShadowToCommon => {
+                            list4.ResourceBarrier(&after_copy)
+                        }
+                        _ => unreachable!("a host answer is copied, not written"),
+                    }
+                }
             }
         }
     }
@@ -4278,6 +4337,45 @@ fn postbuild_answer(info_type: u32, told: u64) -> PostbuildAnswer {
     }
 }
 
+/// One command [`HwRtManager::emit_postbuild`] records for an answer, in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PostbuildStep {
+    /// `WriteBufferImmediate` of the size into the shadow buffer.
+    WriteImmediate,
+    /// `EmitRaytracingAccelerationStructurePostbuildInfo` into the scratch.
+    Emit,
+    /// The scratch from unordered access to copy source.
+    ScratchToSource,
+    /// `CopyBufferRegion` from the scratch into the shadow buffer.
+    Copy,
+    /// The shadow buffer from copy destination back to common.
+    ShadowToCommon,
+    /// The scratch back to unordered access and the shadow buffer back to
+    /// common, in one `ResourceBarrier`.
+    ScratchToUavShadowToCommon,
+}
+
+/// The commands that answer a postbuild request. The shadow buffer is in
+/// common state and promoted to copy destination by the write; a buffer
+/// promoted to a write state keeps it until the list ends, so a later
+/// command of the same list that reads it (the title copies the size
+/// answer on, and a copy source is a different state) would find it in
+/// the wrong state. Each answer that writes the shadow ends by setting it
+/// back to common. Ported from Darner 2519633 (Ondra97, GPL-3.0).
+fn postbuild_steps(answer: PostbuildAnswer) -> &'static [PostbuildStep] {
+    use PostbuildStep::*;
+    match answer {
+        PostbuildAnswer::Size(_) => &[WriteImmediate, ShadowToCommon],
+        PostbuildAnswer::Host(..) => &[Emit, ScratchToSource, Copy, ScratchToUavShadowToCommon],
+        PostbuildAnswer::Skip => &[],
+    }
+}
+
+/// The shadow buffer back from copy destination to common.
+fn shadow_to_common(buffer: &ID3D12Resource) -> D3D12_RESOURCE_BARRIER {
+    crate::host::transition(buffer, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON)
+}
+
 /// `XboxBvhBuilder::BuildRaytracingAccelerationStructureBatched2X`.
 pub fn build_batched2(list: This, num_descs: u32, descs: *const XboxBatchedBuildDesc2) {
     if list.is_null() || descs.is_null() || num_descs == 0 {
@@ -4480,28 +4578,69 @@ pub(crate) fn tlas_for_descriptor(console_tlas_va: u64) -> Option<(u64, ID3D12Re
 /// Evicts any host acceleration structures keyed inside `[at, at + len)` when
 /// the title frees or unmaps that memory.
 pub(crate) fn title_memory_freed(at: usize, len: usize) {
-    if len == 0 || !requested() {
+    title_memory_freed_many(&[(at as u64, len as u64)]);
+}
+
+/// Whether a page-mapping copy's unmapped views leave the tables in one walk at the copy's end
+/// (`LEONIDA_HWRT_FREED_GATHERED`, on unless `0`; `=0`: a walk per view, as before).
+/// The copies are `xmem::map_aliases` and the second step of `xmem::map_aliases_later`. Each
+/// call of [`title_memory_freed_many`] walks every table here (structures, waiting requests, the
+/// LRU, decoded and validated index buffers) under their locks. After Darner (TrustNo1/Darner,
+/// GPL-3.0-or-later) commit 7a9d3fd by f41, which measured the walk a view at a time at 97% of
+/// those copies' time with hardware RT on while driving (their numbers, not ours).
+pub(crate) fn freed_gathered() -> bool {
+    crate::toggled!("LEONIDA_HWRT_FREED_GATHERED")
+}
+
+/// `ranges` (`(address, length)`, in any order, empty ones left out) joined
+/// where they overlap or touch, in order, as `(first, past the last)`.
+fn joined_spans(ranges: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let mut spans: Vec<(u64, u64)> =
+        ranges.iter().filter(|r| r.1 != 0).map(|&(at, len)| (at, at.saturating_add(len))).collect();
+    spans.sort_unstable();
+    let mut joined: Vec<(u64, u64)> = Vec::with_capacity(spans.len());
+    for (lo, hi) in spans {
+        match joined.last_mut() {
+            Some(last) if lo <= last.1 => last.1 = last.1.max(hi),
+            _ => joined.push((lo, hi)),
+        }
+    }
+    joined
+}
+
+/// Whether `va` is inside one of `spans` ([`joined_spans`]).
+fn in_spans(spans: &[(u64, u64)], va: u64) -> bool {
+    let i = spans.partition_point(|s| s.1 <= va);
+    spans.get(i).is_some_and(|s| s.0 <= va)
+}
+
+/// [`title_memory_freed`] of many ranges: each table walked once for all.
+pub(crate) fn title_memory_freed_many(ranges: &[(u64, u64)]) {
+    if !requested() {
+        return;
+    }
+    let spans = joined_spans(ranges);
+    if spans.is_empty() {
         return;
     }
     let Some(mgr) = manager() else { return };
-    let lo = at as u64;
-    let hi = lo.saturating_add(len as u64);
+    let gone = |va: u64| in_spans(&spans, va);
     let mut map = mgr.as_map.write().unwrap_or_else(|e| e.into_inner());
     let before = map.len();
-    map.retain(|&va, _| !(lo <= va && va < hi));
+    map.retain(|&va, _| !gone(va));
     let mut removed = before - map.len();
     drop(map);
     // Requests waiting for a structure there go with it.
-    removed += mgr.queue.lock().unwrap_or_else(|e| e.into_inner()).waiting.retain(|va| !(lo <= va && va < hi));
+    removed += mgr.queue.lock().unwrap_or_else(|e| e.into_inner()).waiting.retain(|va| !gone(va));
     // Nor are those evicted built again.
-    mgr.lru.lock().unwrap_or_else(|e| e.into_inner()).forget(|va| lo <= va && va < hi);
+    mgr.lru.lock().unwrap_or_else(|e| e.into_inner()).forget(gone);
     {
         let mut ibs = mgr.decoded_ibs.write().unwrap_or_else(|e| e.into_inner());
-        ibs.retain(|&(ib_va, ..), _| !(lo <= ib_va && ib_va < hi));
+        ibs.retain(|&(ib_va, ..), _| !gone(ib_va));
     }
     {
         let mut vibs = mgr.validated_ibs.write().unwrap_or_else(|e| e.into_inner());
-        vibs.retain(|&(ib_va, ..), _| !(lo <= ib_va && ib_va < hi));
+        vibs.retain(|&(ib_va, ..), _| !gone(ib_va));
     }
     if removed > 0 {
         mgr.as_map_version.fetch_add(1, Ordering::Release);
@@ -4512,6 +4651,33 @@ pub(crate) fn title_memory_freed(at: usize, len: usize) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_postbuild_write_leaves_the_shadow_in_common_state() {
+        use super::{PostbuildAnswer, PostbuildStep::*, postbuild_answer, postbuild_steps};
+        let writes = |s: &super::PostbuildStep| matches!(s, WriteImmediate | Copy);
+        let back = |s: &super::PostbuildStep| matches!(s, ShadowToCommon | ScratchToUavShadowToCommon);
+        for info_type in 0..8u32 {
+            let steps = postbuild_steps(postbuild_answer(info_type, 4096));
+            let last_write = steps.iter().rposition(writes);
+            let last_back = steps.iter().rposition(back);
+            match last_write {
+                None => assert_eq!(last_back, None, "type {info_type}: nothing written, nothing to restore"),
+                Some(w) => {
+                    // The barrier comes after the last write and ends the steps.
+                    assert_eq!(last_back, Some(steps.len() - 1), "type {info_type}: {steps:?}");
+                    assert!(w < steps.len() - 1, "type {info_type}: {steps:?}");
+                }
+            }
+        }
+        assert_eq!(postbuild_steps(PostbuildAnswer::Size(256)), &[WriteImmediate, ShadowToCommon]);
+        assert_eq!(
+            postbuild_steps(postbuild_answer(2, 0)),
+            &[Emit, ScratchToSource, Copy, ScratchToUavShadowToCommon],
+            "the scratch is a copy source only around the copy"
+        );
+        assert!(postbuild_steps(PostbuildAnswer::Skip).is_empty());
+    }
+
     #[test]
     fn an_aabb_range_ends_with_its_last_box() {
         use super::aabb_span;
@@ -4909,6 +5075,88 @@ mod tests {
         let s = lru.submit(70);
         lru.complete(s, [0xA]);
         assert!(lru.take_wanted().is_empty());
+    }
+
+    // --- A page-mapping copy's freed ranges, at once (LEONIDA_HWRT_FREED_GATHERED) ---
+
+    use super::{in_spans, joined_spans};
+
+    /// The keys each table of `title_memory_freed_many` keeps (structures,
+    /// waiting requests, the LRU's uses and recipes, index buffers) after
+    /// `ranges` are freed a view at a time, or gathered and walked once.
+    fn tables_after(ranges: &[(u64, u64)], gathered: bool) -> [Vec<u64>; 5] {
+        let keys: Vec<u64> = (0..0x60u64).map(|k| k * 0x380 + (k % 3) * 0x40).collect();
+        let mut as_map: std::collections::HashMap<u64, u32> = keys.iter().map(|&k| (k, 0)).collect();
+        let mut waiting: Backlog<u64> = Backlog::new();
+        let mut lru = BlasLru::new(10);
+        let mut ibs: std::collections::HashMap<(u64, u32, u32, bool), u32> = std::collections::HashMap::new();
+        for &k in &keys {
+            waiting.push(k, k, BlasJob::Build, 10);
+            lru.asked(&blas(k, 0), 1);
+            ibs.insert((k, 1, 2, false), 0);
+        }
+        let mut walk = |gone: &dyn Fn(u64) -> bool| {
+            as_map.retain(|&va, _| !gone(va));
+            waiting.retain(|va| !gone(va));
+            lru.forget(gone);
+            ibs.retain(|&(ib_va, ..), _| !gone(ib_va));
+        };
+        if gathered {
+            let spans = joined_spans(ranges);
+            walk(&|va| in_spans(&spans, va));
+        } else {
+            for &(at, len) in ranges.iter().filter(|r| r.1 != 0) {
+                walk(&|va| at <= va && va < at.saturating_add(len));
+            }
+        }
+        let sorted = |mut v: Vec<u64>| {
+            v.sort_unstable();
+            v
+        };
+        [
+            sorted(as_map.keys().copied().collect()),
+            waiting.keys().collect(),
+            sorted(lru.last.keys().copied().collect()),
+            sorted(lru.recipes.keys().copied().collect()),
+            sorted(ibs.keys().map(|k| k.0).collect()),
+        ]
+    }
+
+    /// Overlapping, touching, disjoint, nested, empty and unordered ranges:
+    /// walked once, the tables keep exactly what a walk per view keeps.
+    #[test]
+    fn freed_ranges_gathered_leave_the_tables_as_a_walk_per_view() {
+        let cases: [&[(u64, u64)]; 7] = [
+            &[(0x1000, 0x1000), (0x2000, 0x1000), (0x3000, 0x1000)],
+            &[(0x3000, 0x2000), (0x1000, 0x2800), (0x9000, 0x800)],
+            &[(0x800, 0x400), (0x4000, 0x100), (0xc000, 0x1000)],
+            &[(0x2000, 0x4000), (0x3000, 0x100), (0x2000, 0x4000)],
+            &[(0x5000, 0), (0x5040, 0x40), (0x13000, 0x1000)],
+            &[(0, 0x20000)],
+            &[],
+        ];
+        for ranges in cases {
+            let per_view = tables_after(ranges, false);
+            assert_eq!(tables_after(ranges, true), per_view, "{ranges:x?}");
+            if ranges.iter().any(|r| r.1 != 0) {
+                assert!(per_view[0].len() < 0x60, "{ranges:x?}: the case frees something");
+            }
+        }
+    }
+
+    /// The spans themselves: joined where ranges overlap or touch, and a
+    /// key inside one exactly when it is inside one of the ranges.
+    #[test]
+    fn freed_ranges_joined_name_what_each_alone_names() {
+        let ranges = [(0x3000, 0x1000), (0x1000, 0x1000), (0x2000, 0x1000), (0x9000, 0x2000), (0x5000, 0), (0x9800, 0x100)];
+        let spans = joined_spans(&ranges);
+        assert_eq!(spans, vec![(0x1000, 0x4000), (0x9000, 0xb000)]);
+        for va in (0..0xc000u64).step_by(0x40) {
+            let alone = ranges.iter().any(|&(at, len)| at <= va && va < at + len);
+            assert_eq!(in_spans(&spans, va), alone, "{va:#x}");
+        }
+        assert!(joined_spans(&[(0x1000, 0)]).is_empty());
+        assert_eq!(joined_spans(&[(u64::MAX - 0x10, 0x100)]), vec![(u64::MAX - 0x10, u64::MAX)]);
     }
 
     #[test]

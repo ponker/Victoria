@@ -380,6 +380,8 @@ cbuffer Set : register(b0) {
 RWStructuredBuffer<float4> cells : register(u1);
 // Three a point: red, green and blue, each a mean and a direction.
 RWStructuredBuffer<float4> points : register(u2);
+// After the points: its x is 1 once a gather has run on the card.
+#define POINTS_READY (PX * PY * 3)
 static const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
 
 #ifdef RESOLVE_DEPTH
@@ -442,6 +444,8 @@ void place(uint3 at : SV_DispatchThreadID) {
 [RootSignature(RS)]
 [numthreads(8, 2, 1)]
 void gather(uint3 at : SV_DispatchThreadID) {
+    // The CPU can record a gather that the card runs before the first keep.
+    if (cells[CELLS].a == 0.0) return;
     float2 size = float2(width, height);
     float3 p = seen(int2((float2(at.xy) + 0.5) * size / float2(PX, PY)), size);
     float r2 = 0.25 + 0.0025 * p.z * p.z;
@@ -468,6 +472,8 @@ void gather(uint3 at : SV_DispatchThreadID) {
     points[at0] = float4(red / whole - light.r * toward, light.r);
     points[at0 + 1] = float4(green / whole - light.g * toward, light.g);
     points[at0 + 2] = float4(blue / whole - light.b * toward, light.b);
+    // The UAV barrier after this dispatch makes the points and the flag visible together.
+    if (at0 == 0) points[POINTS_READY] = float4(1, 0, 0, 0);
 }
 #endif
 
@@ -482,11 +488,16 @@ void clear_air(uint3 at : SV_DispatchThreadID) {
     uint w, h, d;
     scattered.GetDimensions(w, h, d);
     if (at.x >= w || at.y >= h || at.z >= d) return;
+    float4 room = cells[CELLS];
+    if (room.a == 0.0) return;
     uint2 q = min(uint2((float2(at.xy) + 0.5) / float2(w, h) * float2(PX, PY)), uint2(PX - 1, PY - 1));
     uint at0 = (q.y * PX + q.x) * 3;
-    float3 seen_there = float3(points[at0].w, points[at0 + 1].w, points[at0 + 2].w);
+    float3 seen_there = room.rgb;
+    if (points[POINTS_READY].x > 0.0) {
+        seen_there = float3(points[at0].w, points[at0 + 1].w, points[at0 + 2].w);
+    }
     float far = float(at.z) / float(d);
-    float cap = air * lerp(dot(cells[CELLS].rgb, LUMA), dot(seen_there, LUMA), far);
+    float cap = air * lerp(dot(room.rgb, LUMA), dot(seen_there, LUMA), far);
     float3 c = scattered[at];
     // A cell that holds no number (NaN) or an infinity (its exponent bits all set) is added up
     // along every view ray through it, and the upscaler shows a NaN as black (a black sun, black
@@ -523,6 +534,7 @@ RWTexture2D<uint> kept : register(u0);
 [numthreads(8, 8, 1)]
 void guard_reflect(uint3 at : SV_DispatchThreadID) {
     if (at.x >= width || at.y >= height) return;
+    if (cells[CELLS].a == 0.0) return;
     float3 c = unpack(kept[at.xy]);
     float y = dot(c, LUMA);
     float peak = max(c.r, max(c.g, c.b));
@@ -571,6 +583,8 @@ void raise(uint3 at : SV_DispatchThreadID) {
         light[p] = pack(found);
         return;
     }
+    // The title's light stays as it is until a keep and a gather have run on the card.
+    if (cells[CELLS].a == 0.0 || points[POINTS_READY].x == 0.0) return;
     // Between the four points around, those at its own depth first; which
     // four is dithered a little.
     float2 g = (float2(p) + 0.5) / size * float2(PX, PY) - 0.5 + (noise - 0.5) * 0.5;
@@ -627,7 +641,8 @@ void raise(uint3 at : SV_DispatchThreadID) {
 /// Bytes of the cells' buffer and of the points'.
 const CELLS: u64 = 64 * 36;
 const CELL_BYTES: u64 = (2 * CELLS + 1) * 16;
-const POINT_BYTES: u64 = 160 * 90 * 48;
+// With the flag at POINTS_READY in the shaders.
+const POINT_BYTES: u64 = (160 * 90 * 3 + 1) * 16;
 
 struct Pass {
     root: ID3D12RootSignature,
@@ -729,6 +744,7 @@ fn pass() -> Option<&'static Pass> {
     static PASS: OnceLock<Option<Pass>> = OnceLock::new();
     PASS.get_or_init(|| {
         let host = host()?;
+        // Committed buffers start zeroed: the readiness the shaders test starts unset.
         make(&host.device, |bytes| host.uav_buffer(bytes))
             .inspect_err(|e| tracing::warn!(error = %e, "no stand-in for the indirect light"))
             .ok()
@@ -741,10 +757,6 @@ fn uav_barrier(list: &ID3D12GraphicsCommandList) {
     // SAFETY: an open list; the barrier names no resource.
     unsafe { list.ResourceBarrier(&[barrier]) };
 }
-
-/// Whether the light of a frame has been kept: the estimate has something
-/// to begin with.
-static KEPT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// What the passes read and write, as views in the heap the list has set.
 pub(crate) struct Views {
@@ -761,7 +773,6 @@ pub(crate) struct Views {
 /// heap set. Replaces the list's compute root signature and pipeline; false
 /// if it recorded nothing.
 pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
-    use std::sync::atomic::Ordering;
     let Some(pass) = pass() else {
         return false;
     };
@@ -770,9 +781,6 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
         Set::Estimate(level) => (level, 0.0f32),
         Set::Constant(level) => (0.0, level),
     };
-    if role != Role::Radiance && constant == 0.0 && !KEPT.load(Ordering::Relaxed) {
-        return false;
-    }
     if role == Role::Air && (constant > 0.0 || air() == 0.0) {
         return false;
     }
@@ -838,7 +846,6 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
             Role::Radiance => {
                 run(&pass.keep, 8, 9, 1);
                 run(&pass.mean, 1, 1, 1);
-                KEPT.store(true, Ordering::Relaxed);
             }
             Role::Air | Role::Alpha => {
                 run(&pass.air, views.size[0].div_ceil(8), views.size[1].div_ceil(8), views.slices.div_ceil(2))

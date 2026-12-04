@@ -5816,6 +5816,35 @@ impl Shadow {
         self.update_free(from, to)
     }
 
+    /// [`Shadow::nothing_new`] where it is quick to tell: `true` only for a
+    /// range a copy took whole with nothing noted in its part of the address
+    /// space since (`crate::watch::nothing_new_quick`); `false` otherwise,
+    /// and whenever shaders may be writing the copy (no `pending` lock is
+    /// taken). For the submission's refreshes before they are fanned out to
+    /// the threads beside: most of them copy nothing.
+    pub(crate) fn nothing_new_fast(&self, address: usize, len: usize) -> bool {
+        if self.place.is_some() {
+            return true;
+        }
+        let (start, end) = (self.start as usize, (self.start + self.len) as usize);
+        let (from, to) = (address.max(start), (address + len).min(end));
+        if from >= to {
+            return true;
+        }
+        if self.may_pend() || !matches!(self.watched.load(Ordering::Relaxed), 1 | GUARDED) {
+            return false;
+        }
+        let ranged = self.copied.read().unwrap_or_else(|e| e.into_inner()).ranged(from, to);
+        let same = crate::watch::nothing_new_quick(from, to, ranged);
+        #[cfg(feature = "diagnostics")]
+        if same {
+            use crate::copystat::{C, add};
+            add(C::Checked, (to - from) as u64);
+            add(C::Unchanged, (to - from) as u64);
+        }
+        same
+    }
+
     /// Whether [`Shadow::update`] of `[address, address + len)` would copy
     /// nothing, and knows it without asking anything
     /// (`crate::watch::nothing_new`). `false` if it would have to ask.
@@ -7224,7 +7253,7 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
         return Some(shadow);
     }
     let end = address.checked_add(len.max(1))?;
-    {
+    let (key, entry_end) = {
         let map = buffers_read();
         match map.range(..=(address, usize::MAX)).rev().take(64).find(|(_, e)| e.end >= end) {
             // The copy is made already (nearly always).
@@ -7235,34 +7264,38 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
                 }
                 return Some(shadow.clone());
             }
-            Some(_) => {}
+            Some((key, entry)) => (*key, entry.end),
             None => {
                 drop(map);
                 return loose_remembered(address, len, end, any, counts);
             }
         }
-    }
-    let mut map = buffers();
-    let key = map
-        .range(..=(address, usize::MAX))
-        .rev()
-        .take(64)
-        .find(|(_, e)| e.end >= end)
-        .map(|(k, _)| *k);
-    let Some(key) = key else {
-        drop(map);
-        return loose_remembered(address, len, end, any, counts);
     };
-    let entry = map.get_mut(&key)?;
-    if entry.shadow.is_none() {
-        let len = entry.end - key.0;
-        // Rounded up so that views ending in the buffer's last 256 bytes fit.
-        // Shaders write some buffers (unordered access), so not upload memory.
-        let size = len.next_multiple_of(1 << 16);
+    // The buffer's bytes from here on; the ask's are kept for a look again.
+    let ask = len;
+    let len = entry_end - key.0;
+    // Rounded up so that views ending in the buffer's last 256 bytes fit.
+    // Shaders write some buffers (unordered access), so not upload memory.
+    let size = len.next_multiple_of(1 << 16);
+    {
+        let mut map = buffers();
+        // Another thread may have made the copy, or the title may have let
+        // the buffer go (or put another one there) since the look above.
+        let entry = match map.get_mut(&key) {
+            Some(entry) if entry.end == entry_end => entry,
+            _ => {
+                drop(map);
+                return lookup(address, ask, any);
+            }
+        };
+        if entry.shadow.is_some() {
+            return entry.shadow.clone();
+        }
         // In place, if asked for and the memory can be opened
         // (`crate::inplace::place_for`): the buffer is the title's own
         // memory. Not the big ones `cards` puts in the card's memory: those
-        // are read too often to stay in the PC's.
+        // are read too often to stay in the PC's. Both count what they open,
+        // so they stay under the lock: two threads never open the same buffer.
         let big = cards() && (size >= card_limits().0 || card_all());
         // Renderer port 1 (`crate::port`, `LEONIDA_PORT_CONSTANTS=1`): the
         // title's 32-bit graphics heap in place, big or not.
@@ -7274,62 +7307,82 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
             entry.shadow = Some(Arc::new(Shadow::placed(placed, key.0, len, false)));
             return entry.shadow.clone();
         }
-        let (buffer, data) = host()?.shared_buffer(size)?;
-        crate::host::name(&buffer, || format!("title buffer {:#x}+{len:#x}", key.0));
-        // A big one, with `cards`: shaders get a buffer in the card's own
-        // memory, and the one just made is the CPU's side.
-        let (buffer, card) = match card_for(size) {
-            Some(on_card) => {
-                crate::host::name(&on_card, || format!("title buffer {:#x}+{len:#x} on the card", key.0));
-                tracing::info!(
-                    start = format_args!("{:#x}", key.0),
-                    len,
-                    "a buffer's host copy is in the card's memory"
-                );
-                let card = Card {
-                    staging: buffer,
-                    before: Mutex::default(),
-                    dirty: Mutex::default(),
-                    sent: Mutex::default(),
+    }
+    // The copy is made without the lock: making the buffers (one in the
+    // card's memory too, with `cards`) takes up to 2 ms, and every list
+    // thread that looks up a view waits for the lock meanwhile (7.5 ms a
+    // frame in ReVIctory's measure). A thread that loses the race to put
+    // its copy in drops it unused; its drop gives back the card bytes
+    // `card_for` counted.
+    let (buffer, data) = host()?.shared_buffer(size)?;
+    crate::host::name(&buffer, || format!("title buffer {:#x}+{len:#x}", key.0));
+    // A big one, with `cards`: shaders get a buffer in the card's own
+    // memory, and the one just made is the CPU's side.
+    let (buffer, card) = match card_for(size) {
+        Some(on_card) => {
+            crate::host::name(&on_card, || format!("title buffer {:#x}+{len:#x} on the card", key.0));
+            let card = Card {
+                staging: buffer,
+                before: Mutex::default(),
+                dirty: Mutex::default(),
+                sent: Mutex::default(),
                 touched: Default::default(),
                 has_dirty: Default::default(),
                 has_sent: Default::default(),
-                    size,
-                };
-                (on_card, Some(card))
-            }
-            None => (buffer, None),
-        };
-        // SAFETY: a live buffer.
-        let gpu = unsafe { buffer.GetGPUVirtualAddress() };
-        if len >= 16 << 20 {
-            tracing::info!(
-                start = format_args!("{:#x}", key.0),
-                len,
-                "large buffer copied to the host"
-            );
-        } else {
-            tracing::debug!(
-                start = format_args!("{:#x}", key.0),
-                len,
-                "buffer copied to the host"
-            );
+                size,
+            };
+            (on_card, Some(card))
         }
-        let mut shadow = Shadow::new(buffer, data, gpu, key.0, len);
-        shadow.card = card;
-        let shadow = Arc::new(shadow);
-        if shadow.card.is_some() {
-            note_carded(&shadow);
-            shadow.elide_note_bounds();
+        None => (buffer, None),
+    };
+    // SAFETY: a live buffer.
+    let gpu = unsafe { buffer.GetGPUVirtualAddress() };
+    let mut shadow = Shadow::new(buffer, data, gpu, key.0, len);
+    shadow.card = card;
+    let shadow = Arc::new(shadow);
+    let mut map = buffers();
+    let entry = match map.get_mut(&key) {
+        Some(entry) if entry.end == entry_end => entry,
+        _ => {
+            drop(map);
+            drop(shadow);
+            return lookup(address, ask, any);
         }
-        entry.shadow = Some(shadow.clone());
-        // Copies of the same memory that are left out of the copy-back are not any more
-        // (not under the lock: it looks at the tables).
+    };
+    if let Some(won) = entry.shadow.clone() {
         drop(map);
-        elide::made(&shadow);
-        return Some(shadow);
+        drop(shadow);
+        return Some(won);
     }
-    entry.shadow.clone()
+    entry.shadow = Some(shadow.clone());
+    drop(map);
+    // Only the copy that went in is said and noted.
+    if shadow.card.is_some() {
+        tracing::info!(
+            start = format_args!("{:#x}", key.0),
+            len,
+            "a buffer's host copy is in the card's memory"
+        );
+        note_carded(&shadow);
+        shadow.elide_note_bounds();
+    }
+    if len >= 16 << 20 {
+        tracing::info!(
+            start = format_args!("{:#x}", key.0),
+            len,
+            "large buffer copied to the host"
+        );
+    } else {
+        tracing::debug!(
+            start = format_args!("{:#x}", key.0),
+            len,
+            "buffer copied to the host"
+        );
+    }
+    // Copies of the same memory that are left out of the copy-back are not any more
+    // (not under the lock: it looks at the tables).
+    elide::made(&shadow);
+    Some(shadow)
 }
 
 /// Titles also use memory outside any buffer object as GPU memory (

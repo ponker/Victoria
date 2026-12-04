@@ -71,6 +71,8 @@ impl Shard {
     /// (renderer port #7) another asking with a higher number may have
     /// noted it first.
     fn note(&mut self, page: usize, parts: u16, now: u64) -> u64 {
+        // The bound first: whoever reads the note finds it raised already.
+        NEWEST[newest_bucket(page)].fetch_max(now, std::sync::atomic::Ordering::AcqRel);
         let before = self.written.get(&page).copied().unwrap_or(0);
         let latest = before.max(now);
         self.written.insert(page, latest);
@@ -99,6 +101,58 @@ impl Shard {
             None => WHOLE,
         }
     }
+}
+
+/// The pages of a bucket of [`NEWEST`]: 256 KiB.
+const NEWEST_SHIFT: u32 = 2;
+/// Buckets of [`NEWEST`]: 2 MiB of table, 64 GiB of addresses before two
+/// places share one (which only makes the bound looser).
+const NEWEST_BUCKETS: usize = 1 << 18;
+/// Ranges of more buckets than this are walked, not looked at quickly.
+const NEWEST_MOST: usize = 1024;
+
+/// Per 256 KiB of addresses (direct-mapped, so places 64 GiB apart share
+/// one): an asking at or above the newest note of any page there. Raised
+/// before a note goes in and never lowered (a page forgotten leaves it
+/// high, which is only looser). Lets [`nothing_new`] say "nothing
+/// new" of a range a copy took whole without walking its pages' notes:
+/// thousands of refreshes a frame copy nothing, and the walk under the
+/// journal's parts was most of their cost. (After ReVIctory 54671d1d3.)
+static NEWEST: [std::sync::atomic::AtomicU64; NEWEST_BUCKETS] = [const { std::sync::atomic::AtomicU64::new(0) }; NEWEST_BUCKETS];
+
+fn newest_bucket(page: usize) -> usize {
+    (page >> NEWEST_SHIFT) & (NEWEST_BUCKETS - 1)
+}
+
+/// An asking at or above the newest note of pages `[first, last)`; `None`
+/// if the range has too many buckets to look at.
+fn newest_in(first: usize, last: usize) -> Option<u64> {
+    if first >= last {
+        return Some(0);
+    }
+    let (a, b) = (first >> NEWEST_SHIFT, (last - 1) >> NEWEST_SHIFT);
+    if b - a >= NEWEST_MOST {
+        return None;
+    }
+    Some((a..=b).map(|k| NEWEST[k & (NEWEST_BUCKETS - 1)].load(std::sync::atomic::Ordering::Acquire)).max().unwrap_or(0))
+}
+
+/// Whether [`NEWEST`] says nothing of pages `[first, last)` was noted after
+/// asking `ranged` (a range holding them was taken whole then; 0: none, and
+/// never said). Every note the walk of [`nothing_new`] would look at is at
+/// or under the bound, so this "nothing new" is one the walk gives too.
+/// `LEONIDA_QUICK_CLEAN=0`: never said, always walked.
+fn none_newer(first: usize, last: usize, ranged: u64) -> bool {
+    ranged != 0 && crate::toggled!("LEONIDA_QUICK_CLEAN") && newest_in(first, last).is_some_and(|newest| newest <= ranged)
+}
+
+/// [`nothing_new`] of `[start, end)` for a range taken whole at asking
+/// `ranged`, told from [`NEWEST`] alone: `true` only if it surely is;
+/// `false` whenever the pages would have to be walked or something asked.
+pub(crate) fn nothing_new_quick(start: usize, end: usize, ranged: u64) -> bool {
+    let (first, last) = (start / PAGE, end.div_ceil(PAGE));
+    // The journal is known to hold what was written first, as in `nothing_new`.
+    (published(start, end) || journal().ahead.holds(first, last)) && none_newer(first, last, ranged)
 }
 
 /// The pages of a part of the journal ([`Notes`]): pieces of
@@ -1420,6 +1474,11 @@ pub(crate) fn nothing_new(start: usize, end: usize, base: usize, copied: &[u64],
     if !known && !j.ahead.holds(first, last) {
         return false;
     }
+    // Taken whole and nothing noted since in its part of the address space
+    // ([`NEWEST`]): said without walking the pages' notes.
+    if none_newer(first, last, ranged) {
+        return true;
+    }
     let Some(taken) = first.checked_sub(base).and_then(|from| copied.get(from..last - base)) else {
         return false;
     };
@@ -1602,7 +1661,9 @@ impl Claims {
         let mut spun = 0u64;
         for &block in blocks {
             let mut tries = 0u32;
-            while !BUSY.try_set(block) {
+            // Looked at before it is set: a claim held elsewhere is waited
+            // out with loads, not with writes that take its line away.
+            while BUSY.has(block) || !BUSY.try_set(block) {
                 tries += 1;
                 spun += 1;
                 if tries < 64 {
@@ -1740,6 +1801,12 @@ impl Bits {
         if let Some(piece) = self.piece(word) {
             piece[word % Bits::WORDS].fetch_or(1 << (block % 64), SeqCst);
         }
+    }
+
+    /// Whether it is set, by a plain load (nothing written).
+    fn has(&self, block: usize) -> bool {
+        let word = block / 64;
+        self.piece(word).is_some_and(|piece| piece[word % Bits::WORDS].load(std::sync::atomic::Ordering::Relaxed) & 1 << (block % 64) != 0)
     }
 
     /// Sets it if it was not set: whether it was not.
@@ -2481,18 +2548,25 @@ impl Guards {
 
     /// Whether `block` is left open for now: the title has just written it.
     fn rests(&self, block: usize, rest: std::time::Duration) -> bool {
-        if rest.is_zero() {
+        // Nearly every block asked about is not resting: told without the lock.
+        if rest.is_zero() || !RESTING.has(block) {
             return false;
         }
         let opened = self.opened.lock().unwrap_or_else(|e| e.into_inner());
-        opened.get(&block).is_some_and(|o| {
+        let rests = opened.get(&block).is_some_and(|o| {
             let elapsed = o.at.elapsed();
             let longer = o.rest(rest);
             if elapsed >= rest && elapsed < longer {
                 port6_count(P6_RESTED_HOT, 1);
             }
             elapsed < longer
-        })
+        });
+        // Done resting until a fault opens it again (under the lock, so as
+        // not to clear what `opened` has just set).
+        if !rests {
+            RESTING.clear(block);
+        }
+        rests
     }
 
     /// A write fault opened `block`.
@@ -2518,8 +2592,15 @@ impl Guards {
             _ => 0,
         };
         opened.insert(block, Opened { at: now, hot });
+        RESTING.set(block);
     }
 }
+
+/// Blocks that may be resting ([`Guards::rests`]): set when a fault opens
+/// one, cleared when it is found done resting, both under `opened`'s lock.
+/// A bit set too many only sends the look to the lock. (After ReVIctory
+/// 1ee967b8a.)
+static RESTING: Bits = Bits::new();
 
 /// Read by many threads at once with renderer port #6 ([`port_guard`]), held
 /// alone otherwise and by what changes more than single blocks' states.
@@ -4257,6 +4338,68 @@ pub fn title_memory_remapped(at: usize, len: usize) {
     open(&title_memory_changed(at, len), at, at.saturating_add(len));
 }
 
+/// Runs `f`, a page-mapping copy of the runtime's (`xmem::map_aliases`, the
+/// second step of `xmem::map_aliases_later`): the ranges
+/// [`title_memory_unmapping`] is told in it leave the hardware ray tracing's
+/// tables once, at its end, before the call returns to the title, rather
+/// than a walk of every table per view (`LEONIDA_HWRT_FREED_GATHERED`, on
+/// unless `0`: `crate::hwrt::freed_gathered`). After Darner
+/// (TrustNo1/Darner, GPL-3.0-or-later) commit 7a9d3fd by f41.
+pub fn title_memory_freed_gathered<R>(f: impl FnOnce() -> R) -> R {
+    let _freed = FreedGathered::begin();
+    f()
+}
+
+thread_local! {
+    /// While [`title_memory_freed_gathered`] runs on this thread (how deep),
+    /// the ranges [`title_memory_unmapping`] was told, for the ray tracing's
+    /// tables at its end at once.
+    static FREED: std::cell::RefCell<(usize, Vec<(u64, u64)>)> = const { std::cell::RefCell::new((0, Vec::new())) };
+}
+
+/// Whether `[at, at + len)` waits for the end of the page-mapping copy this
+/// thread is in (kept in [`FREED`]); false outside one.
+fn freed_later(at: usize, len: usize) -> bool {
+    FREED.with(|f| {
+        let mut f = f.borrow_mut();
+        let inside = f.0 > 0;
+        if inside {
+            f.1.push((at as u64, len as u64));
+        }
+        inside
+    })
+}
+
+/// [`FREED`] for the time it lives; the outermost hands the ranges to the ray
+/// tracing as it goes, after the copy's changes and before its call returns.
+struct FreedGathered(bool);
+
+impl FreedGathered {
+    fn begin() -> Self {
+        let on = crate::hwrt::freed_gathered();
+        if on {
+            FREED.with(|f| f.borrow_mut().0 += 1);
+        }
+        Self(on)
+    }
+}
+
+impl Drop for FreedGathered {
+    fn drop(&mut self) {
+        if !self.0 {
+            return;
+        }
+        let freed = FREED.with(|f| {
+            let mut f = f.borrow_mut();
+            f.0 -= 1;
+            if f.0 == 0 { std::mem::take(&mut f.1) } else { Vec::new() }
+        });
+        if !freed.is_empty() {
+            crate::hwrt::title_memory_freed_many(&freed);
+        }
+    }
+}
+
 /// The runtime is about to unmap title memory `[at, at + len)`: it is
 /// nothing of ours any more. Its protection goes with it. Until the change
 /// is done ([`Remapping`]) no refresh guards what is there: one that did
@@ -4264,8 +4407,12 @@ pub fn title_memory_remapped(at: usize, len: usize) {
 /// its bits ([`PUBLISHED`]) with no view behind it.
 pub fn title_memory_unmapping(at: usize, len: usize) {
     crate::texback::remapped(at, len);
+    // Inside a page-mapping copy ([`title_memory_freed_gathered`]): at its
+    // end, with the rest of its ranges.
     #[cfg(windows)]
-    crate::hwrt::title_memory_freed(at, len);
+    if len != 0 && !freed_later(at, len) {
+        crate::hwrt::title_memory_freed(at, len);
+    }
     forget_views(at / BLOCK, at.saturating_add(len).div_ceil(BLOCK));
     let mut g = title_memory_changed(at, len);
     if CHANGING.get().0 && len != 0 {
@@ -5258,6 +5405,24 @@ mod tests {
                 VirtualFree((p + block * BLOCK) as *mut _, 0, MEM_RELEASE);
             }
         }
+    }
+
+    /// In a page-mapping copy (nested or not) the views unmapped wait for
+    /// its end, and the outermost hands them on and leaves nothing behind;
+    /// outside one each goes at once, as before.
+    #[test]
+    fn a_page_mapping_copys_unmapped_views_wait_for_its_end() {
+        assert!(!freed_later(0x1000, 0x1000), "outside a copy: at once");
+        let held = title_memory_freed_gathered(|| {
+            assert!(freed_later(0x1000, 0x1000));
+            title_memory_freed_gathered(|| assert!(freed_later(0x3000, 0x2000)));
+            FREED.with(|f| f.borrow().clone())
+        });
+        if crate::hwrt::freed_gathered() {
+            assert_eq!(held, (1, vec![(0x1000, 0x1000), (0x3000, 0x2000)]), "the inner copy's end hands nothing on");
+        }
+        assert_eq!(FREED.with(|f| f.borrow().clone()), (0, Vec::new()), "the outermost took them");
+        assert!(!freed_later(0x1000, 0x1000));
     }
 
     /// Memory the title frees leaves no note of its blocks, whether it names
@@ -6832,6 +6997,34 @@ mod port7_tests {
         // The whole space: each part once.
         assert_eq!(notes.range(0, usize::MAX / 2), want.iter().map(|(&p, &w)| (p, w)).collect::<Vec<_>>());
         assert_eq!(notes.hold(u64::MAX, false).range(0, usize::MAX / 2).len(), want.len());
+    }
+
+    /// The quick bound of a range's notes is never below one of them, so a
+    /// page noted after a copy took its range whole is never said to hold
+    /// nothing new; a range too long for the bound is left to the walk.
+    #[test]
+    fn a_write_noted_after_a_copy_is_never_nothing_new() {
+        // Pages nothing else notes (other tests raise buckets anywhere: the
+        // bound only goes up).
+        let page = (0x7ff0_1234_0000usize / PAGE) | 3;
+        let mut shard = Shard::new();
+        let now = next_asking();
+        shard.note(page, WHOLE, now);
+        assert!(newest_in(page, page + 1).is_some_and(|n| n >= now));
+        assert!(newest_in(page - 3, page + 40).is_some_and(|n| n >= now), "a range around it");
+        assert_eq!(newest_in(page, page), Some(0), "nothing");
+        assert_eq!(newest_in(page, page + (NEWEST_MOST << NEWEST_SHIFT) + 8), None, "too long");
+        // The copy takes the range whole after the note: nothing new since.
+        let ranged = next_asking();
+        assert!(none_newer(page, page + 2, ranged));
+        // A write noted after the copy, in part of a page: not "nothing new".
+        let later = next_asking();
+        shard.note(page + 1, 1, later);
+        assert!(newest_in(page, page + 2).is_some_and(|n| n >= later));
+        assert!(!none_newer(page, page + 2, ranged));
+        assert!(!none_newer(page + 1, page + 2, ranged), "the page alone");
+        // A range never taken whole is always walked.
+        assert!(!none_newer(page, page + 2, 0));
     }
 
     /// Noted out of order (shared noters' numbers may come in any order): a
