@@ -561,8 +561,7 @@ MENU_LABELS = {
     "LEONIDA_FULLSCREEN": "Fullscreen (no border)",
     "LEONIDA_FPS_LINE": "FPS at the top",
     "LEONIDA_FPS_CAP": "Frame rate cap",
-    "LEONIDA_BVH_BUILDER": "Ray tracing (real lighting)",
-    "LEONIDA_HW_RT": "Hardware ray tracing (trial)",
+    "LEONIDA_MENU_RT": "Ray tracing",
     "LEONIDA_DLSS_PRESET": "DLSS model",
     "LEONIDA_DLSS_SHARPNESS": "DLSS sharpness",
     "LEONIDA_MENU_SMOOTH_MOTION": "Smooth Motion",
@@ -572,12 +571,13 @@ MENU_LABELS = {
     "LEONIDA_D3D12_DRED": "Crash breadcrumbs",
 }
 # The menu's settings whose 1 and 0 are on and off.
-MENU_ON_OFF = {"LEONIDA_FSR_FRAMEGEN", "LEONIDA_FULLSCREEN", "LEONIDA_FPS_LINE", "LEONIDA_BVH_BUILDER",
-               "LEONIDA_HW_RT", "LEONIDA_MENU_SMOOTH_MOTION", "LEONIDA_PANEL"}
-MENU_NAMED_VALUES = {"dlss": "DLSS", "series-s": "Series S", "series-x": "Series X"}
+MENU_ON_OFF = {"LEONIDA_FSR_FRAMEGEN", "LEONIDA_FULLSCREEN", "LEONIDA_FPS_LINE", "LEONIDA_MENU_SMOOTH_MOTION",
+               "LEONIDA_PANEL"}
+MENU_NAMED_VALUES = {"dlss": "DLSS", "series-s": "Series S", "series-x": "Series X", "off": "Off",
+                     "software": "Software", "hardware": "Hardware"}
 # The Settings controls whose choice a variable of the menu file also makes (play-nvidia.ps1's $switchSettings).
 MENU_FOR_OPTION = {"fg_mode": ("LEONIDA_FRAME_GEN", "LEONIDA_FSR_FRAMEGEN"), "dlss": ("LEONIDA_UPSCALE",),
-                   "rt": ("LEONIDA_BVH_BUILDER", "LEONIDA_HW_RT"), "profile": ("LEONIDA_MENU_CONSOLE",),
+                   "rt": ("LEONIDA_MENU_RT",), "profile": ("LEONIDA_MENU_CONSOLE",),
                    "smooth_motion": ("LEONIDA_MENU_SMOOTH_MOTION",)}
 
 
@@ -1406,7 +1406,7 @@ def launch_snapshot(settings: dict, card: dict | None = None) -> str:
 
 
 # The settings play-nvidia.ps1 decides frame generation with ray tracing from (after the menu merge and -More).
-LAUNCH_KEYS = ("LEONIDA_HW_RT", "LEONIDA_BVH_BUILDER", "LEONIDA_FG_WITH_RT", "LEONIDA_FRAME_GEN",
+LAUNCH_KEYS = ("LEONIDA_HW_RT", "LEONIDA_BVH_BUILDER", "LEONIDA_MENU_RT", "LEONIDA_FG_WITH_RT", "LEONIDA_FRAME_GEN",
                "LEONIDA_FSR_FRAMEGEN")
 # play-nvidia.ps1's $switchSettings for those keys and the console: a switch named in -Chosen (changed since the last
 # PLAY) takes them from the F1 menu's file. A switch not listed takes none: -HardwareRT is not in the script's table,
@@ -1418,7 +1418,8 @@ LAUNCH_SWITCH_SETTINGS = {
     "FrameGen": ("LEONIDA_FRAME_GEN", "LEONIDA_FSR_FRAMEGEN"),
     "NoFrameGen": ("LEONIDA_FRAME_GEN",),
     "FsrFrameGen": ("LEONIDA_FSR_FRAMEGEN", "LEONIDA_FRAME_GEN"),
-    "RayTracing": ("LEONIDA_BVH_BUILDER", "LEONIDA_AMBIENT"),
+    "RayTracing": ("LEONIDA_MENU_RT", "LEONIDA_BVH_BUILDER", "LEONIDA_HW_RT", "LEONIDA_AMBIENT"),
+    "HardwareRT": ("LEONIDA_MENU_RT", "LEONIDA_BVH_BUILDER", "LEONIDA_HW_RT", "LEONIDA_AMBIENT"),
 }
 
 
@@ -1460,6 +1461,14 @@ def launch_values(settings: dict, menu: dict, windows: bool = WINDOWS) -> dict:
     for name, value in more.items():
         if name in LAUNCH_KEYS:
             put(name, str(value), "advanced")
+    # F1's RAY TRACING row stands for the two switches (play-nvidia.ps1 Set-RayTracing). SOFTWARE runs on the card's
+    # ray tracing cores where it has them there; here it counts as the software choice the player made.
+    mode = values.pop("LEONIDA_MENU_RT", None)
+    if mode in ("off", "software", "hardware"):
+        where = sources.pop("LEONIDA_MENU_RT")
+        put("LEONIDA_HW_RT", "1" if mode == "hardware" else "", where)
+        put("LEONIDA_BVH_BUILDER", "1" if mode == "software" else "", where)
+    sources.pop("LEONIDA_MENU_RT", None)
     # A -More name counts as chosen now in the script too: the menu's value of it is dropped (the console's as well).
     kept = {k: v for k, v in menu.items() if k not in more}
     return {"console": effective_console(settings, kept, windows), **values, "from": sources}

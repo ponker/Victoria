@@ -503,28 +503,46 @@ if ($Aspect) { $settings.LEONIDA_ASPECT = $Aspect }
 if ($PresentScale) { $settings.LEONIDA_PRESENT_SCALE = $PresentScale }
 if ($StreamlineDir) { $settings.LEONIDA_STREAMLINE_DIR = $StreamlineDir }
 if ($Quality) { $settings.LEONIDA_RELAY = '1'; $settings.LEONIDA_CARD_STEPS = '0' }
-if ($HardwareRT) {
-    # A trial: the title's structures are built as DXR structures and its traversal loops become ray queries
-    # (crate::hwrt, emit/rayquery.rs). Its rays light the picture: no stand-in beside them, and the passes left out
-    # without structures run. Loops that are not lifted miss every node by themselves (emit/intersect.rs bvh_miss).
-    $settings.LEONIDA_HW_RT = '1'; $settings.LEONIDA_AMBIENT = '0'; $settings.Remove('LEONIDA_AMBIENT_MOST')
-    $settings.LEONIDA_RT_RESOLVE = '1'; $settings.LEONIDA_ACTIVATE_RAYS = '1'
-} elseif ($RayTracing) {
-    # The title's own rays light the picture: no stand-in beside them.
-    $settings.LEONIDA_BVH_BUILDER = '1'; $settings.LEONIDA_AMBIENT = '0'; $settings.Remove('LEONIDA_AMBIENT_MOST')
-} else {
-    # Leonida: ray tracing mostly off, as before the renderer changed. Ray walks end at the root (emit/intersect.rs),
-    # and rt_off_hashes.txt lists the 1,000 CS_RaytracingResolve and 34 traced-shadow shaders, which are skipped:
-    # run with every ray a miss they made rooms white or black and took the card 33-50 ms a frame (about 10 without).
-    # The screen-probe and visibility traces keep running: skipping those too left their outputs as garbage.
-    $settings.LEONIDA_BVH_MISS = '1'
-    # Leonida: the resolve and ray-activation passes run again (every ray a miss), as klbf-lab 64ff6a0 found: with
-    # them skipped, foliage in shade, blinds and the deck at the save showed magenta blocks and stair-stepped bars.
-    # Series X 1440p, the standard moves: magenta 0.00 per mille in 316 frames (bars in every turn before), frames
-    # 60-91 ms, brightness as before (2026-11-27). LEONIDA_SKIP_RT_RESOLVE=1 skips them as before (rt_off_hashes.txt).
-    $settings.LEONIDA_RT_RESOLVE = '1'; $settings.LEONIDA_ACTIVATE_RAYS = '1'
-    $rtList = Join-Path $PSScriptRoot 'rt_off_hashes.txt'
-    if ($env:LEONIDA_SKIP_RT_RESOLVE -eq '1' -and (Test-Path $rtList)) { $settings.LEONIDA_SKIP_PIPELINES = (Get-Content $rtList -Raw).Trim() }
+# Ray tracing, one of three (F1's RAY TRACING row, LEONIDA_MENU_RT, as Darner's play does it), with the switches each
+# needs. Applied once the F1 menu's file is read (below), so a row turned on there gets these too; before, the menu's
+# LEONIDA_BVH_BUILDER / LEONIDA_HW_RT lines came after this and kept the "off" switches beside them.
+function Set-RayTracing([string]$mode) {
+    foreach ($k in 'LEONIDA_HW_RT', 'LEONIDA_BVH_BUILDER', 'LEONIDA_BVH_MISS') { $settings.Remove($k) }
+    if ($mode -eq 'software') {
+        # The title's own rays light the picture: no stand-in beside them.
+        $settings.LEONIDA_BVH_BUILDER = '1'; $settings.LEONIDA_AMBIENT = '0'; $settings.Remove('LEONIDA_AMBIENT_MOST')
+        # As Darner's play (prefer_hardware_rt): on the card's ray tracing cores where it has them, unless
+        # LEONIDA_RT_HARDWARE=0. On a card without DXR 1.1 the runtime keeps the title's builder and the shaders' walk
+        # (crate::hwrt::active). Darner, RTX 5080 at 1440p roaming: 16.3 and 12.1 fps in shaders against 28.3 and 27.7
+        # on the cores.
+        if ($settings.LEONIDA_RT_HARDWARE -ne '0' -and $env:LEONIDA_RT_HARDWARE -ne '0') {
+            $settings.LEONIDA_HW_RT = '1'; $settings.LEONIDA_RT_RESOLVE = '1'; $settings.LEONIDA_ACTIVATE_RAYS = '1'
+            Write-Host 'Ray tracing (SOFTWARE) runs on the card''s ray tracing cores where it has them (LEONIDA_HW_RT=1; LEONIDA_RT_HARDWARE=0 keeps it in shaders).'
+        }
+    } elseif ($mode -eq 'hardware') {
+        # The title's structures are built as DXR structures and its traversal loops become ray queries
+        # (crate::hwrt, emit/rayquery.rs). Its rays light the picture: no stand-in beside them, and the passes left out
+        # without structures run. Loops that are not lifted miss every node by themselves (emit/intersect.rs bvh_miss).
+        $settings.LEONIDA_HW_RT = '1'; $settings.LEONIDA_AMBIENT = '0'; $settings.Remove('LEONIDA_AMBIENT_MOST')
+        $settings.LEONIDA_RT_RESOLVE = '1'; $settings.LEONIDA_ACTIVATE_RAYS = '1'
+    } else {
+        # Leonida: ray tracing mostly off, as before the renderer changed. Ray walks end at the root (emit/intersect.rs),
+        # and rt_off_hashes.txt lists the 1,000 CS_RaytracingResolve and 34 traced-shadow shaders, which are skipped:
+        # run with every ray a miss they made rooms white or black and took the card 33-50 ms a frame (about 10 without).
+        # The screen-probe and visibility traces keep running: skipping those too left their outputs as garbage.
+        $settings.LEONIDA_BVH_MISS = '1'
+        # Leonida: the resolve and ray-activation passes run again (every ray a miss), as klbf-lab 64ff6a0 found: with
+        # them skipped, foliage in shade, blinds and the deck at the save showed magenta blocks and stair-stepped bars.
+        # Series X 1440p, the standard moves: magenta 0.00 per mille in 316 frames (bars in every turn before), frames
+        # 60-91 ms, brightness as before (2026-11-27). LEONIDA_SKIP_RT_RESOLVE=1 skips them as before (rt_off_hashes.txt).
+        $settings.LEONIDA_RT_RESOLVE = '1'; $settings.LEONIDA_ACTIVATE_RAYS = '1'
+        $rtList = Join-Path $PSScriptRoot 'rt_off_hashes.txt'
+        if ($env:LEONIDA_SKIP_RT_RESOLVE -eq '1' -and (Test-Path $rtList)) {
+            $settings.LEONIDA_SKIP_PIPELINES = (@((Get-Content $rtList -Raw).Trim()) + @($settings.LEONIDA_SKIP_PIPELINES | Where-Object { $_ })) -join ','
+        }
+    }
+    # For the menu's row, which shows the choice (not the switches it became).
+    $settings.LEONIDA_MENU_RT = $mode
 }
 # Leonida: the water's CS_TransmissionVolumetrics program 6f225b641c5b0708 translates since the wave-wide form
 # (docs/findings.md), but that form puts 115 group barriers in its outer loop (an exchange between the two host
@@ -633,7 +651,8 @@ $switchSettings = @{
     Aspect = 'LEONIDA_ASPECT'
     PresentScale = 'LEONIDA_PRESENT_SCALE'
     Adapter = 'LEONIDA_ADAPTER'
-    RayTracing = 'LEONIDA_BVH_BUILDER', 'LEONIDA_AMBIENT'
+    RayTracing = 'LEONIDA_MENU_RT', 'LEONIDA_BVH_BUILDER', 'LEONIDA_HW_RT', 'LEONIDA_AMBIENT'
+    HardwareRT = 'LEONIDA_MENU_RT', 'LEONIDA_BVH_BUILDER', 'LEONIDA_HW_RT', 'LEONIDA_AMBIENT'
     Quality = 'LEONIDA_RELAY', 'LEONIDA_CARD_STEPS'
 }
 $typedNames = if ($PSBoundParameters.ContainsKey('Typed')) { @($Typed) } else { @($PSBoundParameters.Keys) }
@@ -713,6 +732,14 @@ if (-not $NoPrecompile) { $settings.LEONIDA_PIPELINE_BOOK = '1' }
 # -More wins over the menu, except on a SAVE AND RESTART: there it is the start before's -More again, and a value
 # the menu saved for the same setting was chosen after it.
 foreach ($k in $More.Keys) { if (-not ($MenuRestart -and $menu.Contains($k))) { $settings[$k] = $More[$k] } }
+# The ray tracing choice: F1's RAY TRACING row where it was saved (a typed -RayTracing / -HardwareRT took it out
+# above, unless this is the menu's own restart), else the typed switch, else the switches as given (-More, the older
+# menu's two rows as saved).
+$rtMode = if ($settings.LEONIDA_MENU_RT -in 'off', 'software', 'hardware') { $settings.LEONIDA_MENU_RT }
+    elseif ($HardwareRT) { 'hardware' } elseif ($RayTracing) { 'software' }
+    elseif ($settings.LEONIDA_HW_RT -eq '1') { 'hardware' } elseif ($settings.LEONIDA_BVH_BUILDER -eq '1') { 'software' }
+    else { 'off' }
+Set-RayTracing $rtMode
 # DLSS only where it can be: a menu choice of it without the files or the build falls back to the stretch
 # (Series X: to the title's own upscaler, which is sharper than a stretch to 3840x2160).
 if ($settings.LEONIDA_UPSCALE -eq 'dlss' -and -not $dlssCan) {
@@ -728,6 +755,18 @@ if ($console -eq 'series-s' -and $menu['LEONIDA_UPSCALE'] -eq 'dlss' -and $setti
     -not $menu.Contains('LEONIDA_OWN_UPSCALER') -and -not $More.ContainsKey('LEONIDA_OWN_UPSCALER')) {
     $settings.Remove('LEONIDA_OWN_UPSCALER')
     $settings.Remove('LEONIDA_RENDER_SCALE')
+}
+# Victoria: on Series S without DLSS the title's own FidelityFX upscale (FSR 4) takes no scene under 1280x720: asked
+# for 960x540 (-Resolution 540, the launcher's 1080 with a 0.5 scale) the game ended at the start (2026-12-03). DLSS
+# takes 540 (Darner's Series S modes: 720 quality ... 360 ultra performance), so only the other paths are held to 2/3.
+$titleUpscales = $settings.LEONIDA_UPSCALE -ne 'dlss' -or ($settings.LEONIDA_OWN_UPSCALER -and $settings.LEONIDA_OWN_UPSCALER -ne '0')
+if ($console -ne 'series-x' -and $titleUpscales) {
+    foreach ($k in 'LEONIDA_RENDER_SCALE', 'LEONIDA_RENDER_SCALE_MIN') {
+        if ($settings[$k] -and [double]$settings[$k] -lt 0.6667) {
+            Write-Host "Series S without DLSS: $k $($settings[$k]) is under the 1280x720 FidelityFX needs; 0.6667 (quality) in its place."
+            $settings[$k] = '0.6667'
+        }
+    }
 }
 # Victoria: what Play-Victoria.cmd sets up, for starts that do not come through it (the launcher's PLAY): the debug menu
 # (trainer\GTA6.dll, loaded 12 s in, the built-in F4 menu off, its recomp.ini naming the game folder) and, on RTX 20
@@ -894,8 +933,7 @@ $extras = ''
 if ($settings.LEONIDA_ASPECT) { $extras += ", window $($settings.LEONIDA_ASPECT)" }
 if ($settings.LEONIDA_FRAME_GEN) { $extras += ", frame generation $($settings.LEONIDA_FRAME_GEN)x" }
 if ($settings.LEONIDA_FSR_FRAMEGEN -eq '1') { $extras += ', FSR 3 frame generation 2x' }
-if ($settings.LEONIDA_BVH_BUILDER -eq '1') { $extras += ', ray tracing' }
-if ($settings.LEONIDA_HW_RT -eq '1') { $extras += ', hardware ray tracing (trial)' }
+if ($rtMode -ne 'off') { $extras += ", ray tracing ($rtMode$(if ($settings.LEONIDA_HW_RT -eq '1') { ', on the RT cores' } else { ', in shaders' }))" }
 Write-Host "Series $(if ($console -eq 'series-x') { 'X' } else { 'S' }), $picture$extras. F1 in the game: settings."
 if ($DryRun) {
     $settings.GetEnumerator() | Sort-Object Name | ForEach-Object { Write-Output "$($_.Name)=$($_.Value)" }

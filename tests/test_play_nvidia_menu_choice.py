@@ -204,7 +204,9 @@ class MenuRestartArgsTests(unittest.TestCase):
             cases = (
                 ("dlss", "-Resolution 720", "0.6667", None, "1"),
                 ("dlss", "-Resolution 720 -MenuRestart", None, "dlss", None),
-                ("dlss", "-Resolution 540 -MenuRestart", "0.5", "dlss", "1"),
+                # Victoria: the title's own upscaler (forced here) takes no scene under 1280x720 on Series S: it ended
+                # the game at the start (0xc0000094; Darner's notes say the same of 540), so 540 is held to 2/3.
+                ("dlss", "-Resolution 540 -MenuRestart", "0.6667", "dlss", "1"),
                 ("dlss\nLEONIDA_OWN_UPSCALER=1", "-Resolution 720 -MenuRestart", "0.6667", "dlss", "1"),
                 ("dlss", "-Resolution 720 -MenuRestart -More @{LEONIDA_RENDER_SCALE='0.6667'}", "0.6667", "dlss", "1"),
             )

@@ -1680,14 +1680,21 @@ class LaunchValuesTests(unittest.TestCase):
         self.assertEqual((values["LEONIDA_FRAME_GEN"], values["from"]["LEONIDA_FRAME_GEN"]), ("2", "launcher"))
         self.assertNotIn("LEONIDA_FRAME_GEN", launch(frame_gen=2, menu={"LEONIDA_FRAME_GEN": ""}))
 
-    def test_hardware_rt_is_not_in_the_scripts_switch_table(self):
-        # $switchSettings has no HardwareRT: the menu file's LEONIDA_HW_RT stands even over a control changed since
-        # the last PLAY, either way (the launch does the same; see the cross-check of this change).
+    def test_the_menus_ray_tracing_row_and_a_changed_control(self):
+        # Victoria: $switchSettings has HardwareRT and RayTracing, each taking the menu's RAY TRACING row
+        # (LEONIDA_MENU_RT, and the older menu's LEONIDA_HW_RT / LEONIDA_BVH_BUILDER lines): a control changed since the
+        # last PLAY wins over the menu file; an unchanged one leaves the menu's choice standing.
         before = settings(hardware_rt=True, frame_gen=2)
-        self.assertTrue(self.greyed(rt="off", menu={"LEONIDA_HW_RT": "1"}, last=before))
-        enabled, notes = rules(self.CARD8, frame_gen=2, menu={"LEONIDA_HW_RT": ""}, last=settings(frame_gen=2))
-        self.assertTrue(enabled["fg_mode"])
-        self.assertEqual(notes["rt"], "Hardware ray tracing is off from the F1 menu")
+        self.assertFalse(self.greyed(rt="off", menu={"LEONIDA_HW_RT": "1"}, last=before))
+        for row, key, note in (("hardware", "LEONIDA_HW_RT", "Hardware ray tracing is on from the F1 menu"),
+                               ("software", "LEONIDA_BVH_BUILDER", "Ray tracing is on from the F1 menu")):
+            values = launch(rt="off", frame_gen=2, menu={"LEONIDA_MENU_RT": row})
+            self.assertNotIn("LEONIDA_MENU_RT", values)
+            self.assertEqual((values.get(key), values["from"].get(key)), ("1", "menu"))
+            notes = rules(self.CARD8, rt="off", frame_gen=2, menu={"LEONIDA_MENU_RT": row})[1]
+            self.assertEqual(notes["rt"], note)
+        values = launch(rt="off", frame_gen=2, menu={"LEONIDA_MENU_RT": "off", "LEONIDA_HW_RT": "1"})
+        self.assertNotIn("LEONIDA_HW_RT", values)
 
     def test_the_menu_files_unlock_and_frame_generation(self):
         values = launch(frame_gen=2, menu={"LEONIDA_FG_WITH_RT": "1"})
@@ -1918,13 +1925,13 @@ class MenuSettingsTests(unittest.TestCase):
 
     def test_lines_and_notes(self):
         values = {"LEONIDA_FRAME_GEN": "2", "LEONIDA_UPSCALE": "dlss", "LEONIDA_FPS_CAP": "60",
-                  "LEONIDA_BVH_BUILDER": "1", "LEONIDA_ASPECT": "", "LEONIDA_RELAY": "1"}
+                  "LEONIDA_MENU_RT": "software", "LEONIDA_ASPECT": "", "LEONIDA_RELAY": "1"}
         self.assertEqual(launcher.menu_lines(values),
                          ["Frame generation: 2x", "Upscaler: DLSS", "Frame rate cap: 60",
-                          "Ray tracing (real lighting): On", "Window shape: unset", "LEONIDA_RELAY: 1"])
+                          "Ray tracing: Software", "Window shape: unset", "LEONIDA_RELAY: 1"])
         self.assertEqual(launcher.menu_note("fg_mode", values), "F1 menu: Frame generation: 2x")
         self.assertEqual(launcher.menu_note("dlss", values), "F1 menu: DLSS")
-        self.assertEqual(launcher.menu_note("rt", values), "F1 menu: Ray tracing (real lighting): On")
+        self.assertEqual(launcher.menu_note("rt", values), "F1 menu: Software")
         self.assertEqual(launcher.menu_note("profile", values), "")
         self.assertEqual(launcher.menu_note("profile", {"LEONIDA_MENU_CONSOLE": "series-s"}), "F1 menu: Series S")
         self.assertEqual(launcher.menu_note("resolution", values), "")
