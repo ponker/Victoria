@@ -877,7 +877,7 @@ fn kernel_written(first: usize, last: usize) -> Option<Vec<(usize, u16)>> {
 /// Ranges of one submission closer than this, in pages, are asked about
 /// together: walking the pages between them costs less than another kernel
 /// call (a call that resets written pages costs 30-70 microseconds whatever
-/// the range). `LEONIDA_ASK_GAP_KB=<KiB>`, 8192 by default.
+/// the range). `LEONIDA_ASK_GAP_KB=<KiB>`, 256 by default (below).
 ///
 /// But the reset makes every written page between them clean again, the
 /// title's own pages among them, and the title's next write to each takes a
@@ -885,15 +885,23 @@ fn kernel_written(first: usize, last: usize) -> Option<Vec<(usize, u16)>> {
 /// for that (elaboratecl/VIctory-AMD-4K c825a48, 256 KiB, against fault
 /// storms on the title's threads; PlayGreg6Web 4a503204, 1 MiB, with the
 /// kernel's cost by the range: about 0.5 us a MiB). Named in `LEONIDA_AB`, the
-/// gap asked for against `LEONIDA_ASK_GAP_KB_AB` (256 when not set).
+/// gap asked for against `LEONIDA_ASK_GAP_KB_AB` (8192 when not set).
+///
+/// 256 KiB by default (idea from victory-xiaohu v2.1, VICTORY_WATCH_FEW): a
+/// clean asking costs about 0.4 us and walking clean memory about 0.8 us a
+/// MiB, so a gap of 256 KiB is cheaper to ask across than to ask apart, while
+/// 8 MiB gaps walked and reset pages nobody asked about. Measured there (RTX
+/// 4070, heavy scene): helper threads' CPU -16.8 %, the submission's asking
+/// 2.2 -> 1.8 ms, 1,390 -> 1,020 MB scanned a frame.
+/// `LEONIDA_ASK_GAP_KB=8192` is the gap before.
 fn ahead_gap() -> usize {
     let kib = |name: &str| std::env::var(name).ok().and_then(|v| v.trim().parse::<usize>().ok());
     static GAP: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    let asked = *GAP.get_or_init(|| kib("LEONIDA_ASK_GAP_KB").unwrap_or(8 << 10));
+    let asked = *GAP.get_or_init(|| kib("LEONIDA_ASK_GAP_KB").unwrap_or(256));
     #[cfg(feature = "diagnostics")]
     if let Some(on) = crate::ab::pick("LEONIDA_ASK_GAP_KB") {
         static OTHER: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-        let other = *OTHER.get_or_init(|| kib("LEONIDA_ASK_GAP_KB_AB").unwrap_or(256));
+        let other = *OTHER.get_or_init(|| kib("LEONIDA_ASK_GAP_KB_AB").unwrap_or(8 << 10));
         return (if on { asked } else { other }).saturating_mul(1024) / PAGE;
     }
     asked.saturating_mul(1024) / PAGE

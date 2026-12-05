@@ -522,6 +522,60 @@ fn sweep() {
     {
         return;
     }
+    if sweep_off_thread() && sweep_asked() {
+        return;
+    }
+    sweep_pass();
+}
+
+/// Whether [`sweep`]'s pass runs on a thread of its own, below normal priority, and the submitting thread only
+/// gives it the word (`LEONIDA_SWEEP_OFF_THREAD=0`: on the submitting thread, as before; with
+/// `LEONIDA_UPCOPY_CHECK`, whose look needs the card at rest before the sweep, it stays there too). Everything
+/// the pass lets go of goes as it did: through [`retire`], which waits for every submission started, or only
+/// when nothing holds it any more (looked at under its table's lock). What it saves the submitting thread is
+/// the pass itself and, with the present sent ahead, the settling of every flight it made for the sweep once a
+/// second and a half. (Idea from victory-xiaohu v2.1, VICTORY_SWEEP_OFF_THREAD, after Darner 02c8969.
+/// Measured there, RTX 4070: the submitting thread's sweeping 1,243 -> 274 ms a run, its longest 60 -> 0.5 ms;
+/// frames over 50 ms 7 -> 0 in the heavy scene and 28 -> 9 in the boat one.)
+fn sweep_off_thread() -> bool {
+    crate::toggled!("LEONIDA_SWEEP_OFF_THREAD") && !upcheck::on()
+}
+
+/// Gives the sweep's thread the word, made the first time; never waits (a pass asked for while one is still
+/// asked for is the same pass). False if the thread could not be made: the caller sweeps itself.
+fn sweep_asked() -> bool {
+    static WORD: OnceLock<Option<std::sync::mpsc::SyncSender<()>>> = OnceLock::new();
+    let word = WORD.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
+        let made = std::thread::Builder::new().name("leonida-sweep".into()).spawn(move || {
+            #[cfg(windows)]
+            {
+                use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+                // SAFETY: this thread's own priority.
+                unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+            }
+            for () in rx {
+                sweep_pass();
+            }
+        });
+        match made {
+            Ok(_) => Some(tx),
+            Err(e) => {
+                tracing::warn!(%e, "the sweep's thread was not made: the sweep stays on the submitting thread");
+                None
+            }
+        }
+    });
+    let Some(word) = word else {
+        return false;
+    };
+    // (Full: a pass is asked for already and not begun.)
+    let _ = word.try_send(());
+    true
+}
+
+/// [`sweep`]'s pass: on the submitting thread, or on the sweep's ([`sweep_off_thread`]).
+fn sweep_pass() {
     #[cfg(feature = "diagnostics")]
     crate::book::check();
     crate::residency::refresh();
@@ -4262,6 +4316,17 @@ fn late_most() -> usize {
     })
 }
 
+/// Whether a submission that finds [`late_most`] lists in the air lets go of the submit lock before it
+/// waits for fewer (`LEONIDA_MOST_WAIT_UNLOCKED=0`: held through the wait, as before). Held, it kept the
+/// title's other submitting threads and its blocking fence waits out for the whole wait, though only the
+/// relay's landings, which never take it, end the wait. (Idea from victory-xiaohu v2.2, VICTORY_FLIGHT_PACE,
+/// whose other half, 512 lists instead of 256, is left out here for the 11 GB card's descriptor slots and
+/// upload memory: `LEONIDA_LATE_WAIT_LISTS=512` gives it. Measured there with both halves, RTX 4070 heavy
+/// scene: frames over 50 ms 7 -> 0, the longest 73 -> 30 ms.)
+fn most_wait_unlocked() -> bool {
+    crate::toggled!("LEONIDA_MOST_WAIT_UNLOCKED")
+}
+
 /// Whether a submission with bottom-of-pipe writes may fly
 /// (`LEONIDA_LATE_WAIT_WRITES=0`: it is settled as soon as it is sent, so
 /// the title is told at once, as before; for telling a title that polls
@@ -7922,7 +7987,15 @@ impl Host {
         } else if sizes {
             self.settle(&mut submitted, WHY_READ);
         } else if most && relay_exact() {
-            // Until there are fewer, not until there are none.
+            // Until there are fewer, not until there are none. With [`most_wait_unlocked`] the submit
+            // lock is let go first: what is waited for is the relay's landings, which do not take it.
+            if most_wait_unlocked() {
+                drop(submitted);
+                relay_wait(WHY_MOST, |line| line.lists < late_most());
+                let _landing = crate::timeline::span("landed lists reset and given back");
+                land();
+                return;
+            }
             relay_wait(WHY_MOST, |line| line.lists < late_most());
         } else if most {
             self.settle(&mut submitted, WHY_MOST);
@@ -8376,7 +8449,10 @@ impl Host {
         // sweep waits for a submission that finds none in the air: there is
         // one at every present).
         static SWEPT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        if !behind {
+        if sweep_off_thread() {
+            // Only the word to the sweep's thread, whatever is in the air: never settled for.
+            sweep();
+        } else if !behind {
             if upcheck::on() {
                 upcheck::at_rest(self);
             }
@@ -11510,6 +11586,13 @@ fn split_line(frames: f64) {
             scoped[2],
         );
     }
+    let [steps, kept] = [0, 1].map(|i| SCOPED_WRITES[i].swap(0, Ordering::Relaxed) as f64 / frames);
+    if steps > 0.0 {
+        tracing::info!(
+            "title writes of the steps per frame with refreshes pending (LEONIDA_SCOPED_WRITES): {steps:.0} flushed only those they \
+             touch, {kept:.0} refreshes left pending past them"
+        );
+    }
     tracing::info!(
         "asking about title memory per frame, all threads: {:.0} kernel askings over {:.0} MB ({:.1} ms, {:.0} pages of 4 KiB found \
          written, {:.0} askings refused); {:.0} questions about holes; view ranges: {:.0} answered by their \
@@ -11700,6 +11783,52 @@ fn copy_scoped() -> bool {
 /// of all of them not made), the copies kept, those that forgot all of them
 /// as the place was shown at too many others, and the copies forgotten.
 static SCOPED: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+
+/// Whether a step that writes title memory at a known place (a title's buffer copy, a copy at its place) does
+/// only the pending refreshes whose copy it may change before it, and leaves the others pending for a later
+/// flush (`LEONIDA_SCOPED_WRITES=0`: every pending refresh is done before it, as before). Each such flush is a
+/// fork and join of the helper threads; most of them were for copies the write cannot touch. A step that runs
+/// our code (`Step::Run`) writes where is not known, and still has everything done before it. The aliases of the
+/// written pages count as written ([`written_places`]); when they are too many, everything is done.
+/// (Idea from victory-xiaohu v2.1, VICTORY_SCOPED_WRITES, after Darner 02c8969. Measured there, RTX 4070 heavy
+/// scene: flushes 31.6 -> 20.0 a frame, the submission's list steps -0.6 ms, pictures clean.)
+fn scoped_writes() -> bool {
+    crate::toggled!("LEONIDA_SCOPED_WRITES")
+}
+
+/// Since the last frame-rate line ([`scoped_writes`]): the steps that flushed only what they touch, and the
+/// refreshes they left pending.
+static SCOPED_WRITES: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// Takes out of `items` those whose span (`span`, `[from, to)`) touches none of `places` (in order, joined),
+/// keeping the order of both parts: the ones left touch.
+fn split_off_untouched<T>(items: &mut Vec<T>, places: &[(usize, usize)], span: impl Fn(&T) -> (usize, usize)) -> Vec<T> {
+    let (touching, untouched) = std::mem::take(items).into_iter().partition(|item| {
+        let (from, to) = span(item);
+        touches(places, from, to)
+    });
+    *items = touching;
+    untouched
+}
+
+#[cfg(test)]
+mod scoped_writes_tests {
+    use super::split_off_untouched;
+
+    /// A write's places (joined, in order) keep pending only what they touch; spans that end where a place
+    /// begins, or begin where it ends, are not touched; an empty span never is.
+    #[test]
+    fn only_spans_the_write_touches_stay_to_be_flushed() {
+        let places = [(100, 200), (300, 400)];
+        let mut items = vec![(0, 100), (50, 150), (200, 300), (250, 301), (399, 500), (400, 900), (150, 150)];
+        let later = split_off_untouched(&mut items, &places, |&s| s);
+        assert_eq!(items, [(50, 150), (250, 301), (399, 500)]);
+        assert_eq!(later, [(0, 100), (200, 300), (400, 900), (150, 150)]);
+        let mut none: Vec<(usize, usize)> = vec![(1, 2)];
+        assert_eq!(split_off_untouched(&mut none, &[], |&s| s), [(1, 2)]);
+        assert!(none.is_empty());
+    }
+}
 
 /// The title memory a write of `[at, at + len)` may change, in order and
 /// joined: those bytes, and every 64 KiB page at another address that shows
@@ -12457,14 +12586,51 @@ impl Batch {
     /// `[at, at + len)` and nothing else (a title's buffer copy, a copy at its
     /// place): with [`copy_scoped`] only the copies refreshed ahead whose range
     /// that write may change are refreshed again by the steps behind it.
+    ///
+    /// With [`scoped_writes`] only the pending refreshes whose copy that write
+    /// may change are done before it; the others stay pending for a later flush.
     fn title_written_at(&mut self, at: usize, len: usize) {
-        if !copy_scoped() {
+        let scoped = scoped_writes() && !self.refreshes.is_empty();
+        if !copy_scoped() && !scoped {
             self.title_written();
             return;
         }
-        self.flush();
+        let places = written_places(at, len);
+        match places.as_deref() {
+            Some(places) if scoped => self.flush_touching(places),
+            _ => self.flush(),
+        }
         self.textures.clear();
-        self.forget_ahead(written_places(at, len).as_deref());
+        if copy_scoped() {
+            self.forget_ahead(places.as_deref());
+        } else {
+            self.ahead.clear();
+        }
+    }
+
+    /// [`Batch::flush`] of the pending refreshes whose copy's whole span
+    /// touches `places` (in order, joined); the others stay pending. A refresh
+    /// reads title memory inside its copy's span only, so one whose span the
+    /// write misses copies the same bytes after the write as before it.
+    fn flush_touching(&mut self, places: &[(usize, usize)]) {
+        let later = split_off_untouched(&mut self.refreshes, places, |(shadow, ..)| {
+            let (start, bytes) = shadow.span();
+            (start as usize, start.saturating_add(bytes) as usize)
+        });
+        SCOPED_WRITES[0].fetch_add(1, Ordering::Relaxed);
+        SCOPED_WRITES[1].fetch_add(later.len() as u64, Ordering::Relaxed);
+        if self.refreshes.is_empty() {
+            // Nothing pending reads what is written: no flush.
+            self.refresh_textures();
+            self.refreshes = later;
+        } else {
+            self.flush();
+            self.refreshes = later;
+        }
+        self.index.clear();
+        for (at, (shadow, ..)) in self.refreshes.iter().enumerate() {
+            self.index.insert(std::sync::Arc::as_ptr(shadow) as usize, at);
+        }
     }
 
     /// The copies refreshed ahead whose range touches `places` (in order,
