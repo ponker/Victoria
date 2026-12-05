@@ -51,11 +51,12 @@ const PAGE: &str = "LEONIDA_MENU_PAGE";
 /// or the card's ray tracing cores (`LEONIDA_HW_RT`). play-nvidia.ps1 sets the switches from it.
 const RT: &str = "LEONIDA_MENU_RT";
 /// The pages: their value, their name on the PAGE row, and on their tab.
-const PAGES: [(&str, &str, &str); 5] = [
+const PAGES: [(&str, &str, &str); 6] = [
     ("picture", "PICTURE", "PICTURE"),
     ("framegen", "FRAME GENERATION", "FRAME GEN"),
     ("rays", "RAY TRACING AND LIGHT", "RAYS & LIGHT"),
     ("display", "DISPLAY", "DISPLAY"),
+    ("stats", "STATS PANEL", "STATS"),
     ("advanced", "ADVANCED (FOR TESTS)", "ADVANCED"),
 ];
 const PAGE_VALUES: &[(&str, &str)] = &[
@@ -64,7 +65,15 @@ const PAGE_VALUES: &[(&str, &str)] = &[
     (PAGES[2].0, PAGES[2].1),
     (PAGES[3].0, PAGES[3].1),
     (PAGES[4].0, PAGES[4].1),
+    (PAGES[5].0, PAGES[5].1),
 ];
+
+/// Whether the frame-rate line and the stats panel stand in the top right corner
+/// (`LEONIDA_HUD_SIDE=right`, F1's FPS AND STATS POSITION), else the top left. Read at each use:
+/// the menu changes it while the game runs.
+pub(super) fn hud_right() -> bool {
+    std::env::var("LEONIDA_HUD_SIDE").is_ok_and(|v| v.trim().eq_ignore_ascii_case("right"))
+}
 
 /// A setting: the variable, its name in the menu, the values it takes (`""`: not set, the
 /// build's own default), whether a change applies at once, its page (`""`: every page), and
@@ -79,6 +88,7 @@ struct Item {
 }
 
 const OFF_ON: &[(&str, &str)] = &[("0", "OFF"), ("1", "ON")];
+const SHOWN_HIDDEN: &[(&str, &str)] = &[("", "SHOWN"), ("0", "HIDDEN")];
 const UNSET_ON: &[(&str, &str)] = &[("", "OFF"), ("1", "ON")];
 const TEST: &str = "A TEST SWITCH.";
 
@@ -180,9 +190,38 @@ const ITEMS: &[Item] = &[
     Item { var: "LEONIDA_FPS_LINE", label: "FPS AT THE TOP", values: &[("1", "ON"), ("0", "OFF")], live: true, page: "display", about: [
         "THE FRAME RATE IN THE TOP LEFT CORNER, WITH THE FRAMES",
         "SHOWN WHILE FRAME GENERATION RUNS. CHANGES AT ONCE.", ""] },
-    Item { var: "LEONIDA_PANEL", label: "STATS PANEL (F3)", values: UNSET_ON, live: true, page: "display", about: [
-        "THE STATS PANEL (ALSO F3): FRAME TIMES, MEMORY AND MORE.",
-        "IN DIAGNOSTICS BUILDS ONLY.", ""] },
+
+    // STATS PANEL (super::panel, diagnostics builds): shown, where, and which of its parts.
+    Item { var: "LEONIDA_PANEL", label: "STATS PANEL (F3)", values: UNSET_ON, live: true, page: "stats", about: [
+        "THE STATS PANEL (ALSO F3): FRAME TIMES, GPU, MEMORY, CPU",
+        "AND GRAPHS OF THE LAST MINUTE. THE ROWS BELOW PICK ITS",
+        "PARTS. IN DIAGNOSTICS BUILDS (VICTORIA'S ARE)."] },
+    Item { var: "LEONIDA_HUD_SIDE", label: "FPS AND STATS POSITION", values: &[("", "TOP LEFT"), ("right", "TOP RIGHT")], live: true, page: "stats", about: [
+        "WHERE THE FRAME RATE LINE AND THE STATS PANEL STAND.",
+        "CHANGES AT ONCE.", ""] },
+    Item { var: "LEONIDA_PANEL_FPS", label: "FPS AND FRAME TIME", values: SHOWN_HIDDEN, live: true, page: "stats", about: [
+        "FRAMES A SECOND, THOSE SHOWN WITH FRAME GENERATION, HOW",
+        "LONG A FRAME TAKES, AND THE LONGEST FRAME LATELY.", ""] },
+    Item { var: "LEONIDA_PANEL_GPU", label: "GPU TIME AND DRAWS", values: SHOWN_HIDDEN, live: true, page: "stats", about: [
+        "HOW LONG THE CARD WORKS AND WAITS A FRAME, THE DRAWS,",
+        "AND THOSE DROPPED (RED WHEN ANY ARE).", ""] },
+    Item { var: "LEONIDA_PANEL_SUBMIT", label: "SUBMIT AND COPIES", values: SHOWN_HIDDEN, live: true, page: "stats", about: [
+        "OUR OWN WORK A FRAME: SUBMITTING, RECORDING, COPIES",
+        "BACK, WAITS FOR SHADERS, AND THE MEGABYTES SENT.", ""] },
+    Item { var: "LEONIDA_PANEL_MEMORY", label: "GAME RAM AND VRAM", values: SHOWN_HIDDEN, live: true, page: "stats", about: [
+        "THE GAME'S MEMORY, AND THE CARD'S AGAINST ITS BUDGET",
+        "(RED PAST 85%), WITH WHAT IS SHARED WITH THE CARD.", ""] },
+    Item { var: "LEONIDA_PANEL_CPU", label: "CPU USE AND FREE RAM", values: SHOWN_HIDDEN, live: true, page: "stats", about: [
+        "THE GAME'S AND THE PC'S CPU USE, THE PC'S FREE MEMORY,",
+        "AND WHETHER SHADERS ARE STILL BEING MADE.", ""] },
+    Item { var: "LEONIDA_PANEL_STALLS", label: "FRAME TIME SPREAD", values: SHOWN_HIDDEN, live: true, page: "stats", about: [
+        "FRAME TIMES BY PERCENTILE AND THE FRAMES OVER 100 MS AND",
+        "1 S, FROM THE LAST FIVE SECONDS. THE STUTTER SHOWS HERE.", ""] },
+    Item { var: "LEONIDA_PANEL_GRAPHS", label: "GRAPHS", values: SHOWN_HIDDEN, live: true, page: "stats", about: [
+        "THE LAST MINUTE AS GRAPHS: FPS OF 60, THE GAME'S CPU USE,",
+        "ITS RAM OF THE PC'S, AND VRAM OF THE BUDGET.", ""] },
+    Item { var: "LEONIDA_PANEL_COST", label: "WHAT THE PANEL COSTS", values: UNSET_ON, live: true, page: "stats", about: [
+        "THE PANEL'S OWN TIME A FRAME, IN MICROSECONDS.", "", ""] },
 
     // ADVANCED
     Item { var: "LEONIDA_RELAY", label: "RELAY (SPEED, TRIANGLES)", values: &[("2", "2"), ("1", "1"), ("0", "0 OFF")], live: false, page: "advanced", about: [
@@ -334,8 +373,8 @@ fn shown_value(item: &Item, value: &str) -> String {
 fn value_colour(var: &str, shown: &str) -> Rgb {
     match shown {
         _ if var == PAGE => theme::PINK,
-        "ON" | "2X" | "3X" | "4X" | "5X" | "6X (MOST)" | "SOFTWARE" | "HARDWARE" => theme::MINT,
-        "OFF" | "NONE" | "0 OFF" | "0 SKIP" => theme::MUTED,
+        "ON" | "SHOWN" | "2X" | "3X" | "4X" | "5X" | "6X (MOST)" | "SOFTWARE" | "HARDWARE" => theme::MINT,
+        "OFF" | "HIDDEN" | "NONE" | "0 OFF" | "0 SKIP" => theme::MUTED,
         _ if matches!(var, "LEONIDA_MENU_CONSOLE" | "LEONIDA_UPSCALE" | "LEONIDA_RENDER_SCALE") => theme::VIOLET,
         _ => theme::TEXT,
     }
@@ -1221,7 +1260,8 @@ impl Menu {
         let (x, y, w, h) = if line.is_some() {
             let margin = s(10, layout_scale(pct));
             let (w, h) = (drawn.0.min(width.saturating_sub(margin)), drawn.1.min(height.saturating_sub(margin)));
-            (margin.min(width - w), margin.min(height - h), w, h)
+            let x = if hud_right() { width.saturating_sub(w + margin) } else { margin.min(width - w) };
+            (x, margin.min(height - h), w, h)
         } else {
             layout.placed((width, height))
         };

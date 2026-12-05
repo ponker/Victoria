@@ -160,7 +160,7 @@ impl Meter {
 /// A frame time for the panel in at most four or five characters: ms up to
 /// 9999, then whole seconds with an S.
 #[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
-fn short(ms: f32) -> String {
+pub(super) fn short(ms: f32) -> String {
     if ms < 9999.5 {
         format!("{ms:.0}")
     } else {
@@ -168,28 +168,9 @@ fn short(ms: f32) -> String {
     }
 }
 
-/// The panel's lines for `s`, with `pipeline_wait_ms` a frame (summed over
-/// threads, over the panel's half second; the rest over the five-second
-/// line), each at most 40 characters of the panel's font.
-#[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
-pub(super) fn panel_lines(s: &Stalls, pipeline_wait_ms: f64) -> [String; 5] {
-    let t = &s.times;
-    let (p50, p95, p99, max) = (short(t.p50), short(t.p95), short(t.p99), short(t.longest));
-    [
-        format!("P50 {p50}  P95 {p95}  P99 {p99}  MAX {max}"),
-        format!("OVER 100 MS {}  OVER 1 S {}", t.over_100, t.over_1s),
-        format!("PIPES PENDING {}  MADE/S {:.1}", s.queued, s.made_per_s),
-        format!(
-            "WAITS PIPES {pipeline_wait_ms:.1}  RESIDENT {:.1} MS",
-            s.resident_ms
-        ),
-        format!("COMMIT LEFT {:.1} GB", s.commit_left_gb),
-    ]
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{FrameTimes, Stalls, Summary, panel_lines};
+    use super::FrameTimes;
 
     #[test]
     fn frame_times_give_percentiles_counts_and_the_longest() {
@@ -246,37 +227,7 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_lines_fit_its_box_and_font() {
-        // Long stalls too: 10 s and more (the launcher's pipeline budget),
-        // up to a minute without a present.
-        for ms in [9999.0, 10_000.0, 99_999.0, 600_000.0] {
-            let s = Stalls {
-                times: Summary {
-                    frames: 9999,
-                    p50: ms,
-                    p95: ms,
-                    p99: ms,
-                    longest: ms,
-                    over_100: 9999,
-                    over_1s: 9999,
-                },
-                queued: 99999,
-                made_per_s: 999.9,
-                resident_ms: 999.9,
-                commit_left_gb: 99.9,
-            };
-            for line in panel_lines(&s, 9999.9) {
-                assert!(
-                    line.len() <= 40,
-                    "{line:?} is longer than the panel's 40 columns"
-                );
-                assert!(
-                    line.bytes().all(|c| c == b' '
-                        || crate::host::font::glyph(c) != crate::host::font::glyph(b'#')),
-                    "{line:?} has a character the panel cannot draw"
-                );
-            }
-        }
+    fn a_long_frame_is_told_in_seconds() {
         assert_eq!(super::short(9999.0), "9999");
         assert_eq!(super::short(10_000.0), "10S");
         assert_eq!(super::short(600_000.0), "600S");

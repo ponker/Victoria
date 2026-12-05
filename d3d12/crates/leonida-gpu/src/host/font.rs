@@ -1,10 +1,9 @@
-//! What the settings menu (`menu.rs`) is drawn with: a canvas of Windows' own text drawing (GDI,
-//! anti-aliased: Segoe UI for headings, Consolas where columns must line up), each text with a
-//! drop shadow, and its pixels in the bytes of the swap chain's format; the measures the box is
-//! scaled by and the colours it shares with Victoria's launcher. Also the old 5x7 dot letters
-//! ([`glyph`]) and their two colours ([`colours`]), which the stats panel (`panel.rs`,
-//! diagnostics builds) is still written with. The canvas follows Darner's `font.rs` (GPL-3.0),
-//! without its HDR output.
+//! What the settings menu (`menu.rs`) and the stats panel (`panel.rs`, diagnostics builds) are
+//! drawn with: a canvas of Windows' own text drawing (GDI, anti-aliased: Segoe UI for headings,
+//! Consolas where columns must line up), each text with a drop shadow, and its pixels in the bytes
+//! of the swap chain's format; the measures the boxes are scaled by and the colours they share
+//! with Victoria's launcher. The canvas follows Darner's `font.rs` (GPL-3.0), without its HDR
+//! output.
 
 use std::ffi::c_void;
 use std::sync::OnceLock;
@@ -31,9 +30,11 @@ pub(super) mod theme {
     /// The two accents: the bar on top runs from one to the other.
     pub const PINK: Rgb = (255, 87, 184);
     pub const VIOLET: Rgb = (155, 123, 255);
-    /// On and live; changed, notes and warnings.
+    /// On and live; changed and notes; warnings (the stats panel's).
     pub const MINT: Rgb = (96, 222, 160);
     pub const AMBER: Rgb = (240, 184, 92);
+    #[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
+    pub const CORAL: Rgb = (236, 90, 95);
     /// Text, a label beside a value, and what matters less (hints, off).
     pub const TEXT: Rgb = (247, 240, 255);
     pub const LABEL: Rgb = (205, 194, 226);
@@ -479,82 +480,6 @@ pub(super) fn bpp(format: DXGI_FORMAT) -> Option<u32> {
         DXGI_FORMAT_R16G16B16A16_FLOAT => Some(8),
         _ => None,
     }
-}
-
-/// Seven rows of five dots, the leftmost the highest bit.
-#[rustfmt::skip]
-pub(super) const fn glyph(c: u8) -> [u8; 7] {
-    match c {
-        b'0' => [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
-        b'1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
-        b'2' => [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
-        b'3' => [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
-        b'4' => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
-        b'5' => [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
-        b'6' => [0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110],
-        b'7' => [0b11111, 0b00001, 0b00010, 0b00010, 0b00100, 0b00100, 0b00100],
-        b'8' => [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
-        b'9' => [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100],
-        b'A' => [0b00100, 0b01010, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001],
-        b'B' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110],
-        b'C' => [0b01111, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b01111],
-        b'D' => [0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110],
-        b'E' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
-        b'F' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000],
-        b'G' => [0b01111, 0b10000, 0b10000, 0b10011, 0b10001, 0b10001, 0b01111],
-        b'H' => [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
-        b'I' => [0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
-        b'J' => [0b00111, 0b00010, 0b00010, 0b00010, 0b00010, 0b10010, 0b01100],
-        b'K' => [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001],
-        b'L' => [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111],
-        b'M' => [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001],
-        b'N' => [0b10001, 0b11001, 0b11001, 0b10101, 0b10011, 0b10011, 0b10001],
-        b'O' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
-        b'P' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000],
-        b'Q' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101],
-        b'R' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
-        b'S' => [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
-        b'T' => [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
-        b'U' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
-        b'V' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
-        b'W' => [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001],
-        b'X' => [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001],
-        b'Y' => [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100],
-        b'Z' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111],
-        b'.' => [0, 0, 0, 0, 0, 0b01100, 0b01100],
-        b'/' => [0b00001, 0b00010, 0b00010, 0b00100, 0b01000, 0b01000, 0b10000],
-        b'%' => [0b11000, 0b11001, 0b00010, 0b00100, 0b01000, 0b10011, 0b00011],
-        b'-' => [0, 0, 0, 0b11111, 0, 0, 0],
-        b' ' => [0; 7],
-        b'>' => [0b01000, 0b00100, 0b00010, 0b00001, 0b00010, 0b00100, 0b01000],
-        b'<' => [0b00010, 0b00100, 0b01000, 0b10000, 0b01000, 0b00100, 0b00010],
-        b'*' => [0, 0b00100, 0b10101, 0b01110, 0b10101, 0b00100, 0],
-        b':' => [0, 0b01100, 0b01100, 0, 0b01100, 0b01100, 0],
-        b'_' => [0, 0, 0, 0, 0, 0, 0b11111],
-        b'=' => [0, 0, 0b11111, 0, 0b11111, 0, 0],
-        b'(' => [0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010],
-        b')' => [0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000],
-        b'+' => [0, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0],
-        b',' => [0, 0, 0, 0, 0b01100, 0b00100, 0b01000],
-        b'!' => [0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0, 0b00100],
-        b'?' => [0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0, 0b00100],
-        _ => [0b11111, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11111],
-    }
-}
-
-/// The bytes of a black and a white pixel of a swap chain's format (the stats panel's dot letters).
-#[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
-pub(super) fn colours(format: DXGI_FORMAT) -> Option<[&'static [u8]; 2]> {
-    Some(match format {
-        DXGI_FORMAT_R8G8B8A8_UNORM | DXGI_FORMAT_B8G8R8A8_UNORM => [&[0, 0, 0, 0xFF], &[0xFF; 4]],
-        DXGI_FORMAT_R10G10B10A2_UNORM => [&[0, 0, 0, 0xC0], &[0xFF; 4]],
-        // Halves of 0 and 1.
-        DXGI_FORMAT_R16G16B16A16_FLOAT => [
-            &[0, 0, 0, 0, 0, 0, 0, 0x3C],
-            &[0, 0x3C, 0, 0x3C, 0, 0x3C, 0, 0x3C],
-        ],
-        _ => return None,
-    })
 }
 
 #[cfg(test)]
