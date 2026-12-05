@@ -9,6 +9,7 @@ work/
 !/assets/victoria-hero.png
 # The launcher's Home art (free to use, confirmed by the owner on 2026-12-05).
 !/assets/hero.png
+!/assets/victoria-wordmark.png
 carve/
 # rpf9-explorer's index cache (archive paths and entry names); see "Full-scan indexes" in docs/design.md
 RpfPreview/

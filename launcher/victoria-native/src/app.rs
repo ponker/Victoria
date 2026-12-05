@@ -139,6 +139,8 @@ pub struct VictoriaApp {
     logo: Option<egui::TextureHandle>,
     /// Victoria's VI mark (assets/logo.png), at the top of the sidebar.
     mark: Option<egui::TextureHandle>,
+    /// The Victoria wordmark (assets/victoria-wordmark.png), Home's title.
+    wordmark: Option<egui::TextureHandle>,
     /// The backdrop's art: Home's, and the other pages' ([`live::Live::add_art`] indices).
     art_home: usize,
     art_pages: usize,
@@ -178,6 +180,7 @@ impl VictoriaApp {
             "logo",
         );
         let mark = theme::load_trimmed_texture(&cc.egui_ctx, &repo.join("assets").join("logo.png"), "mark");
+        let wordmark = theme::load_trimmed_texture(&cc.egui_ctx, &repo.join("assets").join("victoria-wordmark.png"), "wordmark");
         // The art behind the pages (assets/, kept in the repository): Home's sunset skyline, or the picture
         // the settings name, and the night skyline behind the others; either stands in for a missing other.
         let assets = repo.join("assets");
@@ -205,6 +208,7 @@ impl VictoriaApp {
             diagnostic: false,
             logo,
             mark,
+            wordmark,
             art_home,
             art_pages,
             show_output: false,
@@ -718,7 +722,17 @@ impl VictoriaApp {
             });
         });
         ui.add_space(14.0);
-        ui.label(heading("VICTORIA", 78.0));
+        // The title: Victoria's wordmark; the name in the heavy face only if its file is missing.
+        match &self.wordmark {
+            Some(wordmark) => {
+                let size = wordmark.resolution_vec2();
+                let h = 180.0f32.min(ui.available_height() * 0.4);
+                ui.add(egui::Image::new(egui::load::SizedTexture::new(wordmark.id(), Vec2::new(h * size.x / size.y.max(1.0), h))));
+            }
+            None => {
+                ui.label(heading("VICTORIA", 78.0));
+            }
+        }
         ui.add_space(4.0);
         ui.allocate_ui(Vec2::new(480.0, 0.0), |ui| {
             ui.label(
