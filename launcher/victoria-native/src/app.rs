@@ -137,6 +137,8 @@ pub struct VictoriaApp {
     last_exit: Option<i32>,
     diagnostic: bool,
     logo: Option<egui::TextureHandle>,
+    /// Victoria's VI mark (assets/logo.png), at the top of the sidebar.
+    mark: Option<egui::TextureHandle>,
     /// The backdrop's art: Home's, and the other pages' ([`live::Live::add_art`] indices).
     art_home: usize,
     art_pages: usize,
@@ -175,6 +177,7 @@ impl VictoriaApp {
             &repo.join("assets").join("victoria-logo.png"),
             "logo",
         );
+        let mark = theme::load_trimmed_texture(&cc.egui_ctx, &repo.join("assets").join("logo.png"), "mark");
         // The art behind the pages (assets/, kept in the repository): Home's sunset skyline, or the picture
         // the settings name, and the night skyline behind the others; either stands in for a missing other.
         let assets = repo.join("assets");
@@ -201,6 +204,7 @@ impl VictoriaApp {
             last_exit: None,
             diagnostic: false,
             logo,
+            mark,
             art_home,
             art_pages,
             show_output: false,
@@ -482,8 +486,14 @@ impl VictoriaApp {
     /// the middle, About in its own glass circle at the foot, on a darker band.
     fn sidebar(&mut self, ui: &mut egui::Ui, rect: Rect) {
         // (Its darker band is the backdrop's, under the glass: `live::Live::paint`.)
-        let mark = ui.painter().layout_no_wrap("V".into(), egui::FontId::new(36.0, heavy()), VIOLET);
-        ui.painter().galley(Pos2::new(rect.center().x - mark.size().x / 2.0, rect.top() + 26.0), mark, VIOLET);
+        // Victoria's mark (assets/logo.png), as wide as the sidebar allows.
+        if let Some(mark) = &self.mark {
+            let size = mark.resolution_vec2();
+            let w = (rect.width() - 22.0).min(size.x);
+            let h = w * size.y / size.x.max(1.0);
+            let at = Rect::from_min_size(Pos2::new(rect.center().x - w / 2.0, rect.top() + 20.0), Vec2::new(w, h));
+            ui.painter().image(mark.id(), at, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+        }
 
         let pages = [Page::Play, Page::Mods, Page::Settings, Page::Controls, Page::Saves, Page::Tools];
         let (size, gap, pad) = (46.0, 6.0, 7.0);
@@ -594,18 +604,11 @@ impl VictoriaApp {
                 });
                 ui.add_space(6.0);
                 if running.is_some() {
-                    ui.add(egui::Spinner::new().size(18.0).color(VIOLET));
+                    ui.add(egui::Spinner::new().size(18.0).color(PINK));
                 }
             });
         });
         let mut right = ui.new_child(egui::UiBuilder::new().max_rect(at(2.0)).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        // The avatar: the mark on a violet disc.
-        let (disc, _) = right.allocate_exact_size(Vec2::splat(46.0), egui::Sense::hover());
-        right.painter().circle_filled(disc.center(), 23.0, VIOLET_DEEP);
-        right.painter().circle_stroke(disc.center(), 23.0, egui::Stroke::new(2.0, Color32::from_rgba_unmultiplied(255, 255, 255, 40)));
-        let mark = right.painter().layout_no_wrap("V".into(), egui::FontId::new(22.0, heavy()), Color32::WHITE);
-        right.painter().galley(disc.center() - mark.size() / 2.0, mark, Color32::WHITE);
-        right.add_space(4.0);
         right.vertical(|ui| {
             ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
@@ -710,7 +713,7 @@ impl VictoriaApp {
         widgets::chip(ui, "summary", Vec2::new(14.0, 6.0), |ui| {
             ui.horizontal(|ui| {
                 let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), egui::Sense::hover());
-                ui.painter().circle_filled(dot.center(), 3.5, if self.job.is_some() { PINK } else { VIOLET });
+                ui.painter().circle_filled(dot.center(), 3.5, if self.job.is_some() { ORANGE } else { PINK });
                 ui.label(label(&summary, 11.5, TEXT));
             });
         });
@@ -1068,15 +1071,7 @@ impl VictoriaApp {
 
         ui.add_space(12.0);
         ui.horizontal(|ui| {
-            if ui
-                .add(
-                    egui::Button::new(RichText::new("Save").strong().color(Color32::WHITE))
-                        .fill(VIOLET_DEEP)
-                        .corner_radius(18)
-                        .min_size(egui::vec2(110.0, 34.0)),
-                )
-                .clicked()
-            {
+            if pill(ui, Some(Icon::Check), &t("Save"), Tone::Accent, 40.0).clicked() {
                 self.settings.normalise();
                 match self.settings.save() {
                     Ok(()) => self.flash("Saved to %APPDATA%\\Leonida\\launcher.json"),
@@ -1150,7 +1145,7 @@ impl VictoriaApp {
             tile(ui, ("mod", index), |ui| {
                 ui.horizontal(|ui| {
                     let (dot, _) = ui.allocate_exact_size(Vec2::splat(20.0), egui::Sense::hover());
-                    widgets::draw_icon(ui.painter(), Icon::Grid, dot.center(), 16.0, if row.enabled { VIOLET } else { FAINT });
+                    widgets::draw_icon(ui.painter(), Icon::Grid, dot.center(), 16.0, if row.enabled { PINK } else { FAINT });
                     ui.label(heading(&row.name.to_uppercase(), 17.0));
                 });
                 ui.add_space(4.0);
@@ -1303,7 +1298,7 @@ impl VictoriaApp {
             tile(ui, ("tool", i), |ui| {
                 ui.horizontal(|ui| {
                     let (spot, _) = ui.allocate_exact_size(Vec2::splat(20.0), egui::Sense::hover());
-                    widgets::draw_icon(ui.painter(), icon, spot.center(), 16.0, VIOLET);
+                    widgets::draw_icon(ui.painter(), icon, spot.center(), 16.0, PINK);
                     ui.label(heading(&t(title).to_uppercase(), 15.0));
                 });
                 ui.add_space(2.0);
@@ -1595,7 +1590,7 @@ fn toggle_switch(on: &mut bool) -> impl egui::Widget + '_ {
             response.mark_changed();
         }
         let t = ui.ctx().animate_bool_responsive(response.id, *on);
-        let fill = if *on { VIOLET_DEEP } else { Color32::from_rgba_unmultiplied(255, 255, 255, 30) };
+        let fill = if *on { PINK } else { Color32::from_rgba_unmultiplied(255, 255, 255, 30) };
         ui.painter().rect_filled(rect, size.y / 2.0, fill);
         let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, t);
         ui.painter().circle_filled(Pos2::new(x, rect.center().y), 8.0, Color32::WHITE);

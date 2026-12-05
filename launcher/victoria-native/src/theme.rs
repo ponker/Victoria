@@ -1,24 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Victoria's palette and type. The look follows Georgy S.'s "MISTY" launcher (Behance, 2025): near-black
-//! charcoal, one violet accent, white headings in a heavy geometric face, muted grey text.
+//! Victoria's palette and type. The layout follows Georgy S.'s "MISTY" launcher (Behance, 2025); the colours
+//! are Victoria's own, from its logo (assets/logo.png): a deep purple night, the sunset gradient of the mark
+//! (purple, hot pink, orange) for what matters, white headings in a heavy geometric face, lilac text.
 
 use eframe::egui::{self, Color32, Stroke};
 use std::path::Path;
 use std::sync::Arc;
 
-pub const BG: Color32 = Color32::from_rgb(0x11, 0x10, 0x16);
-pub const PANEL: Color32 = Color32::from_rgb(0x18, 0x17, 0x1e);
-pub const PANEL2: Color32 = Color32::from_rgb(0x1f, 0x1d, 0x26);
-pub const RAISED: Color32 = Color32::from_rgb(0x2a, 0x28, 0x33);
-pub const LINE: Color32 = Color32::from_rgb(0x2b, 0x29, 0x35);
-pub const EDGE: Color32 = Color32::from_rgb(0x3d, 0x3a, 0x4a);
-pub const TEXT: Color32 = Color32::from_rgb(0xf4, 0xf2, 0xfa);
-pub const MUTED: Color32 = Color32::from_rgb(0xa3, 0x9f, 0xb2);
-pub const FAINT: Color32 = Color32::from_rgb(0x6f, 0x6b, 0x7e);
-pub const VIOLET: Color32 = Color32::from_rgb(0x8b, 0x6d, 0xff);
-pub const VIOLET_DEEP: Color32 = Color32::from_rgb(0x6c, 0x4f, 0xe6);
-pub const PINK: Color32 = Color32::from_rgb(0xff, 0x57, 0xb8);
+pub const BG: Color32 = Color32::from_rgb(0x15, 0x0a, 0x28);
+pub const PANEL: Color32 = Color32::from_rgb(0x1d, 0x0f, 0x36);
+pub const PANEL2: Color32 = Color32::from_rgb(0x24, 0x13, 0x41);
+pub const RAISED: Color32 = Color32::from_rgb(0x30, 0x1b, 0x52);
+pub const LINE: Color32 = Color32::from_rgb(0x2f, 0x1b, 0x4f);
+pub const EDGE: Color32 = Color32::from_rgb(0x4a, 0x31, 0x70);
+pub const TEXT: Color32 = Color32::from_rgb(0xfb, 0xf4, 0xff);
+pub const MUTED: Color32 = Color32::from_rgb(0xb9, 0xa8, 0xd4);
+pub const FAINT: Color32 = Color32::from_rgb(0x80, 0x6c, 0xa0);
+/// The mark's sunset: purple, hot pink (the accent), orange.
+pub const VIOLET_DEEP: Color32 = Color32::from_rgb(0x7c, 0x3a, 0xed);
+pub const PINK: Color32 = Color32::from_rgb(0xff, 0x4f, 0xa8);
+pub const ORANGE: Color32 = Color32::from_rgb(0xff, 0x8a, 0x4c);
 pub const OK: Color32 = Color32::from_rgb(0x4c, 0xc3, 0x8a);
 pub const WARN: Color32 = Color32::from_rgb(0xe0, 0xa9, 0x48);
 pub const DANGER: Color32 = Color32::from_rgb(0xec, 0x5a, 0x5f);
@@ -42,12 +44,12 @@ pub fn apply(ctx: &egui::Context) {
     v.extreme_bg_color = FIELD;
     v.faint_bg_color = PANEL2;
     v.override_text_color = Some(TEXT);
-    v.hyperlink_color = VIOLET;
+    v.hyperlink_color = PINK;
     v.window_stroke = Stroke::new(1.0, EDGE);
     v.window_corner_radius = 16.into();
     v.menu_corner_radius = 12.into();
     v.selection.bg_fill = VIOLET_DEEP;
-    v.selection.stroke = Stroke::new(1.0, VIOLET);
+    v.selection.stroke = Stroke::new(1.0, PINK);
 
     // Controls: dark fields with a faint rim, violet when pressed or checked, round like the pills.
     v.widgets.noninteractive.bg_fill = PANEL;
@@ -70,7 +72,7 @@ pub fn apply(ctx: &egui::Context) {
 
     v.widgets.active.bg_fill = VIOLET_DEEP;
     v.widgets.active.weak_bg_fill = VIOLET_DEEP;
-    v.widgets.active.bg_stroke = Stroke::new(1.0, VIOLET);
+    v.widgets.active.bg_stroke = Stroke::new(1.0, PINK);
     v.widgets.active.fg_stroke = Stroke::new(1.0, Color32::WHITE);
     v.widgets.active.corner_radius = 12.into();
 

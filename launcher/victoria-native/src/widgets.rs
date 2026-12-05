@@ -155,9 +155,14 @@ pub fn pill(ui: &mut egui::Ui, icon: Option<Icon>, text: &str, tone: Tone, heigh
     let painter = ui.painter();
     match tone {
         Tone::Accent | Tone::Danger => {
-            let base = if tone == Tone::Accent { VIOLET_DEEP } else { DANGER };
-            let fill = if hovered { base.gamma_multiply(1.12) } else { base };
-            painter.rect_filled(rect, radius, fill.gamma_multiply(0.92));
+            if tone == Tone::Accent {
+                // The mark's sunset across the pill: purple, hot pink, orange.
+                let lift = if hovered { 1.1 } else { 1.0 };
+                painter.add(gradient_pill(rect, [VIOLET_DEEP, PINK, ORANGE].map(|c| c.gamma_multiply(lift))));
+            } else {
+                let fill = if hovered { DANGER.gamma_multiply(1.12) } else { DANGER };
+                painter.rect_filled(rect, radius, fill.gamma_multiply(0.92));
+            }
             // A lit top edge, so the coloured glass reads as a slab.
             painter.line_segment(
                 [Pos2::new(rect.left() + radius, rect.top() + 1.0), Pos2::new(rect.right() - radius, rect.top() + 1.0)],
@@ -175,7 +180,7 @@ pub fn pill(ui: &mut egui::Ui, icon: Option<Icon>, text: &str, tone: Tone, heigh
         let size = height * 0.42;
         let centre = Pos2::new(x + size / 2.0, rect.center().y);
         if tone == Tone::Glass {
-            draw_icon(painter, icon, centre, size * 0.8, VIOLET);
+            draw_icon(painter, icon, centre, size * 0.8, PINK);
         } else {
             painter.circle_filled(centre, size * 0.62, Color32::from_rgba_unmultiplied(255, 255, 255, 46));
             draw_icon(painter, icon, centre, size * 0.55, Color32::WHITE);
@@ -186,18 +191,45 @@ pub fn pill(ui: &mut egui::Ui, icon: Option<Icon>, text: &str, tone: Tone, heigh
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// A round icon button `size` across: the sidebar's. `active`: the page shown (a violet icon on a faint disc).
+/// A stadium (a pill's shape) filled with a gradient from left to right through `stops`.
+fn gradient_pill(rect: Rect, stops: [Color32; 3]) -> Shape {
+    let colour_at = |x: f32| {
+        let f = ((x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0) * 2.0;
+        let (a, b, t) = if f < 1.0 { (stops[0], stops[1], f) } else { (stops[1], stops[2], f - 1.0) };
+        let lerp = |p: u8, q: u8| (f32::from(p) + (f32::from(q) - f32::from(p)) * t).round() as u8;
+        Color32::from_rgb(lerp(a.r(), b.r()), lerp(a.g(), b.g()), lerp(a.b(), b.b()))
+    };
+    let r = rect.height() / 2.0;
+    let mut mesh = egui::Mesh::default();
+    mesh.vertices.push(egui::epaint::Vertex { pos: rect.center(), uv: egui::epaint::WHITE_UV, color: colour_at(rect.center().x) });
+    // The right end's half circle, top to bottom, then the left end's, bottom to top.
+    let mut n = 0u32;
+    for (centre, start) in [(Pos2::new(rect.right() - r, rect.center().y), -std::f32::consts::FRAC_PI_2), (Pos2::new(rect.left() + r, rect.center().y), std::f32::consts::FRAC_PI_2)] {
+        for step in 0..=12 {
+            let a = start + step as f32 / 12.0 * std::f32::consts::PI;
+            let pos = Pos2::new(centre.x + r * a.cos(), centre.y + r * a.sin());
+            mesh.vertices.push(egui::epaint::Vertex { pos, uv: egui::epaint::WHITE_UV, color: colour_at(pos.x) });
+            n += 1;
+        }
+    }
+    for i in 0..n {
+        mesh.indices.extend([0, 1 + i, 1 + (i + 1) % n]);
+    }
+    Shape::mesh(mesh)
+}
+
+/// A round icon button `size` across: the sidebar's. `active`: the page shown (a pink icon on a faint disc).
 pub fn round_icon(ui: &mut egui::Ui, icon: Icon, active: bool, size: f32, tip: &str) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     let painter = ui.painter();
     let hovered = response.hovered();
     if active {
-        painter.circle_filled(rect.center(), size / 2.0, Color32::from_rgba_unmultiplied(139, 109, 255, 38));
+        painter.circle_filled(rect.center(), size / 2.0, Color32::from_rgba_unmultiplied(255, 79, 168, 40));
     } else if hovered {
         painter.circle_filled(rect.center(), size / 2.0, Color32::from_rgba_unmultiplied(255, 255, 255, 14));
     }
     let colour = if active {
-        VIOLET
+        PINK
     } else if hovered {
         TEXT
     } else {

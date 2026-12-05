@@ -94,11 +94,11 @@ impl Live {
             let fx = ((p.x - screen.left()) / screen.width()).clamp(0.0, 1.0);
             let fy = ((p.y - screen.top()) / screen.height()).clamp(0.0, 1.0);
             let a = 236.0 - 96.0 * fx + 24.0 * (fy - 0.5).max(0.0);
-            Color32::from_rgba_unmultiplied(12, 11, 17, a.clamp(0.0, 255.0) as u8)
+            Color32::from_rgba_unmultiplied(17, 8, 32, a.clamp(0.0, 255.0) as u8)
         };
         painter.add(rounded_mesh(egui::TextureId::default(), screen, radius, &|_| egui::epaint::WHITE_UV, &shade, 1.0));
         let r = radius as u8;
-        painter.rect_filled(band, egui::CornerRadius { nw: r, sw: r, ne: 0, se: 0 }, Color32::from_rgba_unmultiplied(9, 8, 13, 222));
+        painter.rect_filled(band, egui::CornerRadius { nw: r, sw: r, ne: 0, se: 0 }, Color32::from_rgba_unmultiplied(14, 6, 27, 226));
         painter.line_segment([band.right_top(), band.right_bottom()], Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 12)));
         for (rect, r, clip) in cards {
             if rect.width() < 2.0 || rect.height() < 2.0 || !clip.intersects(*rect) {
@@ -294,20 +294,20 @@ fn box_blur(rgb: &mut [[f32; 3]], w: usize, h: usize) {
     }
 }
 
-/// One glass slab: a soft shadow, the frosted backdrop bent a little, a lit rim. Dark smoky glass, as the
+/// One glass slab: a soft shadow, the frosted backdrop bent a little, a lit rim. Dark purple glass, as the
 /// MISTY cards are dark over their art.
 fn glass(painter: &egui::Painter, frost: egui::TextureId, uv: &dyn Fn(Pos2) -> Pos2, rect: Rect, radius: f32) {
     let radius = radius.max(0.0);
     for (grow, alpha) in [(12.0, 8), (6.0, 14), (2.0, 20)] {
         painter.rect_filled(rect.translate(Vec2::new(0.0, 4.0)).expand(grow), radius + grow * 0.7, Color32::from_black_alpha(alpha));
     }
-    let top = Color32::from_rgba_unmultiplied(120, 112, 140, 120);
-    let bottom = Color32::from_rgba_unmultiplied(70, 64, 86, 128);
+    let top = Color32::from_rgba_unmultiplied(146, 104, 196, 118);
+    let bottom = Color32::from_rgba_unmultiplied(78, 42, 126, 128);
     let tint = |p: Pos2| {
         let fy = ((p.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
         mix(top, bottom, fy)
     };
-    painter.rect_filled(rect, radius, Color32::from_rgba_unmultiplied(22, 20, 30, 120));
+    painter.rect_filled(rect, radius, Color32::from_rgba_unmultiplied(30, 12, 54, 120));
     painter.add(rounded_mesh(frost, rect, radius, uv, &tint, 1.035));
     // The rim: a white line all round, brighter along the top, and a fainter one inside it.
     painter.rect_stroke(rect, radius, Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 34)), egui::StrokeKind::Inside);
