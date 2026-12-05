@@ -529,8 +529,14 @@ fn sweep() {
 }
 
 /// Whether [`sweep`]'s pass runs on a thread of its own, below normal priority, and the submitting thread only
-/// gives it the word (`LEONIDA_SWEEP_OFF_THREAD=0`: on the submitting thread, as before; with
-/// `LEONIDA_UPCOPY_CHECK`, whose look needs the card at rest before the sweep, it stays there too). Everything
+/// gives it the word (`LEONIDA_SWEEP_OFF_THREAD=1`; off by default: on the submitting thread at a moment with
+/// nothing in the air, as the pass was written for; with `LEONIDA_UPCOPY_CHECK`, whose look needs the card at
+/// rest before the sweep, it stays there too).
+///
+/// Off by default since 2026-12-05: the first run with it on (and `LEONIDA_SCOPED_WRITES`, the 256 KiB ask
+/// gap) lost the device (0x887A0005, no page fault in the device-removed data, no driver timeout) in a scene
+/// three runs of the build before passed; the pass beside lists being recorded breaks "nothing runs now", which
+/// its parts were written for. Turned on again only after runs that show it holds on this card. Everything
 /// the pass lets go of goes as it did: through [`retire`], which waits for every submission started, or only
 /// when nothing holds it any more (looked at under its table's lock). What it saves the submitting thread is
 /// the pass itself and, with the present sent ahead, the settling of every flight it made for the sweep once a
@@ -538,7 +544,7 @@ fn sweep() {
 /// Measured there, RTX 4070: the submitting thread's sweeping 1,243 -> 274 ms a run, its longest 60 -> 0.5 ms;
 /// frames over 50 ms 7 -> 0 in the heavy scene and 28 -> 9 in the boat one.)
 fn sweep_off_thread() -> bool {
-    crate::toggled!("LEONIDA_SWEEP_OFF_THREAD") && !upcheck::on()
+    crate::asked!("LEONIDA_SWEEP_OFF_THREAD") && !upcheck::on()
 }
 
 /// Gives the sweep's thread the word, made the first time; never waits (a pass asked for while one is still
@@ -11792,8 +11798,22 @@ static SCOPED: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::A
 /// written pages count as written ([`written_places`]); when they are too many, everything is done.
 /// (Idea from victory-xiaohu v2.1, VICTORY_SCOPED_WRITES, after Darner 02c8969. Measured there, RTX 4070 heavy
 /// scene: flushes 31.6 -> 20.0 a frame, the submission's list steps -0.6 ms, pictures clean.)
+/// `LEONIDA_SCOPED_WRITES=1`; off by default since 2026-12-05, with [`sweep_off_thread`] (see there): a wrong
+/// "untouched" leaves the card reading stale bytes, and nothing has shown yet that it holds on this card.
 fn scoped_writes() -> bool {
-    crate::toggled!("LEONIDA_SCOPED_WRITES")
+    crate::asked!("LEONIDA_SCOPED_WRITES")
+}
+
+/// The ports of victory-xiaohu that change when GPU-side data is let go or brought up to date stay off unless
+/// asked for: a run with them on lost the device (2026-12-05, [`sweep_off_thread`]).
+#[cfg(test)]
+#[test]
+fn the_ports_that_lost_the_device_stay_off_unless_asked() {
+    for name in ["LEONIDA_SWEEP_OFF_THREAD", "LEONIDA_SCOPED_WRITES", "LEONIDA_AB"] {
+        assert!(std::env::var_os(name).is_none(), "{name} is set in the test's environment");
+    }
+    assert!(!sweep_off_thread(), "the sweep runs beside the submitting thread by default");
+    assert!(!scoped_writes(), "a title copy flushes only what it touches by default");
 }
 
 /// Since the last frame-rate line ([`scoped_writes`]): the steps that flushed only what they touch, and the
