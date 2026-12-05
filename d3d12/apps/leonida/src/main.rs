@@ -182,7 +182,23 @@ enum Console {
     SeriesS,
 }
 
+/// Victoria: the taskbar app ID the launcher and the game share (`Victoria.Launcher`, the same text in
+/// launcher/victoria-native/src/main.rs and d3d12/apps/leonida/src/main.rs), so Windows puts the launcher's window and
+/// the game's under one taskbar button. Set before any window is made; a failure only leaves two buttons.
+#[cfg(windows)]
+fn share_taskbar_button() {
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SetCurrentProcessExplicitAppUserModelID(id: *const u16) -> i32;
+    }
+    let id: Vec<u16> = "Victoria.Launcher".encode_utf16().chain([0]).collect();
+    // SAFETY: a NUL-terminated UTF-16 string that outlives the call.
+    unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
+}
+
 fn main() -> Result<()> {
+    #[cfg(windows)]
+    share_taskbar_button();
     // Which Direct3D 12 runtime Windows loads (the Agility SDK beside the exe, or its own),
     // before anything uses Direct3D 12: it reads the version then.
     #[cfg(windows)]
