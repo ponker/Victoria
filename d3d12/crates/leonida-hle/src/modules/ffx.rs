@@ -230,7 +230,9 @@ const CREATE_UPSCALE: u64 = 0x0001_0000;
 /// The one pair of sizes (render, upscale) the console's upscaler makes a context for: it
 /// ships the tables of its fixed 1.5x mode only, and says so of any other ("Shipping FSR4
 /// configuration mismatch: maxUpscaleSize must be 1920x1080; received 3840x2160", run of
-/// 2026-11-27 with `LEONIDA_FSR_UPSCALER=1` on the Series X profile).
+/// 2026-11-27 with `LEONIDA_FSR_UPSCALER=1` on the Series X profile), and of a smaller render
+/// size alike ("maxRenderSize must be 1280x720 ...; received 960x540", Series S with DLSS at
+/// render scale 0.5, run of 2026-12-05; 1152x648 at 0.6 before it).
 const SHIPPED: ([u32; 2], [u32; 2]) = ([1280, 720], [1920, 1080]);
 
 type Create = extern "system" fn(*mut *mut c_void, *mut Header, *const c_void) -> u32;
@@ -239,7 +241,7 @@ type Create = extern "system" fn(*mut *mut c_void, *mut Header, *const c_void) -
 /// DLL takes as they are, and for what does not read as two sizes.
 fn sizes_to_stand_in(render: [u32; 2], upscale: [u32; 2]) -> Option<([u32; 2], [u32; 2])> {
     let size = |s: [u32; 2]| (1..=16384).contains(&s[0]) && (1..=16384).contains(&s[1]);
-    (size(render) && size(upscale) && upscale != SHIPPED.1).then_some(SHIPPED)
+    (size(render) && size(upscale) && (render, upscale) != SHIPPED).then_some(SHIPPED)
 }
 
 /// The two sizes of the title's own creation description, written where the
@@ -378,7 +380,9 @@ mod tests {
         assert_eq!(offset_of!(CreateUpscale, max_upscale), 28);
         assert_eq!(sizes_to_stand_in([2560, 1440], [3840, 2160]), Some(SHIPPED));
         assert_eq!(sizes_to_stand_in([1280, 720], [1920, 1080]), None);
-        assert_eq!(sizes_to_stand_in([960, 540], [1920, 1080]), None);
+        // Any render size but the shipped one is refused too (render scale 0.5 and 0.6 of 1080p).
+        assert_eq!(sizes_to_stand_in([960, 540], [1920, 1080]), Some(SHIPPED));
+        assert_eq!(sizes_to_stand_in([1152, 648], [1920, 1080]), Some(SHIPPED));
         // not sizes: left as it is
         assert_eq!(sizes_to_stand_in([0, 0], [3840, 2160]), None);
         assert_eq!(sizes_to_stand_in([2560, 1440], [0x7fff_0000, 2160]), None);
