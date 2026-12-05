@@ -17,4 +17,12 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=/DELAYLOAD:d3d12.dll");
         println!("cargo:rustc-link-arg-bins=delayimp.lib");
     }
+    // Victoria: the game window's icon, the VI mark (resource 1, which the window class loads: leonida-gpu's host.rs).
+    let icon = "../../../launcher/victoria-app.ico";
+    println!("cargo:rerun-if-changed={icon}");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let mut res = winresource::WindowsResource::new();
+        res.set_icon(icon);
+        res.compile().expect("embedding the window's icon (needs the Windows SDK's rc.exe)");
+    }
 }
