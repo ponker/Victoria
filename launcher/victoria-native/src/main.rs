@@ -15,6 +15,7 @@ mod runner;
 mod saves;
 mod settings;
 mod theme;
+mod widgets;
 
 use std::path::PathBuf;
 
@@ -46,8 +47,11 @@ fn main() -> eframe::Result {
     let icon = theme::window_icon(&repo.join("launcher").join("victoria.ico"));
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_title("Victoria")
-        .with_inner_size([1100.0, 760.0])
-        .with_min_inner_size([880.0, 620.0]);
+        .with_inner_size([1180.0, 760.0])
+        .with_min_inner_size([960.0, 640.0])
+        // Our own frame, as the MISTY launcher's: rounded, with its own minimise and close, moved by its top.
+        .with_decorations(false)
+        .with_transparent(true);
     if let Some(icon) = icon {
         viewport = viewport.with_icon(icon);
     }

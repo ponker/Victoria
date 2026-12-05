@@ -12,7 +12,8 @@ use crate::saves;
 use crate::settings::{self, EXPECTED_EXE, Settings};
 use crate::theme;
 use crate::theme::*;
-use eframe::egui::{self, Color32, RichText};
+use crate::widgets::{self, Icon, Tone, heading, label, pill, remember_glass, round_icon};
+use eframe::egui::{self, Color32, Pos2, Rect, RichText, Vec2};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -42,28 +43,34 @@ enum Page {
 }
 
 impl Page {
-    const ALL: [Page; 7] = [
-        Page::Play,
-        Page::Settings,
-        Page::Controls,
-        Page::Mods,
-        Page::Saves,
-        Page::Tools,
-        Page::About,
-    ];
-
     fn label(self) -> &'static str {
         match self {
-            Page::Play => "PLAY",
-            Page::Settings => "SETTINGS",
-            Page::Controls => "CONTROLS",
-            Page::Mods => "MODS",
-            Page::Saves => "SAVES",
-            Page::Tools => "TOOLS",
-            Page::About => "ABOUT",
+            Page::Play => "Home",
+            Page::Settings => "Settings",
+            Page::Controls => "Controls",
+            Page::Mods => "Mods",
+            Page::Saves => "Saves",
+            Page::Tools => "Tools",
+            Page::About => "About",
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Page::Play => Icon::Home,
+            Page::Settings => Icon::Gear,
+            Page::Controls => Icon::Pad,
+            Page::Mods => Icon::Grid,
+            Page::Saves => Icon::Save,
+            Page::Tools => Icon::Wrench,
+            Page::About => Icon::Info,
         }
     }
 }
+
+/// The window's corner radius, and the sidebar's width.
+const WINDOW_RADIUS: f32 = 16.0;
+const SIDEBAR: f32 = 88.0;
 
 enum Action {
     Stop,
@@ -130,7 +137,11 @@ pub struct VictoriaApp {
     last_exit: Option<i32>,
     diagnostic: bool,
     logo: Option<egui::TextureHandle>,
-    hero: Option<egui::TextureHandle>,
+    /// The backdrop's art: Home's, and the other pages' ([`live::Live::add_art`] indices).
+    art_home: usize,
+    art_pages: usize,
+    /// The output drawer on Home (opens by itself while something runs).
+    show_output: bool,
     live: live::Live,
     version: String,
     game_check: String,
@@ -164,12 +175,18 @@ impl VictoriaApp {
             &repo.join("assets").join("victoria-logo.png"),
             "logo",
         );
-        let background = if settings.background.trim().is_empty() {
-            repo.join("assets").join("hero.png")
+        // The art behind the pages (assets/, kept in the repository): Home's sunset skyline, or the picture
+        // the settings name, and the night skyline behind the others; either stands in for a missing other.
+        let assets = repo.join("assets");
+        let home_art = if settings.background.trim().is_empty() {
+            assets.join("hero.png")
         } else {
             PathBuf::from(settings.background.trim())
         };
-        let hero = theme::load_texture(&cc.egui_ctx, &background, "hero");
+        let mut live = live::Live::new();
+        let home = theme::load_image(&home_art).map(|image| live.add_art(&cc.egui_ctx, image));
+        let pages = theme::load_image(&assets.join("victoria-hero.png")).map(|image| live.add_art(&cc.egui_ctx, image));
+        let (art_home, art_pages) = (home.or(pages).unwrap_or(0), pages.or(home).unwrap_or(0));
         let version = git_version(&repo);
         let game_check = check_game(&settings.game_dir);
         let mut app = Self {
@@ -184,8 +201,10 @@ impl VictoriaApp {
             last_exit: None,
             diagnostic: false,
             logo,
-            hero,
-            live: live::Live::new(),
+            art_home,
+            art_pages,
+            show_output: false,
+            live,
             version,
             game_check,
             cards,
@@ -459,36 +478,159 @@ impl VictoriaApp {
         self.flash("Copied your info to the clipboard.");
     }
 
-    fn top_bar(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::top("nav")
-            .frame(
-                egui::Frame::default()
-                    .fill(Color32::from_rgba_unmultiplied(15, 6, 30, 205))
-                    .inner_margin(egui::Margin::symmetric(18, 10)),
-            )
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if let Some(logo) = &self.logo {
-                        let h = 34.0;
-                        let w = h * logo.resolution_vec2().x / logo.resolution_vec2().y;
-                        ui.add(egui::Image::new(egui::load::SizedTexture::new(
-                            logo.id(),
-                            egui::vec2(w, h),
-                        )));
-                    } else {
-                        ui.label(RichText::new("VICTORIA").size(17.0).strong().color(PINK));
-                    }
-                    ui.add_space(20.0);
-                    for page in Page::ALL {
-                        tab(ui, &mut self.page, page);
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let (colour, text) = self.rail_state();
-                        ui.label(RichText::new(text).size(11.0).color(MUTED));
-                        ui.label(RichText::new("●").size(12.0).color(colour));
-                    });
-                });
+    /// The sidebar, as the MISTY launcher's: the mark at the top, the pages as round icons in a glass pill in
+    /// the middle, About in its own glass circle at the foot, on a darker band.
+    fn sidebar(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        // (Its darker band is the backdrop's, under the glass: `live::Live::paint`.)
+        let mark = ui.painter().layout_no_wrap("V".into(), egui::FontId::new(36.0, heavy()), VIOLET);
+        ui.painter().galley(Pos2::new(rect.center().x - mark.size().x / 2.0, rect.top() + 26.0), mark, VIOLET);
+
+        let pages = [Page::Play, Page::Mods, Page::Settings, Page::Controls, Page::Saves, Page::Tools];
+        let (size, gap, pad) = (46.0, 6.0, 7.0);
+        let height = pages.len() as f32 * size + (pages.len() - 1) as f32 * gap + 2.0 * pad;
+        let group = Rect::from_center_size(rect.center(), Vec2::new(size + 2.0 * pad, height));
+        remember_glass(ui, egui::Id::unique("sidebar group"), group, group.width() / 2.0);
+        let mut inner = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(group.shrink(pad))
+                .layout(egui::Layout::top_down(egui::Align::Center)),
+        );
+        inner.spacing_mut().item_spacing.y = gap;
+        for page in pages {
+            if round_icon(&mut inner, page.icon(), self.page == page, size, &t(page.label())).clicked() {
+                self.page = page;
+            }
+        }
+        let foot = Rect::from_center_size(Pos2::new(rect.center().x, rect.bottom() - 56.0), Vec2::splat(size + 2.0 * pad));
+        remember_glass(ui, egui::Id::unique("sidebar foot"), foot, foot.width() / 2.0);
+        let mut inner = ui.new_child(
+            egui::UiBuilder::new().max_rect(foot.shrink(pad)).layout(egui::Layout::top_down(egui::Align::Center)),
+        );
+        if round_icon(&mut inner, Icon::Info, self.page == Page::About, size, &t("About")).clicked() {
+            self.page = Page::About;
+        }
+    }
+
+    /// The window's own minimise and close, thin lines in its top right corner.
+    fn window_controls(&mut self, ui: &mut egui::Ui, window: Rect) {
+        for (i, close) in [(0, true), (1, false)] {
+            let centre = Pos2::new(window.right() - 26.0 - i as f32 * 32.0, window.top() + 22.0);
+            let rect = Rect::from_center_size(centre, Vec2::splat(26.0));
+            let response = ui
+                .interact(rect, egui::Id::unique(("window control", i)), egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let colour = if response.hovered() { TEXT } else { FAINT };
+            let stroke = egui::Stroke::new(1.4, colour);
+            let painter = ui.painter();
+            if close {
+                painter.line_segment([centre + Vec2::new(-6.0, -6.0), centre + Vec2::new(6.0, 6.0)], stroke);
+                painter.line_segment([centre + Vec2::new(-6.0, 6.0), centre + Vec2::new(6.0, -6.0)], stroke);
+            } else {
+                painter.line_segment([centre + Vec2::new(-7.0, 3.0), centre + Vec2::new(7.0, 3.0)], stroke);
+            }
+            if response.clicked() {
+                let command = if close { egui::ViewportCommand::Close } else { egui::ViewportCommand::Minimized(true) };
+                ui.ctx().send_viewport_cmd(command);
+            }
+        }
+    }
+
+    /// The edges and corners of the window, which resize it (it has no frame of Windows' own).
+    fn resize_edges(&mut self, ui: &mut egui::Ui, window: Rect) {
+        use egui::ResizeDirection as D;
+        let e = 6.0;
+        let (l, r, t, b) = (window.left(), window.right(), window.top(), window.bottom());
+        let edges = [
+            (Rect::from_min_max(Pos2::new(l, t + e), Pos2::new(l + e, b - e)), D::West, egui::CursorIcon::ResizeHorizontal),
+            (Rect::from_min_max(Pos2::new(r - e, t + e), Pos2::new(r, b - e)), D::East, egui::CursorIcon::ResizeHorizontal),
+            (Rect::from_min_max(Pos2::new(l + e, b - e), Pos2::new(r - e, b)), D::South, egui::CursorIcon::ResizeVertical),
+            (Rect::from_min_max(Pos2::new(l + e, t), Pos2::new(r - e, t + e)), D::North, egui::CursorIcon::ResizeVertical),
+            (Rect::from_min_max(Pos2::new(r - 2.0 * e, b - 2.0 * e), Pos2::new(r, b)), D::SouthEast, egui::CursorIcon::ResizeNwSe),
+            (Rect::from_min_max(Pos2::new(l, b - 2.0 * e), Pos2::new(l + 2.0 * e, b)), D::SouthWest, egui::CursorIcon::ResizeNeSw),
+            (Rect::from_min_max(Pos2::new(r - 2.0 * e, t), Pos2::new(r, t + 2.0 * e)), D::NorthEast, egui::CursorIcon::ResizeNeSw),
+            (Rect::from_min_max(Pos2::new(l, t), Pos2::new(l + 2.0 * e, t + 2.0 * e)), D::NorthWest, egui::CursorIcon::ResizeNwSe),
+        ];
+        for (i, (rect, direction, cursor)) in edges.into_iter().enumerate() {
+            let response = ui.interact(rect, egui::Id::unique(("resize", i)), egui::Sense::drag()).on_hover_cursor(cursor);
+            if response.drag_started() {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
+            }
+        }
+    }
+
+    /// The top row, as the MISTY launcher's: the game on the left, what runs in the middle (with a spinner),
+    /// the card on the right.
+    fn top_row(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let third = rect.width() / 3.0;
+        let at = |i: f32| Rect::from_min_size(Pos2::new(rect.left() + i * third, rect.top()), Vec2::new(third, rect.height()));
+        let found = settings::game_exe_present(&self.settings.game_dir);
+        let mut left = ui.new_child(egui::UiBuilder::new().max_rect(at(0.0)).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        widgets::chip(&mut left, "game", Vec2::new(16.0, 8.0), |ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.label(RichText::new(t("Your game")).size(10.5).color(MUTED));
+                let (text, colour) = if found { ("GTA VI · Series build", TEXT) } else { ("Not chosen yet", WARN) };
+                ui.label(label(&t(text), 13.0, colour));
             });
+        });
+        let mut middle = ui.new_child(egui::UiBuilder::new().max_rect(at(1.0)).layout(egui::Layout::top_down(egui::Align::Center)));
+        middle.add_space(((rect.height() - 46.0) / 2.0).max(0.0));
+        let running = self.job.as_ref().map(|job| (job.label.clone(), job.started.elapsed().as_secs()));
+        widgets::chip(&mut middle, "status", Vec2::new(16.0, 8.0), |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    match &running {
+                        Some((what, secs)) => {
+                            ui.label(label(&self.state, 12.5, TEXT));
+                            ui.label(RichText::new(format!("{what} · {secs}s")).size(10.5).color(MUTED));
+                        }
+                        None => {
+                            let (colour, text) = self.rail_state();
+                            ui.label(label(&t(text), 12.5, colour));
+                            ui.label(RichText::new(format!("Victoria {}", self.version)).size(10.5).color(MUTED));
+                        }
+                    }
+                });
+                ui.add_space(6.0);
+                if running.is_some() {
+                    ui.add(egui::Spinner::new().size(18.0).color(VIOLET));
+                }
+            });
+        });
+        let mut right = ui.new_child(egui::UiBuilder::new().max_rect(at(2.0)).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        // The avatar: the mark on a violet disc.
+        let (disc, _) = right.allocate_exact_size(Vec2::splat(46.0), egui::Sense::hover());
+        right.painter().circle_filled(disc.center(), 23.0, VIOLET_DEEP);
+        right.painter().circle_stroke(disc.center(), 23.0, egui::Stroke::new(2.0, Color32::from_rgba_unmultiplied(255, 255, 255, 40)));
+        let mark = right.painter().layout_no_wrap("V".into(), egui::FontId::new(22.0, heavy()), Color32::WHITE);
+        right.painter().galley(disc.center() - mark.size() / 2.0, mark, Color32::WHITE);
+        right.add_space(4.0);
+        right.vertical(|ui| {
+            ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                let name = self.card.names.first().cloned().unwrap_or_else(|| t("Graphics card").to_string());
+                ui.label(label(&name, 13.0, TEXT));
+                let vram = if self.card.vram > 0 {
+                    format!("{:.0} GB · ", self.card.vram as f64 / (1u64 << 30) as f64)
+                } else {
+                    String::new()
+                };
+                let console = if self.settings.series_s { "Series S" } else { "Series X" };
+                ui.label(RichText::new(format!("{vram}{console}")).size(10.5).color(MUTED));
+            });
+        });
+    }
+
+    /// A page's head: the way back to Home, its name in the heavy face, and what it is for.
+    fn page_head(&mut self, ui: &mut egui::Ui, title: &str, subtitle: &str) {
+        if pill(ui, Some(Icon::Back), &t("Back"), Tone::Glass, 30.0).clicked() {
+            self.page = Page::Play;
+        }
+        ui.add_space(10.0);
+        ui.label(heading(&t(title).to_uppercase(), 44.0));
+        ui.label(RichText::new(t(subtitle)).size(12.5).color(MUTED));
+        ui.add_space(16.0);
     }
 
     fn rail_state(&self) -> (Color32, &str) {
@@ -502,116 +644,128 @@ impl VictoriaApp {
         }
     }
 
-    fn bottom_bar(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::bottom("status")
-            .frame(
-                egui::Frame::default()
-                    .fill(Color32::from_rgba_unmultiplied(15, 6, 30, 205))
-                    .inner_margin(egui::Margin::symmetric(18, 6)),
-            )
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!("Victoria {}", self.version))
-                            .size(10.5)
-                            .color(FAINT),
-                    );
-                    let running = self
-                        .job
-                        .as_ref()
-                        .map(|job| (job.label.clone(), job.started.elapsed().as_secs()));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if let Some((label, secs)) = running {
-                            ui.label(
-                                RichText::new(format!("{label} · {secs}s"))
-                                    .size(10.5)
-                                    .color(MUTED),
-                            );
-                            if ui.button("Stop").clicked() {
-                                self.pending = Some(Pending::stop());
-                            }
-                        }
-                        if let Some((text, at)) = &self.note {
-                            if at.elapsed() < Duration::from_secs(8) {
-                                ui.label(RichText::new(text).size(10.5).color(MUTED));
-                            }
-                        }
-                    });
-                });
-            });
+    /// Home's bottom row, as the MISTY launcher's: pills to the mods and the output on the left, the tools a
+    /// bug report wants on the right; a note just said sits above it.
+    fn home_bottom(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let mut left = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let on = self.mods.iter().filter(|m| m.enabled).count();
+        if pill(&mut left, Some(Icon::Grid), &format!("{} ({on}/{})", t("Mods"), self.mods.len()), Tone::Glass, 38.0).clicked() {
+            self.page = Page::Mods;
+        }
+        let output = if self.show_output { t("Hide output") } else { t("Output") };
+        if pill(&mut left, Some(Icon::Log), &output, Tone::Glass, 38.0).clicked() {
+            self.show_output = !self.show_output;
+        }
+        if let Some((text, at)) = &self.note {
+            if at.elapsed() < Duration::from_secs(8) {
+                left.add_space(8.0);
+                left.label(RichText::new(text).size(11.5).color(MUTED));
+            }
+        }
+        let mut right = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        if pill(&mut right, Some(Icon::Folder), &t("Logs"), Tone::Glass, 38.0).clicked() {
+            self.open_folder(settings::logs_dir());
+        }
+        if pill(&mut right, Some(Icon::Bug), &t("Diagnostic mode"), Tone::Glass, 38.0).clicked() {
+            self.pending = Some(Pending::diagnostic());
+        }
+        if pill(&mut right, Some(Icon::Copy), &t("Copy my info"), Tone::Glass, 38.0).clicked() {
+            let ctx = right.ctx().clone();
+            self.copy_info(&ctx);
+        }
     }
 
-    fn page_play(&mut self, ui: &mut egui::Ui) {
-        let width = ui.available_width();
-        if let Some(hero) = &self.hero {
-            let h = (width * 0.22).clamp(110.0, 190.0);
-            let response = ui.add(
-                egui::Image::new(egui::load::SizedTexture::new(hero.id(), egui::vec2(width, h)))
-                    .corner_radius(14),
-            );
-            ui.painter().rect_filled(
-                response.rect,
-                14,
-                Color32::from_rgba_unmultiplied(12, 6, 24, 38),
-            );
-        } else {
-            egui::Frame::default()
-                .fill(PANEL)
-                .corner_radius(14)
-                .inner_margin(egui::Margin::same(24))
-                .show(ui, |ui| {
-                    ui.label(RichText::new("VICTORIA").size(34.0).strong().color(PINK));
-                    ui.label(
-                        RichText::new("Runs your own copy of GTA VI · Unofficial")
-                            .size(12.0)
-                            .color(MUTED),
-                    );
-                });
-        }
-        ui.add_space(14.0);
-        ui.horizontal(|ui| {
-            let running = self.job.is_some();
-            let (label, fill) = if running { ("STOP", DANGER) } else { ("PLAY", PINK) };
-            let button = egui::Button::new(
-                RichText::new(label)
-                    .size(22.0)
-                    .strong()
-                    .color(Color32::WHITE),
-            )
-            .fill(fill)
-            .corner_radius(28)
-            .min_size(egui::vec2(190.0, 54.0));
-            if ui.add(button).clicked() {
-                if running {
-                    self.pending = Some(Pending::stop());
-                } else {
-                    self.start_play(false);
-                }
-            }
-            ui.add_space(10.0);
-            ui.vertical(|ui| {
-                ui.label(RichText::new(&self.state).size(16.0).strong().color(TEXT));
-                let hint = if running {
-                    "Something is running. Stop it to change anything."
-                } else {
-                    "Runs your own copy of GTA VI · Unofficial"
-                };
-                ui.label(RichText::new(hint).size(11.0).color(MUTED));
-            });
+    /// The output drawer on Home's right: what the runtime and the scripts say.
+    fn output_drawer(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        remember_glass(ui, egui::Id::unique("output drawer"), rect, 16.0);
+        let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(18.0)).layout(egui::Layout::top_down(egui::Align::Min)));
+        inner.horizontal(|ui| {
+            ui.label(heading(&t("OUTPUT"), 16.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Copy my info").clicked() {
-                    self.copy_info(ui.ctx());
-                }
-                if ui.button("Diagnostic mode").clicked() {
-                    self.pending = Some(Pending::diagnostic());
+                if ui.small_button(t("Clear")).clicked() {
+                    self.log.clear();
                 }
             });
         });
+        inner.add_space(6.0);
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .stick_to_bottom(true)
+            .show(&mut inner, |ui| {
+                if self.log.is_empty() {
+                    ui.label(RichText::new(t("Nothing yet. Press PLAY.")).size(11.0).color(FAINT));
+                }
+                for line in &self.log {
+                    ui.label(RichText::new(line).monospace().size(10.5).color(TEXT));
+                }
+            });
+    }
 
-        ui.add_space(12.0);
+    /// Home, as the MISTY launcher's server screen: a small pill saying what this start will be, the name in
+    /// the heavy face, a few lines on what it is, PLAY and CONFIGURE.
+    fn page_play(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(44.0);
+        let run = cards::for_card(&self.settings, &self.card);
+        let summary = start_summary(&run);
+        widgets::chip(ui, "summary", Vec2::new(14.0, 6.0), |ui| {
+            ui.horizontal(|ui| {
+                let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), egui::Sense::hover());
+                ui.painter().circle_filled(dot.center(), 3.5, if self.job.is_some() { PINK } else { VIOLET });
+                ui.label(label(&summary, 11.5, TEXT));
+            });
+        });
+        ui.add_space(14.0);
+        ui.label(heading("VICTORIA", 78.0));
+        ui.add_space(4.0);
+        ui.allocate_ui(Vec2::new(480.0, 0.0), |ui| {
+            ui.label(
+                RichText::new(t(
+                    "Your own copy of the Xbox Series build of GTA VI, on your PC: tuned for RTX 20-series cards, \
+                     with XeSS frame generation, the Victoria Debug Menu and a full shader precompile. Unofficial; \
+                     nothing goes online.",
+                ))
+                .size(13.0)
+                .color(MUTED),
+            );
+        });
+        ui.add_space(24.0);
+        ui.horizontal(|ui| {
+            let running = self.job.is_some();
+            if running {
+                if pill(ui, Some(Icon::Stop), &t("Stop"), Tone::Danger, 48.0).clicked() {
+                    self.pending = Some(Pending::stop());
+                }
+            } else if pill(ui, Some(Icon::Play), &t("Play"), Tone::Accent, 48.0).clicked() {
+                self.start_play(false);
+            }
+            ui.add_space(4.0);
+            if pill(ui, Some(Icon::Gear), &t("Configure"), Tone::Glass, 48.0).clicked() {
+                self.page = Page::Settings;
+            }
+        });
+        if !settings::game_exe_present(&self.settings.game_dir) {
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(t("Where is your game? Choose the folder with the game's executable.")).size(12.0).color(WARN));
+                if ui.button(t("Choose game folder")).clicked() {
+                    if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                        self.settings.game_dir = dir.display().to_string();
+                        self.game_check = check_game(&self.settings.game_dir);
+                        let _ = self.settings.save();
+                    }
+                }
+            });
+        } else if !self.card.nvidia && self.card.known {
+            ui.add_space(14.0);
+            ui.label(RichText::new(t("DLSS and Smooth Motion need an NVIDIA RTX card")).size(12.0).color(WARN));
+        }
+    }
+
+    /// Settings' first card: what PLAY passes to scripts/play-d3d12.ps1, editable before pressing it.
+    fn launch_options(&mut self, ui: &mut egui::Ui) {
         let run = cards::for_card(&self.settings, &self.card);
         let options = commands::switch_args(&run);
-        card(ui, "This start", "What PLAY passes to scripts/play-d3d12.ps1", |ui| {
+        card(ui, "Launch options", "What PLAY passes to scripts/play-d3d12.ps1", |ui| {
             // The launch arguments, editable up to PLAY: the box follows the settings until
             // the user types in it, and a reset hands the lead back to the settings.
             if !self.args_edited {
@@ -651,68 +805,12 @@ impl VictoriaApp {
                         .color(WARN),
                 );
             }
-            if !settings::game_exe_present(&self.settings.game_dir) {
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Where is your game? Choose the folder with the game's executable.")
-                            .size(11.0)
-                            .color(WARN),
-                    );
-                    if ui.button("Choose game folder").clicked() {
-                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                            self.settings.game_dir = dir.display().to_string();
-                            self.game_check = check_game(&self.settings.game_dir);
-                        }
-                    }
-                });
-            }
-        });
-
-        ui.add_space(10.0);
-        card(ui, "Output", "What the runtime and the scripts say", |ui| {
-            egui::Frame::default()
-                .fill(FIELD)
-                .stroke(egui::Stroke::new(1.0, LINE))
-                .corner_radius(10)
-                .inner_margin(egui::Margin::same(10))
-                .show(ui, |ui| {
-                    egui::ScrollArea::vertical()
-                        .max_height(230.0)
-                        .auto_shrink([false, false])
-                        .stick_to_bottom(true)
-                        .show(ui, |ui| {
-                            if self.log.is_empty() {
-                                ui.label(
-                                    RichText::new("Nothing yet. Press PLAY.")
-                                        .size(11.0)
-                                        .color(FAINT),
-                                );
-                            }
-                            for line in &self.log {
-                                ui.label(RichText::new(line).monospace().size(11.0).color(TEXT));
-                            }
-                        });
-                });
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                if ui.button("Open the logs folder").clicked() {
-                    self.open_folder(settings::logs_dir());
-                }
-                if ui.button("Clear output").clicked() {
-                    self.log.clear();
-                }
-            });
         });
     }
 
     fn page_settings(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Settings").size(20.0).strong());
-        ui.label(
-            RichText::new("Changes apply at the next PLAY; hover any option for what it does")
-                .size(11.0)
-                .color(MUTED),
-        );
+        self.page_head(ui, "Settings", "Changes apply at the next PLAY; hover any option for what it does");
+        self.launch_options(ui);
         ui.add_space(12.0);
 
         card(ui, "Game folders", "Where your copy, its data and the mods are", |ui| {
@@ -999,13 +1097,7 @@ impl VictoriaApp {
     }
 
     fn page_controls(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Controls").size(20.0).strong());
-        ui.label(
-            RichText::new("Your own gamepad and keyboard binds, passed as LEONIDA_KBM_BINDS")
-                .size(11.0)
-                .color(MUTED),
-        );
-        ui.add_space(12.0);
+        self.page_head(ui, "Controls", "Your own gamepad and keyboard binds, passed as LEONIDA_KBM_BINDS");
         card(ui, "Binds", "One entry per line or separated by ; — Action=Key, e.g. Cross=Space", |ui| {
             ui.add(
                 egui::TextEdit::multiline(&mut self.settings.kbm_binds)
@@ -1039,67 +1131,63 @@ impl VictoriaApp {
     }
 
     fn page_mods(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Mods").size(20.0).strong());
-        ui.label(
-            RichText::new("The mods in your mods folder; a switch turns one on or off")
-                .size(11.0)
-                .color(MUTED),
-        );
-        ui.add_space(12.0);
-        card(ui, "Installed mods", "mods/*/mod.json", |ui| {
-            ui.horizontal(|ui| {
-                if ui.button("Refresh").clicked() {
-                    self.refresh_mods();
-                }
-                if ui.button("Open mods folder").clicked() {
-                    self.open_folder(settings::mods_dir_of(&self.settings, &self.repo));
-                }
-            });
-            ui.add_space(8.0);
-            if self.mods.is_empty() {
-                ui.label(RichText::new("No mods with a mod.json in this folder.").size(11.0).color(FAINT));
+        self.page_head(ui, "Mods", "The mods in your mods folder; a switch turns one on or off");
+        ui.horizontal(|ui| {
+            if pill(ui, Some(Icon::Check), &t("Refresh"), Tone::Glass, 34.0).clicked() {
+                self.refresh_mods();
             }
-            let mut toggle: Option<(usize, bool)> = None;
-            for (index, row) in self.mods.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    let mut enabled = row.enabled;
-                    if ui.checkbox(&mut enabled, "").changed() {
-                        toggle = Some((index, enabled));
-                    }
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new(&row.name).size(13.0).color(TEXT));
-                        ui.label(
-                            RichText::new(format!("{} · {} swap(s)", row.folder, row.swaps))
-                                .size(10.5)
-                                .color(MUTED),
-                        );
-                    });
-                });
-            }
-            if let Some((index, enabled)) = toggle {
-                let path = self.mods[index].path.clone();
-                match mods::set_enabled(&path, enabled) {
-                    Ok(()) => self.refresh_mods(),
-                    Err(why) => self.flash(why),
-                }
-            }
-            if !self.mod_errors.is_empty() {
-                ui.add_space(8.0);
-                for error in &self.mod_errors {
-                    ui.label(RichText::new(error).size(10.5).color(DANGER));
-                }
+            if pill(ui, Some(Icon::Folder), &t("Open mods folder"), Tone::Glass, 34.0).clicked() {
+                self.open_folder(settings::mods_dir_of(&self.settings, &self.repo));
             }
         });
+        ui.add_space(14.0);
+        if self.mods.is_empty() {
+            ui.label(RichText::new(t("No mods with a mod.json in this folder.")).size(12.0).color(FAINT));
+        }
+        let mut toggle: Option<(usize, bool)> = None;
+        grid(ui, self.mods.len(), |ui, index| {
+            let row = &self.mods[index];
+            tile(ui, ("mod", index), |ui| {
+                ui.horizontal(|ui| {
+                    let (dot, _) = ui.allocate_exact_size(Vec2::splat(20.0), egui::Sense::hover());
+                    widgets::draw_icon(ui.painter(), Icon::Grid, dot.center(), 16.0, if row.enabled { VIOLET } else { FAINT });
+                    ui.label(heading(&row.name.to_uppercase(), 17.0));
+                });
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    widgets::tag(ui, &row.folder);
+                    widgets::tag(ui, &format!("{} {}", row.swaps, t("swaps")));
+                });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let (text, colour) = if row.enabled { (t("On"), OK) } else { (t("Off"), FAINT) };
+                    ui.label(label(&text, 12.0, colour));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let mut enabled = row.enabled;
+                        if ui.add(toggle_switch(&mut enabled)).changed() {
+                            toggle = Some((index, enabled));
+                        }
+                    });
+                });
+            });
+        });
+        if let Some((index, enabled)) = toggle {
+            let path = self.mods[index].path.clone();
+            match mods::set_enabled(&path, enabled) {
+                Ok(()) => self.refresh_mods(),
+                Err(why) => self.flash(why),
+            }
+        }
+        if !self.mod_errors.is_empty() {
+            ui.add_space(8.0);
+            for error in &self.mod_errors {
+                ui.label(RichText::new(error).size(10.5).color(DANGER));
+            }
+        }
     }
 
     fn page_saves(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Saves").size(20.0).strong());
-        ui.label(
-            RichText::new("Back up and restore the runtime's save containers")
-                .size(11.0)
-                .color(MUTED),
-        );
-        ui.add_space(12.0);
+        self.page_head(ui, "Saves", "Back up and restore the runtime's save containers");
         card(ui, "Your saves", "Close the game before restoring", |ui| {
             ui.horizontal(|ui| {
                 if ui.button("Back up all saves").clicked() {
@@ -1195,36 +1283,45 @@ impl VictoriaApp {
     }
 
     fn page_tools(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Tools").size(20.0).strong());
-        ui.label(
-            RichText::new("Victoria's own scripts, run in the Output panel")
-                .size(11.0)
-                .color(MUTED),
-        );
-        ui.add_space(12.0);
-        card(ui, "Maintenance", "Long jobs keep running while the window is open", |ui| {
-            let items: [(&'static str, &str, &str, bool); 11] = [
-                ("update", "Update Victoria", "git pull, then a rebuild if the runtime changed", true),
-                ("get_dlss", "Fetch NVIDIA DLSS files", "Downloads about 70 MB from NVIDIA's GitHub, once", true),
-                ("get_fidelityfx", "Fetch AMD FidelityFX files", "Downloads about 29 MB from AMD's GitHub, once (FSR 3)", true),
-                ("build", "Rebuild the runtime", "d3d12\\scripts\\build-nvidia.ps1 (a few minutes)", true),
-                ("precompile_all", "Precompile everything", "Every pipeline the game has made, without starting it (an hour or more the first time)", true),
-                ("optiscaler_on", "XeSS frame generation on", "OptiScaler for RTX 20 and 30 cards (fetched from its GitHub release once)", true),
-                ("optiscaler_off", "XeSS frame generation off", "Removes OptiScaler from the game's folder", true),
-                ("gpu_timeout", "Fix GPU timeouts", "Raises Windows' GPU timeout to 10 s (administrator, then restart)", true),
-                ("clear_cache", "Clear shader cache", "Deletes the shaders and pipelines made so far; your saves stay", true),
-                ("", "Open the logs folder", "The files -Log and the diagnostic mode write", false),
-                ("", "Open the screenshots folder", "The F4 menu's screenshots, else the F9 captures", false),
-            ];
-            for (name, title, note, confirm) in items {
+        self.page_head(ui, "Tools", "Victoria's own scripts; what they say shows in Home's output");
+        let items: [(&'static str, &str, &str, bool, Icon); 11] = [
+            ("update", "Update Victoria", "git pull, then a rebuild if the runtime changed", true, Icon::Check),
+            ("get_dlss", "Fetch NVIDIA DLSS files", "Downloads about 70 MB from NVIDIA's GitHub, once", true, Icon::Card),
+            ("get_fidelityfx", "Fetch AMD FidelityFX files", "Downloads about 29 MB from AMD's GitHub, once (FSR 3)", true, Icon::Card),
+            ("build", "Rebuild the runtime", "d3d12\\scripts\\build-nvidia.ps1 (a few minutes)", true, Icon::Wrench),
+            ("precompile_all", "Precompile everything", "Every pipeline the game has made, without starting it (an hour or more the first time)", true, Icon::Grid),
+            ("optiscaler_on", "XeSS frame generation on", "OptiScaler for RTX 20 and 30 cards (fetched from its GitHub release once)", true, Icon::Play),
+            ("optiscaler_off", "XeSS frame generation off", "Removes OptiScaler from the game's folder", true, Icon::Stop),
+            ("gpu_timeout", "Fix GPU timeouts", "Raises Windows' GPU timeout to 10 s (administrator, then restart)", true, Icon::Gear),
+            ("clear_cache", "Clear shader cache", "Deletes the shaders and pipelines made so far; your saves stay", true, Icon::Bug),
+            ("", "Open the logs folder", "The files -Log and the diagnostic mode write", false, Icon::Folder),
+            ("", "Open the screenshots folder", "The F4 menu's screenshots, else the F9 captures", false, Icon::Folder),
+        ];
+        let mut clicked: Option<usize> = None;
+        grid(ui, items.len(), |ui, i| {
+            let (_, title, note, confirm, icon) = items[i];
+            tile(ui, ("tool", i), |ui| {
                 ui.horizontal(|ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new(title).size(12.5))
-                                .min_size(egui::vec2(230.0, 30.0)),
-                        )
-                        .clicked()
-                    {
+                    let (spot, _) = ui.allocate_exact_size(Vec2::splat(20.0), egui::Sense::hover());
+                    widgets::draw_icon(ui.painter(), icon, spot.center(), 16.0, VIOLET);
+                    ui.label(heading(&t(title).to_uppercase(), 15.0));
+                });
+                ui.add_space(2.0);
+                ui.label(RichText::new(t(note)).size(11.0).color(MUTED));
+                ui.add_space(8.0);
+                // One row high: a right-to-left layout on its own would take the column's whole height.
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (text, icon) = if confirm { (t("Run"), Icon::Play) } else { (t("Open"), Icon::Folder) };
+                        if pill(ui, Some(icon), &text, Tone::Glass, 32.0).clicked() {
+                            clicked = Some(i);
+                        }
+                    });
+                });
+            });
+        });
+        if let Some(i) = clicked {
+            let (name, title, note, confirm, _) = items[i];
                         if !confirm {
                             if title.starts_with("Open the logs") {
                                 self.open_folder(settings::logs_dir());
@@ -1261,37 +1358,20 @@ impl VictoriaApp {
                         } else {
                             self.pending = Some(Pending::new(title, note, "Run", Action::Tool(name)));
                         }
-                    }
-                    ui.label(RichText::new(note).size(10.5).color(MUTED));
-                });
-            }
-        });
-
-        ui.add_space(10.0);
-        card(ui, "Diagnostics", "For a bug report", |ui| {
-            ui.horizontal(|ui| {
-                if ui.button("Run in diagnostic mode").clicked() {
-                    self.pending = Some(Pending::diagnostic());
-                }
-                if ui.button("Copy my info").clicked() {
-                    self.copy_info(ui.ctx());
-                }
-            });
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(
-                    "Copy my info copies the Victoria commit, GPU and options for a bug report. Diagnostic mode starts with the log and crash tracing on, then opens the logs folder.",
-                )
-                .size(10.5)
-                .color(FAINT),
-            );
-        });
+        }
     }
 
     fn page_about(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("About").size(20.0).strong());
-        ui.add_space(10.0);
-        ui.label(RichText::new(ABOUT).size(12.0).color(TEXT));
+        self.page_head(ui, "About", "What Victoria is, and whose work it stands on");
+        if let Some(logo) = &self.logo {
+            let h = 64.0;
+            let w = h * logo.resolution_vec2().x / logo.resolution_vec2().y;
+            ui.add(egui::Image::new(egui::load::SizedTexture::new(logo.id(), egui::vec2(w, h))));
+            ui.add_space(10.0);
+        }
+        ui.allocate_ui(Vec2::new(ui.available_width().min(760.0), 0.0), |ui| {
+            ui.label(RichText::new(ABOUT).size(12.5).color(TEXT));
+        });
         ui.add_space(14.0);
         for line in CREDITS.lines() {
             if line.trim().is_empty() {
@@ -1356,7 +1436,7 @@ impl eframe::App for VictoriaApp {
         self.frame += 1;
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("glass_frame"), self.frame));
 
-        // The cards of the previous frame: their glass is painted before this frame's content.
+        // The glass shapes of the previous frame: their glass is painted before this frame's content.
         let stored: Vec<(egui::Id, egui::Rect, f32, egui::Rect, u64)> = ctx
             .data(|d| d.get_temp(egui::Id::unique("glass_cards")).unwrap_or_default());
         self.glass = stored
@@ -1401,115 +1481,164 @@ impl eframe::App for VictoriaApp {
         }
 
         self.live.update(&ctx);
-        let screen = ctx.viewport_rect();
-        self.live.paint(&ctx, screen, &self.glass);
+        let window = ctx.viewport_rect();
+        let art = if self.page == Page::Play { self.art_home } else { self.art_pages };
+        // The layout, as the MISTY launcher's: the sidebar, then the page under a row of chips.
+        let side = Rect::from_min_max(window.min, Pos2::new(window.left() + SIDEBAR, window.bottom()));
+        self.live.paint(&ctx, window, WINDOW_RADIUS, art, side, &self.glass);
+        self.sidebar(root, side);
+        let content = Rect::from_min_max(Pos2::new(side.right() + 40.0, window.top()), Pos2::new(window.right() - 40.0, window.bottom()));
+        // The window moves by its top (it has no title bar of Windows' own); a double click maximises it.
+        let top = Rect::from_min_max(Pos2::new(side.right(), window.top()), Pos2::new(window.right() - 80.0, window.top() + 96.0));
+        let drag = root.interact(top, egui::Id::unique("window drag"), egui::Sense::click_and_drag());
+        if drag.drag_started() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        if drag.double_clicked() {
+            let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+        }
+        self.top_row(root, Rect::from_min_max(Pos2::new(content.left(), window.top() + 40.0), Pos2::new(content.right(), window.top() + 92.0)));
 
-        self.top_bar(root);
-        self.bottom_bar(root);
-
-        egui::CentralPanel::default_margins()
-            .frame(
-                egui::Frame::default()
-                    .fill(Color32::TRANSPARENT)
-                    .inner_margin(egui::Margin::symmetric(22, 18)),
-            )
-            .show(root, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        match self.page {
-                            Page::Play => self.page_play(ui),
-                            Page::Settings => self.page_settings(ui),
-                            Page::Controls => self.page_controls(ui),
-                            Page::Mods => self.page_mods(ui),
-                            Page::Saves => self.page_saves(ui),
-                            Page::Tools => self.page_tools(ui),
-                            Page::About => self.page_about(ui),
-                        }
-                    });
+        let home = self.page == Page::Play;
+        let bottom = if home { window.bottom() - 96.0 } else { window.bottom() - 20.0 };
+        let page = Rect::from_min_max(Pos2::new(content.left(), window.top() + 108.0), Pos2::new(content.right(), bottom));
+        let mut ui = root.new_child(egui::UiBuilder::new().max_rect(page).layout(egui::Layout::top_down(egui::Align::Min)));
+        ui.set_clip_rect(page.expand2(Vec2::new(24.0, 0.0)));
+        if home {
+            self.page_play(&mut ui);
+            if self.show_output || (self.job.is_some() && !self.log.is_empty()) {
+                let drawer = Rect::from_min_max(Pos2::new(page.center().x + 40.0, page.top() + 30.0), Pos2::new(page.right(), page.bottom() - 8.0));
+                self.output_drawer(root, drawer);
+            }
+            let row = Rect::from_min_max(Pos2::new(content.left(), window.bottom() - 82.0), Pos2::new(content.right(), window.bottom() - 34.0));
+            self.home_bottom(root, row);
+        } else {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(&mut ui, |ui| {
+                ui.set_width(ui.available_width() - 8.0);
+                match self.page {
+                    Page::Settings => self.page_settings(ui),
+                    Page::Controls => self.page_controls(ui),
+                    Page::Mods => self.page_mods(ui),
+                    Page::Saves => self.page_saves(ui),
+                    Page::Tools => self.page_tools(ui),
+                    Page::About => self.page_about(ui),
+                    Page::Play => {}
+                }
+                ui.add_space(24.0);
             });
+        }
+
+        self.window_controls(root, window);
+        self.resize_edges(root, window);
+        // A thin rim round the window.
+        ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("window rim"))).rect_stroke(
+            window.shrink(0.5),
+            WINDOW_RADIUS,
+            egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22)),
+            egui::StrokeKind::Inside,
+        );
 
         self.show_pending(&ctx);
-        ctx.request_repaint_after(Duration::from_millis(33));
+        ctx.request_repaint_after(Duration::from_millis(if self.job.is_some() { 33 } else { 250 }));
+    }
+
+    /// The window is see-through where it is not drawn: its corners are round.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0]
     }
 }
 
-fn tab(ui: &mut egui::Ui, current: &mut Page, page: Page) {
-    let selected = *current == page;
-    let text = RichText::new(t(page.label()))
-        .size(12.5)
-        .strong()
-        .color(if selected { TEXT } else { MUTED });
-    let response = ui.add(egui::Button::new(text).frame(false));
-    if selected {
-        let rect = response.rect;
-        ui.painter().rect_filled(
-            egui::Rect::from_min_max(
-                egui::pos2(rect.left() + 3.0, rect.bottom() - 1.0),
-                egui::pos2(rect.right() - 3.0, rect.bottom() + 1.0),
-            ),
-            1,
-            VIOLET,
-        );
-    }
-    if response.clicked() {
-        *current = page;
-    }
-}
-
+/// A card: a glass slab with a heading in the heavy face, a line under it, and `add` inside.
 fn card<R>(ui: &mut egui::Ui, title: &str, subtitle: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    let response = egui::Frame::default()
-        .fill(Color32::TRANSPARENT)
-        .stroke(egui::Stroke::NONE)
-        .corner_radius(16)
-        .inner_margin(egui::Margin::same(16))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new(t(title)).size(15.0).strong().color(TEXT));
-            if !subtitle.is_empty() {
-                ui.label(RichText::new(t(subtitle)).size(10.5).color(MUTED));
-            }
-            ui.add_space(10.0);
-            add(ui)
-        });
-    remember_glass(ui, title, response.response.rect, 16.0);
+    let response = egui::Frame::default().inner_margin(egui::Margin::same(20)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(heading(&t(title).to_uppercase(), 17.0));
+        if !subtitle.is_empty() {
+            ui.label(RichText::new(t(subtitle)).size(11.0).color(MUTED));
+        }
+        ui.add_space(12.0);
+        add(ui)
+    });
+    remember_glass(ui, ui.scope_id().with(("card", title)), response.response.rect, 16.0);
+    ui.add_space(4.0);
     response.inner
 }
 
-/// Keeps this frame's card rectangle for the next frame's glass pass.
-fn remember_glass(ui: &egui::Ui, title: &str, rect: egui::Rect, radius: f32) {
-    let ctx = ui.ctx();
-    let frame = ctx
-        .data(|d| d.get_temp::<u64>(egui::Id::unique("glass_frame")).unwrap_or(0));
-    let key = ui.scope_id().with(("glass", title));
-    let clip = ui.clip_rect();
-    ctx.data_mut(|d| {
-        let mut cards: Vec<(egui::Id, egui::Rect, f32, egui::Rect, u64)> = d
-            .get_temp(egui::Id::unique("glass_cards"))
-            .unwrap_or_default();
-        cards.retain(|(id, _, _, _, _)| *id != key);
-        cards.push((key, rect, radius, clip, frame));
-        d.insert_temp(egui::Id::unique("glass_cards"), cards);
+/// `count` items in three columns (two when narrow), as the MISTY launcher's server list: `add` draws item `i`.
+fn grid(ui: &mut egui::Ui, count: usize, mut add: impl FnMut(&mut egui::Ui, usize)) {
+    let columns = if ui.available_width() > 720.0 { 3 } else { 2 };
+    ui.columns(columns, |cols| {
+        for i in 0..count {
+            add(&mut cols[i % columns], i);
+        }
     });
 }
 
+/// One tile of a [`grid`]: a glass slab as tall as what it holds.
+fn tile(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug, add: impl FnOnce(&mut egui::Ui)) {
+    let response = egui::Frame::default().inner_margin(egui::Margin::same(16)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        add(ui);
+    });
+    remember_glass(ui, ui.scope_id().with(key), response.response.rect, 14.0);
+    ui.add_space(6.0);
+}
+
+/// An on/off switch: a pill with a knob, violet when on.
+fn toggle_switch(on: &mut bool) -> impl egui::Widget + '_ {
+    move |ui: &mut egui::Ui| {
+        let size = Vec2::new(40.0, 22.0);
+        let (rect, mut response) = ui.allocate_exact_size(size, egui::Sense::click());
+        if response.clicked() {
+            *on = !*on;
+            response.mark_changed();
+        }
+        let t = ui.ctx().animate_bool_responsive(response.id, *on);
+        let fill = if *on { VIOLET_DEEP } else { Color32::from_rgba_unmultiplied(255, 255, 255, 30) };
+        ui.painter().rect_filled(rect, size.y / 2.0, fill);
+        let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, t);
+        ui.painter().circle_filled(Pos2::new(x, rect.center().y), 8.0, Color32::WHITE);
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    }
+}
+
+/// What this start will be, for Home's pill: the console, the upscaling, frame generation, ray tracing.
+fn start_summary(run: &Settings) -> String {
+    let mut parts = vec![if run.series_s { "Series S" } else { "Series X" }.to_string()];
+    if run.dlss {
+        parts.push(if run.dlss_mode.is_empty() { "DLSS".into() } else { format!("DLSS {}", run.dlss_mode) });
+    }
+    if run.fsr_frame_gen {
+        parts.push("FSR 3 frame gen".into());
+    } else if !run.no_frame_gen && run.frame_gen > 1 {
+        parts.push(format!("Frame gen {}x", run.frame_gen));
+    }
+    if run.hardware_rt {
+        parts.push("Ray tracing (hardware)".into());
+    } else if run.ray_tracing {
+        parts.push("Ray tracing".into());
+    }
+    parts.join(" · ").to_uppercase()
+}
+
+/// A setting: its name and what it does in a column of fixed width, so that every row's control starts at the
+/// same place, then the control.
 fn row(ui: &mut egui::Ui, label: &str, hint: &str, add: impl FnOnce(&mut egui::Ui)) {
+    const NAMES: f32 = 340.0;
     ui.push_id(label, |ui| {
-        egui::Grid::new("row")
-            .num_columns(2)
-            .spacing([24.0, 8.0])
-            .show(ui, |ui| {
-                ui.vertical(|ui| {
-                    ui.set_max_width(360.0);
-                    ui.label(RichText::new(t(label)).size(12.5).color(TEXT));
-                    if !hint.is_empty() {
-                        ui.label(RichText::new(t(hint)).size(10.5).color(MUTED));
-                    }
-                });
-                add(ui);
-                ui.end_row();
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(Vec2::new(NAMES, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.set_width(NAMES);
+                ui.label(widgets::label(&t(label), 13.0, TEXT));
+                if !hint.is_empty() {
+                    ui.label(RichText::new(t(hint)).size(10.5).color(MUTED));
+                }
             });
+            ui.add_space(16.0);
+            add(ui);
+        });
+        ui.add_space(6.0);
     });
 }
 

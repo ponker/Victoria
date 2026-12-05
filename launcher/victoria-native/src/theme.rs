@@ -1,43 +1,55 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Victoria's palette and type, the same colours `tools/leonida_launcher.py` draws with.
+//! Victoria's palette and type. The look follows Georgy S.'s "MISTY" launcher (Behance, 2025): near-black
+//! charcoal, one violet accent, white headings in a heavy geometric face, muted grey text.
 
 use eframe::egui::{self, Color32, Stroke};
 use std::path::Path;
 use std::sync::Arc;
 
-pub const BG: Color32 = Color32::from_rgb(0x17, 0x0b, 0x2d);
-pub const PANEL: Color32 = Color32::from_rgb(0x20, 0x0f, 0x39);
-pub const PANEL2: Color32 = Color32::from_rgb(0x27, 0x14, 0x43);
-pub const RAISED: Color32 = Color32::from_rgb(0x34, 0x1f, 0x51);
-pub const LINE: Color32 = Color32::from_rgb(0x35, 0x1f, 0x51);
-pub const EDGE: Color32 = Color32::from_rgb(0x53, 0x38, 0x75);
-pub const TEXT: Color32 = Color32::from_rgb(0xf7, 0xf0, 0xff);
-pub const MUTED: Color32 = Color32::from_rgb(0xb4, 0xa6, 0xc9);
-pub const FAINT: Color32 = Color32::from_rgb(0x87, 0x78, 0xa1);
-pub const VIOLET: Color32 = Color32::from_rgb(0x9b, 0x7b, 0xff);
-pub const VIOLET_DEEP: Color32 = Color32::from_rgb(0x7c, 0x3a, 0xed);
+pub const BG: Color32 = Color32::from_rgb(0x11, 0x10, 0x16);
+pub const PANEL: Color32 = Color32::from_rgb(0x18, 0x17, 0x1e);
+pub const PANEL2: Color32 = Color32::from_rgb(0x1f, 0x1d, 0x26);
+pub const RAISED: Color32 = Color32::from_rgb(0x2a, 0x28, 0x33);
+pub const LINE: Color32 = Color32::from_rgb(0x2b, 0x29, 0x35);
+pub const EDGE: Color32 = Color32::from_rgb(0x3d, 0x3a, 0x4a);
+pub const TEXT: Color32 = Color32::from_rgb(0xf4, 0xf2, 0xfa);
+pub const MUTED: Color32 = Color32::from_rgb(0xa3, 0x9f, 0xb2);
+pub const FAINT: Color32 = Color32::from_rgb(0x6f, 0x6b, 0x7e);
+pub const VIOLET: Color32 = Color32::from_rgb(0x8b, 0x6d, 0xff);
+pub const VIOLET_DEEP: Color32 = Color32::from_rgb(0x6c, 0x4f, 0xe6);
 pub const PINK: Color32 = Color32::from_rgb(0xff, 0x57, 0xb8);
 pub const OK: Color32 = Color32::from_rgb(0x4c, 0xc3, 0x8a);
-pub const WARN: Color32 = Color32::from_rgb(0xd9, 0xa4, 0x41);
+pub const WARN: Color32 = Color32::from_rgb(0xe0, 0xa9, 0x48);
 pub const DANGER: Color32 = Color32::from_rgb(0xec, 0x5a, 0x5f);
-pub const FIELD: Color32 = Color32::from_rgb(0x11, 0x07, 0x22);
+pub const FIELD: Color32 = Color32::from_rgb(0x0d, 0x0c, 0x11);
+
+/// The heavy face of headings (Inter Tight ExtraBold) and the semibold one of pills and labels
+/// (Inter Tight SemiBold); both fall back to the proportional faces when their files are missing.
+pub fn heavy() -> egui::FontFamily {
+    egui::FontFamily::Name("heavy".into())
+}
+
+pub fn semi() -> egui::FontFamily {
+    egui::FontFamily::Name("semi".into())
+}
 
 pub fn apply(ctx: &egui::Context) {
     let mut style = (*ctx.global_style()).clone();
     let mut v = egui::Visuals::dark();
-    v.panel_fill = BG;
+    v.panel_fill = Color32::TRANSPARENT;
     v.window_fill = PANEL;
     v.extreme_bg_color = FIELD;
     v.faint_bg_color = PANEL2;
     v.override_text_color = Some(TEXT);
-    v.hyperlink_color = PINK;
-    v.window_stroke = Stroke::new(1.0, LINE);
-    v.window_corner_radius = 12.into();
-    v.menu_corner_radius = 8.into();
+    v.hyperlink_color = VIOLET;
+    v.window_stroke = Stroke::new(1.0, EDGE);
+    v.window_corner_radius = 16.into();
+    v.menu_corner_radius = 12.into();
     v.selection.bg_fill = VIOLET_DEEP;
-    v.selection.stroke = Stroke::new(1.0, PINK);
+    v.selection.stroke = Stroke::new(1.0, VIOLET);
 
+    // Controls: dark fields with a faint rim, violet when pressed or checked, round like the pills.
     v.widgets.noninteractive.bg_fill = PANEL;
     v.widgets.noninteractive.weak_bg_fill = PANEL;
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
@@ -45,22 +57,22 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.noninteractive.corner_radius = 10.into();
 
     v.widgets.inactive.bg_fill = PANEL2;
-    v.widgets.inactive.weak_bg_fill = PANEL2;
-    v.widgets.inactive.bg_stroke = Stroke::new(1.0, LINE);
+    v.widgets.inactive.weak_bg_fill = Color32::from_rgba_unmultiplied(255, 255, 255, 10);
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22));
     v.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
-    v.widgets.inactive.corner_radius = 10.into();
+    v.widgets.inactive.corner_radius = 12.into();
 
     v.widgets.hovered.bg_fill = RAISED;
-    v.widgets.hovered.weak_bg_fill = RAISED;
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0, EDGE);
+    v.widgets.hovered.weak_bg_fill = Color32::from_rgba_unmultiplied(255, 255, 255, 22);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 46));
     v.widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT);
-    v.widgets.hovered.corner_radius = 10.into();
+    v.widgets.hovered.corner_radius = 12.into();
 
     v.widgets.active.bg_fill = VIOLET_DEEP;
     v.widgets.active.weak_bg_fill = VIOLET_DEEP;
-    v.widgets.active.bg_stroke = Stroke::new(1.0, PINK);
+    v.widgets.active.bg_stroke = Stroke::new(1.0, VIOLET);
     v.widgets.active.fg_stroke = Stroke::new(1.0, Color32::WHITE);
-    v.widgets.active.corner_radius = 10.into();
+    v.widgets.active.corner_radius = 12.into();
 
     v.widgets.open.bg_fill = RAISED;
     v.widgets.open.weak_bg_fill = RAISED;
@@ -68,22 +80,25 @@ pub fn apply(ctx: &egui::Context) {
 
     style.visuals = v;
     style.spacing.item_spacing = egui::vec2(10.0, 8.0);
-    style.spacing.button_padding = egui::vec2(12.0, 6.0);
-    style.spacing.interact_size.y = 26.0;
+    style.spacing.button_padding = egui::vec2(14.0, 7.0);
+    style.spacing.interact_size.y = 28.0;
     ctx.set_style_of(egui::Theme::Dark, style.clone());
     ctx.set_style_of(egui::Theme::Light, style);
     ctx.set_theme(egui::Theme::Dark);
 }
 
-/// Inter Tight, Inter and JetBrains Mono from `launcher/fonts`, when the repository is beside us.
+/// Inter Tight (and its ExtraBold and SemiBold cuts), Inter and JetBrains Mono from `launcher/fonts`, when
+/// the repository is beside us. The `heavy` and `semi` families always exist: without their files they are
+/// the proportional faces.
 pub fn install_fonts(ctx: &egui::Context, repo: &Path) {
     let mut fonts = egui::FontDefinitions::default();
     let wanted = [
         ("inter_tight", "InterTight.ttf", egui::FontFamily::Proportional),
         ("inter", "Inter.ttf", egui::FontFamily::Proportional),
         ("jetbrains", "JetBrainsMono.ttf", egui::FontFamily::Monospace),
+        ("inter_tight_heavy", "InterTight-ExtraBold.ttf", heavy()),
+        ("inter_tight_semi", "InterTight-SemiBold.ttf", semi()),
     ];
-    let mut loaded = false;
     for (name, file, family) in wanted {
         let path = repo.join("launcher").join("fonts").join(file);
         let Ok(bytes) = std::fs::read(&path) else {
@@ -96,17 +111,29 @@ pub fn install_fonts(ctx: &egui::Context, repo: &Path) {
         if !list.iter().any(|f| f == name) {
             list.insert(0, name.to_owned());
         }
-        loaded = true;
     }
-    if loaded {
-        ctx.set_fonts(fonts);
+    // The named faces fall back to the proportional ones (and their symbols and emoji).
+    let proportional = fonts.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
+    for family in [heavy(), semi()] {
+        let list = fonts.families.entry(family).or_default();
+        for name in &proportional {
+            if !list.contains(name) {
+                list.push(name.clone());
+            }
+        }
     }
+    ctx.set_fonts(fonts);
+}
+
+/// An image file as egui pixels (the background, and its frosted copy for the glass).
+pub fn load_image(path: &Path) -> Option<egui::ColorImage> {
+    let image = image::open(path).ok()?.to_rgba8();
+    let size = [image.width() as usize, image.height() as usize];
+    Some(egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw()))
 }
 
 pub fn load_texture(ctx: &egui::Context, path: &Path, name: &str) -> Option<egui::TextureHandle> {
-    let image = image::open(path).ok()?.to_rgba8();
-    let size = [image.width() as usize, image.height() as usize];
-    let pixels = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+    let pixels = load_image(path)?;
     Some(ctx.load_texture(name, pixels, egui::TextureOptions::LINEAR))
 }
 
