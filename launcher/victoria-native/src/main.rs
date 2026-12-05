@@ -44,7 +44,7 @@ fn repo_root() -> PathBuf {
 
 fn main() -> eframe::Result {
     let repo = repo_root();
-    let icon = theme::window_icon(&repo.join("launcher").join("victoria.ico"));
+    let icon = theme::window_icon(&repo.join("launcher").join("victoria-app.ico"));
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_title("Victoria")
         .with_inner_size([1180.0, 760.0])

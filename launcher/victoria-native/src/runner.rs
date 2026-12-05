@@ -25,6 +25,9 @@ pub struct Job {
     pub exit: Option<i32>,
     child: Child,
     rx: Receiver<String>,
+    /// PLAY's job object: the game's whole process tree belongs to the launcher and ends with it.
+    #[cfg(windows)]
+    _tree: Option<tree::Tree>,
 }
 
 impl Job {
@@ -45,6 +48,10 @@ impl Job {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
         let mut child = cmd.spawn().map_err(|e| format!("Could not start: {e}"))?;
+        // shortcut: the child is put in the job just after it starts, not suspended; PowerShell takes far longer
+        // than that before it starts the game, so the game is always inside.
+        #[cfg(windows)]
+        let tree = (kind == Kind::Game).then(|| tree::Tree::hold(&child)).flatten();
         let (tx, rx) = channel();
         if let Some(out) = child.stdout.take() {
             let tx = tx.clone();
@@ -69,6 +76,8 @@ impl Job {
             exit: None,
             child,
             rx,
+            #[cfg(windows)]
+            _tree: tree,
         })
     }
 
@@ -117,5 +126,71 @@ impl Job {
         }
         let _ = self.child.wait();
         self.finished = true;
+    }
+}
+
+/// A Windows job object that kills what is in it when its last handle closes: the launcher's, when it exits or
+/// crashes. Whatever the child starts (PowerShell's `leonida.exe`, the game) is in it too.
+#[cfg(windows)]
+mod tree {
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Child;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+
+    pub struct Tree(HANDLE);
+
+    impl Tree {
+        /// `None` when Windows refuses; the game then runs as before, only not tied to the launcher.
+        pub fn hold(child: &Child) -> Option<Self> {
+            // SAFETY: plain Win32 calls on a new job handle we own and the child's live process handle.
+            unsafe {
+                let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if job.is_null() {
+                    return None;
+                }
+                let tree = Tree(job);
+                let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+                limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                let set = SetInformationJobObject(
+                    job,
+                    JobObjectExtendedLimitInformation,
+                    (&raw const limits).cast(),
+                    size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                );
+                (set != 0 && AssignProcessToJobObject(job, child.as_raw_handle() as HANDLE) != 0).then_some(tree)
+            }
+        }
+    }
+
+    impl Drop for Tree {
+        fn drop(&mut self) {
+            // SAFETY: our own handle, closed once.
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::tree::Tree;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    /// The launcher's handle closing (it exits or crashes) ends what PLAY started.
+    #[test]
+    fn closing_the_tree_ends_the_game() {
+        let mut child = Command::new("ping").args(["-n", "60", "127.0.0.1"]).spawn().unwrap();
+        let tree = Tree::hold(&child).expect("a job object");
+        assert!(child.try_wait().unwrap().is_none());
+        drop(tree);
+        let start = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            assert!(start.elapsed() < Duration::from_secs(5), "still running after the tree closed");
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 }
