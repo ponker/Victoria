@@ -14126,11 +14126,16 @@ impl Meter {
             let _ = std::thread::Builder::new()
                 .name("leonida-caption".into())
                 .spawn(|| {
+                    let mut iconed = 0;
                     loop {
                         let next = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take();
                         match next {
                             // SAFETY: a window handle and a NUL-terminated text.
                             Some((hwnd, text)) => unsafe {
+                                if hwnd != iconed {
+                                    iconed = hwnd;
+                                    set_victoria_icon(HWND(hwnd as *mut _));
+                                }
                                 let _ = SetWindowTextW(HWND(hwnd as *mut _), PCWSTR(text.as_ptr()));
                             },
                             None => std::thread::sleep(std::time::Duration::from_millis(100)),
@@ -14138,6 +14143,28 @@ impl Meter {
                     }
                 });
         });
+    }
+}
+
+/// Victoria: the game's window (the title's own class, `sgaWindowClass`, registered without an icon) takes the VI
+/// mark leonida.exe carries as its resource 1 (apps/leonida/build.rs), in its title bar and on the taskbar. Set on the
+/// class, which does not wait for the title's window thread as `WM_SETICON` would; nothing changes without the
+/// resource.
+///
+/// # Safety
+/// `hwnd` is a window handle (a stale one only makes the calls fail).
+unsafe fn set_victoria_icon(hwnd: HWND) {
+    // SAFETY: plain Win32 calls; the icons are shared resources of our own image, never freed.
+    unsafe {
+        let Ok(module) = GetModuleHandleW(None) else { return };
+        let load = |cx, cy| {
+            LoadImageW(Some(module.into()), PCWSTR(1 as *const u16), IMAGE_ICON, GetSystemMetrics(cx), GetSystemMetrics(cy), LR_SHARED)
+        };
+        for (index, size) in [(GCLP_HICON, (SM_CXICON, SM_CYICON)), (GCLP_HICONSM, (SM_CXSMICON, SM_CYSMICON))] {
+            if let Ok(icon) = load(size.0, size.1) {
+                SetClassLongPtrW(hwnd, index, icon.0 as isize);
+            }
+        }
     }
 }
 
