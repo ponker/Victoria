@@ -98,7 +98,13 @@ To package a release, install 7-Zip (`7z` on PATH) and pass the official archive
 
 <!-- coderabbit-ai-generated-section:v1:7eee96f16a7c69a300afc6418dee767176f06b45fc7e5d3ddd99b56ad4f12e63 -->
 
-Pass the owner-supplied trainer DLL with `--trainer`; the packager checks its pinned SHA-256 and includes it as `trainer/GTA6.dll`. The packager verifies each SHA-256 and preserves the runtime notices.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:f3455a61c8aba44cb0358e0ae26d79317737ebca03339b5b04f89e97ebf81497 -->
+
+Run `python -I scripts/patch-trainer-title.py ORIGINAL.dll BRANDED.dll` on the owner-supplied trainer, then pass `BRANDED.dll` with `--trainer`. The script verifies both DLL hashes; the packager checks the branded DLL and includes it as `trainer/GTA6.dll`. The packager verifies each SHA-256 and preserves the runtime notices.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 

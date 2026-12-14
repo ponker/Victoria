@@ -31,11 +31,11 @@ STREAMLINE_FILES = (
     "sl.interposer.dll", "sl.common.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll",
     "nvngx_dlssg.dll", "reflex.license.txt", "nvngx_dlss.license.txt",
 )
-TRAINER_SHA256 = "ced4d374f4fd12836da4ac405e29d82b0edbfe39fa3e96612b75d79a010da818"
+TRAINER_SHA256 = "f8d6e5313b51f577ada7dadef94f59106814c6af1a403249cf957092329e8dd5"
 
 
 def trainer_bytes(path):
-    """Read the owner-supplied trainer and reject any other binary."""
+    """Read the branded trainer and reject any other binary."""
     data = path.read_bytes()
     if hashlib.sha256(data).hexdigest() != TRAINER_SHA256:
         raise ValueError("Travers trainer does not match the pinned binary")
