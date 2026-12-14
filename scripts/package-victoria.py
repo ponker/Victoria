@@ -32,6 +32,13 @@ STREAMLINE_FILES = (
     "nvngx_dlssg.dll", "reflex.license.txt", "nvngx_dlss.license.txt",
 )
 TRAINER_SHA256 = "f8d6e5313b51f577ada7dadef94f59106814c6af1a403249cf957092329e8dd5"
+MENYOO_SHA256 = "a2649c67688e181ea2d4700861eaa9c79b769b9e8fbaccbb35b76dc171e8de70"
+MENYOO_FILES = (
+    "mods/MenyooDX12.dll", "MENYOO-LICENSE.txt",
+    "menyooStuff/Fonts/METROPOLIS-UNLICENSE.txt", "menyooStuff/Fonts/Metropolis-Black.otf",
+    "menyooStuff/languages/en-VI.json", "menyooStuff/menyooConfig.ini",
+    "relay/README.txt", "relay/menyoo-relay.exe",
+)
 
 
 def trainer_bytes(path):
@@ -59,6 +66,17 @@ def require_digest(path, expected, name):
     with path.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
             raise ValueError(f"{name} does not match Victoria's pinned release")
+
+
+def menyoo_files(source):
+    """Read only the confirmed mods-folder build and its theme dependencies."""
+    require_digest(source, MENYOO_SHA256, "Menyoo bundle")
+    with zipfile.ZipFile(source) as archive:
+        files = {name: archive.read(name) for name in MENYOO_FILES}
+    art = ROOT / "trainer/menyoo"
+    files["menyooStuff/Themes/Victoria.ini"] = (art / "Victoria.ini").read_bytes()
+    files["menyooStuff/Headers/Victoria.png"] = (art / "Victoria.png").read_bytes()
+    return files
 
 
 def extract_optiscaler(source, into):
@@ -106,7 +124,9 @@ def write_frame_tools(archive, optiscaler, streamline, dittosr):
             archive.writestr(f"Victoria/bin/dittosr/{name.removeprefix('DittoSR/')}", dittosr.read(name))
 
 
-def package(runtime, launcher, shaders, revision, runtime_revision, sdk, optiscaler, streamline, dittosr, trainer, output):
+def package(runtime, launcher, shaders, revision, runtime_revision, sdk, optiscaler, streamline, dittosr, trainer, output, *, menyoo=None):
+    if trainer is not None and menyoo is not None:
+        raise ValueError("Choose only one trainer")
     files = {
         "bin/larp.exe": runtime,
         "Victoria Launcher.exe": launcher,
@@ -124,11 +144,13 @@ def package(runtime, launcher, shaders, revision, runtime_revision, sdk, optisca
         "d3d12/scripts/get-optiscaler.ps1", "optiscaler/OptiScaler-LARP.ini",
         "optiscaler/README.txt", "optiscaler/Licenses/OptiScaler_LICENSE.txt",
         "optiscaler/Licenses/fakenvapi_LICENSE.txt", "larp/docs/frame-generation.md",
-        "trainer/README.txt", "larp/README.md", "larp/VICTORIA.md", "larp/docs/setup-and-quickstart.md",
+        "larp/README.md", "larp/VICTORIA.md", "larp/docs/setup-and-quickstart.md",
         "larp/crates/larp-gpu/d3d12ma/LICENSE.txt", "larp/crates/larp-gpu/d3d12ma/NOTICES.txt",
         "larp/crates/larp-gpu/src/nis/LICENSE.txt",
     ):
         files[relative] = ROOT / relative
+    if trainer is not None:
+        files["trainer/README.txt"] = ROOT / "trainer/README.txt"
     for binary in (runtime, launcher):
         with binary.open("rb") as stream:
             if stream.read(2) != b"MZ":
@@ -148,7 +170,8 @@ def package(runtime, launcher, shaders, revision, runtime_revision, sdk, optisca
              "larp/.cargo", "larp/rust-toolchain.toml", "launcher/victoria-app.ico", "launcher/victoria-taskbar.rs"],
             check=True,
         )
-    trainer = trainer_bytes(trainer)
+    trainer_data = trainer_bytes(trainer) if trainer is not None else None
+    menyoo_data = menyoo_files(menyoo) if menyoo is not None else {}
     agility = agility_files(sdk)
     require_digest(streamline, STREAMLINE_SHA256, "Streamline v2.14.16")
     require_digest(dittosr, DITTOSR_SHA256, "DittoSR v0.7.1")
@@ -167,7 +190,10 @@ def package(runtime, launcher, shaders, revision, runtime_revision, sdk, optisca
         with zipfile.ZipFile(output, "x", zipfile.ZIP_DEFLATED) as archive:
             for name, path in sorted(files.items()):
                 archive.write(path, f"Victoria/{name}")
-            archive.writestr("Victoria/trainer/GTA6.dll", trainer)
+            if trainer_data is not None:
+                archive.writestr("Victoria/trainer/GTA6.dll", trainer_data)
+            for name, data in menyoo_data.items():
+                archive.writestr(f"Victoria/bin/{name}", data)
             for name, data in agility.items():
                 archive.writestr(f"Victoria/bin/D3D12/{name}", data)
             write_frame_tools(archive, opti, sl, ditto)
@@ -176,9 +202,12 @@ def package(runtime, launcher, shaders, revision, runtime_revision, sdk, optisca
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("runtime", "launcher", "shaders", "agility-sdk", "optiscaler", "streamline", "dittosr", "trainer", "output"):
+    for name in ("runtime", "launcher", "shaders", "agility-sdk", "optiscaler", "streamline", "dittosr", "output"):
         parser.add_argument(f"--{name}", required=True, type=Path)
+    addons = parser.add_mutually_exclusive_group()
+    addons.add_argument("--trainer", type=Path, help="Legacy Travers trainer (optional)")
+    addons.add_argument("--menyoo", type=Path, help="Pinned Menyoo bundle (requires redistribution permission)")
     parser.add_argument("--revision", required=True)
     parser.add_argument("--runtime-revision", help="Earlier build commit with identical runtime inputs")
     args = parser.parse_args()
-    package(args.runtime, args.launcher, args.shaders, args.revision, args.runtime_revision or args.revision, args.agility_sdk, args.optiscaler, args.streamline, args.dittosr, args.trainer, args.output)
+    package(args.runtime, args.launcher, args.shaders, args.revision, args.runtime_revision or args.revision, args.agility_sdk, args.optiscaler, args.streamline, args.dittosr, args.trainer, args.output, menyoo=args.menyoo)

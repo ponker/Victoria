@@ -59,6 +59,10 @@ __pycache__/
 /game-folder.txt
 # Optional Travers trainer binaries and local configuration stay out of the source tree.
 /trainer/*
+!/trainer/menyoo/
+/trainer/menyoo/*
+!/trainer/menyoo/Victoria.ini
+!/trainer/menyoo/Victoria.png
 !/trainer/README.txt
 # OptiScaler: Victoria's settings and the licence texts; its binaries are fetched from its release (get-optiscaler.ps1).
 /optiscaler/*

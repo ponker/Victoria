@@ -783,7 +783,7 @@ impl VictoriaApp {
 
     fn page_mods(&mut self, ui: &mut egui::Ui) {
         self.page_head(ui, "Mods", "LARP can load compatible DLL and ASI mods from its mods folder.");
-        ui.label("Victoria attempts to load Travers’s trainer after the game starts. Safe Mode and LARP_NO_MODS disable it.");
+        ui.label("If Victoria’s Menyoo is installed, press F4 in game to open it. Safe Mode and LARP_NO_MODS disable mods.");
         if ui.button("Open mods folder").clicked() {
             if let Some(local) = std::env::var_os("LOCALAPPDATA") {
                 self.open_folder(PathBuf::from(local).join("larp").join("mods"));

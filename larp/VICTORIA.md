@@ -21,7 +21,13 @@ Victoria’s Launcher and Play scripts both use LARP. The release ZIP includes W
 
 <!-- coderabbit-ai-generated-section:v1:47c3559351f2bb9ce95a6ded54cafb3aaea8e19ad9e6faf68f02ee505639efaf -->
 
-Mandy’s settings and shader caches do not carry across. The launcher exposes the profiles for manual paired save and storage migration. The release attempts to load the original Travers trainer 12 seconds after the title starts, except in Safe Mode or with `LARP_NO_MODS=1`; LARP compatibility is unverified. <!-- coderabbit-ai-generated:v1 -->
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:9adb8761b51b827d4dc1115afd2f72044afce34354673766cdc5f539a38143fe -->
+
+Mandy’s settings and shader caches do not carry across. The launcher exposes the profiles for manual paired save and storage migration. The Menyoo package loads the add-on from `bin/mods` through LARP’s normal mod loader. Safe Mode and `LARP_NO_MODS=1` disable mod loading; see the [Victoria readme](../README.md) for packaging and installation.
+
+<!-- /coderabbit-ai-generated:v1 --> <!-- coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated-section:v1:fe9684263bf29604738830e89590cbd848d6d509b33f1c46d711cdf6c10a92bc -->
 

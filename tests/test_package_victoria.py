@@ -60,7 +60,7 @@ class PackageVictoria(unittest.TestCase):
             path.parent.mkdir(exist_ok=True, parents=True)
             path.write_bytes(name.encode())
 
-    def make_package(self, expected, streamline_digest=None):
+    def make_package(self, expected, streamline_digest=None, *, menyoo=None):
         if streamline_digest is None:
             streamline_digest = hashlib.sha256(self.streamline.read_bytes()).hexdigest()
         with mock.patch.object(package_victoria, 'AGILITY_SHA256', expected), \
@@ -69,7 +69,25 @@ class PackageVictoria(unittest.TestCase):
                 mock.patch.object(package_victoria, 'extract_optiscaler', self.unpack_optiscaler), \
                 mock.patch.object(package_victoria, 'TRAINER_SHA256', hashlib.sha256(b'MZ trainer').hexdigest()):
             package_victoria.package(self.runtime, self.launcher, self.shaders, 'a' * 40,
-                                     'a' * 40, self.sdk, self.root / 'opti.7z', self.streamline, self.dittosr, self.trainer, self.output)
+                                     'a' * 40, self.sdk, self.root / 'opti.7z', self.streamline, self.dittosr,
+                                     None if menyoo else self.trainer, self.output, menyoo=menyoo)
+
+    def test_menyoo_uses_mods_folder_and_original_banner(self):
+        source = self.root / 'menyoo.zip'
+        with zipfile.ZipFile(source, 'w') as archive:
+            for name in package_victoria.MENYOO_FILES:
+                archive.writestr(name, name.encode())
+            archive.writestr('dxgi.dll', b'duplicate proxy')
+            archive.writestr('menyooStuff/Headers/Victoria.png', b'experimental banner')
+        with mock.patch.object(package_victoria, 'MENYOO_SHA256', hashlib.sha256(source.read_bytes()).hexdigest()):
+            self.make_package(self.sdk_archive(), menyoo=source)
+        with zipfile.ZipFile(self.output) as archive:
+            self.assertEqual(archive.read('Victoria/bin/mods/MenyooDX12.dll'), b'mods/MenyooDX12.dll')
+            self.assertEqual(archive.read('Victoria/bin/menyooStuff/Headers/Victoria.png'),
+                             (ROOT / 'trainer/menyoo/Victoria.png').read_bytes())
+            self.assertIn(b'accent_G = 79', archive.read('Victoria/bin/menyooStuff/Themes/Victoria.ini'))
+            self.assertNotIn('Victoria/bin/dxgi.dll', archive.namelist())
+            self.assertNotIn('Victoria/trainer/GTA6.dll', archive.namelist())
 
     def test_release_includes_frame_generation_runtime(self):
         self.make_package(self.sdk_archive())

@@ -32,7 +32,13 @@ Extract the whole release ZIP, open **Launcher.bat**, and choose the folder cont
 
 <!-- coderabbit-ai-generated-section:v1:2c8167045346b2cb883072327b84b4d610f09a5caf750a60a158fda57bea89ce -->
 
-- The release attempts to load [Travers’s trainer](trainer/README.txt) automatically after the game starts. LARP compatibility is unverified; Safe Mode disables it.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:b718f563760132e0fc6822a55ccebea8909327f6c04a3779281d6fa61e9560e5 -->
+
+- Victoria's Menyoo preview uses the pink gradient and static Victoria banner. Press **F4** to open the menu. It loads from `bin/mods`; Safe Mode disables mods. Extract into a fresh folder to avoid loading an older trainer or DXGI proxy alongside Menyoo.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 
@@ -102,7 +108,13 @@ To package a release, install 7-Zip (`7z` on PATH) and pass the official archive
 
 <!-- coderabbit-ai-generated-section:v1:f3455a61c8aba44cb0358e0ae26d79317737ebca03339b5b04f89e97ebf81497 -->
 
-Run `python -I scripts/patch-trainer-title.py ORIGINAL.dll BRANDED.dll` on the owner-supplied trainer, then pass `BRANDED.dll` with `--trainer`. The script verifies both DLL hashes; the packager checks the branded DLL and includes it as `trainer/GTA6.dll`. The packager verifies each SHA-256 and preserves the runtime notices.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:4300dabd0a7b269a2902c38638d109cb90fd4d1878b21559b878906a93f00025 -->
+
+For a Menyoo build, pass the separately supplied, pinned Victoria Menyoo bundle with `--menyoo`. Its proprietary core requires the copyright holder’s written permission for redistribution. The packager puts the tested DLL in `bin/mods`, includes the upstream notices, and uses the Victoria theme and banner from this repository. Omit the option to build without a trainer. Older builds can still be reproduced with `--trainer` and the verified Travers DLL.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 
