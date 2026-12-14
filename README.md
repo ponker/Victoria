@@ -82,7 +82,39 @@ The runtime reads the list at launch, ignores spaces around IDs, and matches the
 
 <!-- /coderabbit-ai-generated:v1 -->
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:0f1642e340f7de5b12b78bf9c80a504205c67b86c4477513ab646fadf21b5971 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:65d7b18d329037437c1d1f0dd49d43bad5b9689f9a8cee6580a2404ec3433431 -->
+
+## Startup settings
+
+The launcher skips the intro video by default, using the same title argument as [Vodka](https://github.com/skuza-oss/vodka/blob/8ae22b02f19c15bf0da60a8f0d4fb076004e88f7/launcher/src-tauri/src/process/environment.rs#L475) and the LARP launch scripts. Clear **Skip the intro video** under **Settings → Pipeline preload** to keep it. The separate preparation run still uses its original arguments.
+
+On a 32 GB system where shader compilation fills RAM and Windows starts paging, try **Use 8 pipeline workers (32 GB RAM)**. This adapts [Vodka’s 32 GB worker limit](https://github.com/skuza-oss/vodka/blob/8ae22b02f19c15bf0da60a8f0d4fb076004e88f7/CHANGELOG.md#054--8-gb-vram-dlss-frame-gen-hotfix-32-gb-compile-ram-guard--pc-setup-pagefile-fix-no-shader-recompile). It requests exactly eight workers; use it only if Auto selects more than eight and fills RAM. Auto can be faster when RAM is available. An explicit `LARP_PRELOAD_THREADS` or `LARP_PRELOAD_CPU` value takes precedence over the checkbox.
+
+On repeat launches with a warm cache, try turning **Preload pipelines before play** off to avoid the separate preparation process. LARP still reads the same cache and compiles what it needs during startup. Compare launches with the same game folder, settings, and save; keep the cache intact. These settings do not change the cache format.
+
+```powershell
+.\Play-Victoria.cmd -SkipIntro -PipelineWorkers 8
+```
+
+To see where startup time went, open PowerShell in the Victoria folder after a run and use the newest Victoria play log:
+
+```powershell
+$log = Get-ChildItem "$env:LOCALAPPDATA\Victoria\Larp\logs\play-*.log" |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+if ($log) { .\bin\larp.exe startup-report --log $log.FullName }
+```
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 ## Build from source
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 

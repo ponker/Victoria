@@ -4,6 +4,8 @@ param(
     [switch]$SeriesS,
     [switch]$Diagnostic,
     [switch]$SkipPreload,
+    [switch]$SkipIntro,
+    [ValidateRange(0, 24)][int]$PipelineWorkers = 0,
     [switch]$NoDlss,
     [ValidateSet('', 'quality', 'balanced', 'performance', 'ultra')][string]$Dlss = '',
     [switch]$NoFrameGen,
@@ -61,6 +63,10 @@ foreach ($name in $More.Keys) {
     [Environment]::SetEnvironmentVariable($name, [string]$More[$name], 'Process')
 }
 
+# Respect an explicit environment override, including one set by -More.
+if ($PipelineWorkers -gt 0 -and -not $env:LARP_PRELOAD_THREADS -and -not $env:LARP_PRELOAD_CPU) {
+    $env:LARP_PRELOAD_THREADS = [string]$PipelineWorkers
+}
 $console = if ($SeriesS) { 'series-s' } else { 'series-x' }
 if ($Diagnostic) { $env:LARP_D3D12_DRED = '1' }
 $log = $null
@@ -78,11 +84,13 @@ function Convert-NativeLine {
         $line
     }
 }
-function Invoke-LarpRun {
+function Invoke-LarpRun([switch]$Playable) {
+    $launchArgs = @('run', $gameExe, '--execute', '--console', $console)
+    if ($Playable -and $SkipIntro) { $launchArgs += @('--', '-skipToIIS') }
     if ($log) {
-        & $runtime run $gameExe --execute --console $console 2>&1 | Convert-NativeLine | Tee-Object -FilePath $log -Append
+        & $runtime @launchArgs 2>&1 | Convert-NativeLine | Tee-Object -FilePath $log -Append
     } else {
-        & $runtime run $gameExe --execute --console $console 2>&1 | Convert-NativeLine
+        & $runtime @launchArgs 2>&1 | Convert-NativeLine
     }
     $script:runtimeExit = $LASTEXITCODE
 }
@@ -115,5 +123,6 @@ if ($doPreload) {
     }
 }
 Write-Output 'Starting game...'
-Invoke-LarpRun
+$preloadOnly = ([string]$env:LARP_PRELOAD).Trim() -match '^(?i:1|on|true|yes)$'
+Invoke-LarpRun -Playable:(-not $preloadOnly)
 exit $script:runtimeExit

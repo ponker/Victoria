@@ -737,6 +737,9 @@ impl VictoriaApp {
         });
         card(ui, "Pipeline preload", "Warm pipelines from earlier runs before starting play", |ui| {
             ui.checkbox(&mut self.settings.precompile, "Preload pipelines before play");
+            ui.checkbox(&mut self.settings.use_eight_pipeline_workers, "Use 8 pipeline workers (32 GB RAM)");
+            ui.label("Overrides automatic sizing. Try it if Auto uses more than 8 workers and fills RAM.");
+            ui.checkbox(&mut self.settings.skip_intro, "Skip the intro video");
         });
         card(ui, "Liquid glass", "Changes preview immediately. Select Save to keep them.", |ui| {
             let glass = &mut self.settings.glass;

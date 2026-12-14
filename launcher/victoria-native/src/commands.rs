@@ -634,6 +634,8 @@ pub fn larp_play_command(settings: &Settings, repo: &Path, diagnostic: bool) -> 
     ];
     if settings.series_s { args.push("-SeriesS".into()); }
     if !settings.precompile { args.push("-SkipPreload".into()); }
+    if settings.skip_intro { args.push("-SkipIntro".into()); }
+    if settings.use_eight_pipeline_workers { args.extend(["-PipelineWorkers".into(), "8".into()]); }
     if diagnostic { args.push("-Diagnostic".into()); }
     args
 }
@@ -668,7 +670,14 @@ mod larp_launcher_tests {
         let args = larp_play_command(&settings, repo, true);
         assert_eq!(args[5], repo.join("scripts").join("play-larp.ps1").to_string_lossy());
         assert_eq!(&args[6..8], &["-Game", game]);
-        assert_eq!(&args[10..], &["-SeriesS", "-Diagnostic"]);
+        assert_eq!(&args[10..], &["-SeriesS", "-SkipIntro", "-Diagnostic"]);
         assert!(!args.iter().any(|arg| arg.contains("leonida")));
+    }
+
+    #[test]
+    fn startup_preferences_can_keep_the_intro_and_limit_workers() {
+        let settings = Settings { skip_intro: false, use_eight_pipeline_workers: true, ..Default::default() };
+        let args = larp_play_command(&settings, Path::new("Victoria"), false);
+        assert_eq!(&args[10..], &["-PipelineWorkers", "8"]);
     }
 }

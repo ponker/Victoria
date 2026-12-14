@@ -119,6 +119,29 @@ class PlayLarp(unittest.TestCase):
         self.assertEqual(calls[1]["args"], calls[2]["args"])
         self.assertEqual(calls[2]["args"][-1], "series-s")
 
+    def test_skip_intro_only_reaches_the_playable_launch(self):
+        result = self.invoke("-SkipIntro")
+        self.assertEqual(result.returncode, 37, result.stdout + result.stderr)
+        _, prepare, play = self.recorded_calls()
+        self.assertEqual(play["args"], prepare["args"] + ["--", "-skipToIIS"])
+
+    def test_explicit_preload_only_run_keeps_original_title_arguments(self):
+        self.env["LARP_PRELOAD"] = " yEs "
+        result = self.invoke("-SkipIntro")
+        calls = self.recorded_calls()
+        self.assertEqual(len(calls), 1, result.stdout + result.stderr)
+        self.assertEqual(calls[0]["args"][-2:], ["--console", "series-x"])
+
+    def test_worker_limit_reaches_the_runtime_and_respects_environment(self):
+        for override, expected in [(None, "8"), ("4", "4")]:
+            with self.subTest(override=override):
+                if override is not None:
+                    self.env["LARP_PRELOAD_THREADS"] = override
+                result = self.invoke("-PipelineWorkers", "8", "-SkipPreload")
+                self.assertEqual(result.returncode, 37, result.stdout + result.stderr)
+                recorded = json.loads(self.output.read_text(encoding="utf-8"))
+                self.assertEqual(recorded["env"]["LARP_PRELOAD_THREADS"], expected)
+
     def test_optiscaler_logging_does_not_hide_the_cache_path(self):
         self.env["VICTORIA_TEST_CONFIG_NOISE"] = "1"
         result = self.invoke()
