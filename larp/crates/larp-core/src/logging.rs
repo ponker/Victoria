@@ -40,7 +40,7 @@
 //! - A long report continues on lines indented two spaces; no line much
 //!   past 200 characters.
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
@@ -73,6 +73,7 @@ pub fn init() {
         .with(
             tracing_subscriber::fmt::layer()
                 .with_target(true)
+                .with_ansi(std::io::stderr().is_terminal())
                 .with_writer(std::io::stderr),
         )
         .try_init();

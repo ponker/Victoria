@@ -21,7 +21,13 @@ Victoria’s Launcher and Play scripts both use LARP. The release ZIP includes W
 
 <!-- coderabbit-ai-generated-section:v1:47c3559351f2bb9ce95a6ded54cafb3aaea8e19ad9e6faf68f02ee505639efaf -->
 
-Mandy’s settings and shader caches do not carry across. The launcher exposes the profiles for manual paired save and storage migration. The release attempts to load the original Travers trainer 12 seconds after the title starts, except in Safe Mode or with `LARP_NO_MODS=1`; LARP compatibility is unverified. Victoria’s OptiScaler installer uses the LARP executable folder and the LARP configuration.
+Mandy’s settings and shader caches do not carry across. The launcher exposes the profiles for manual paired save and storage migration. The release attempts to load the original Travers trainer 12 seconds after the title starts, except in Safe Mode or with `LARP_NO_MODS=1`; LARP compatibility is unverified. <!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:fe9684263bf29604738830e89590cbd848d6d509b33f1c46d711cdf6c10a92bc -->
+
+The Windows release includes OptiScaler and the signed NVIDIA Streamline runtime. Victoria loads OptiScaler before Streamline, except in Safe Mode and the separate pipeline preload. The launcher and game share a Windows taskbar group and the launcher’s logo.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 

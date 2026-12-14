@@ -766,8 +766,8 @@ impl VictoriaApp {
         self.page_head(ui, "Tools", "Diagnostics and optional frame generation");
         ui.horizontal(|ui| {
             for (tool, title, details) in [
-                ("optiscaler_on", "Install OptiScaler", "Download the pinned OptiScaler build and install it for LARP. Configure the required GPU SDKs separately."),
-                ("optiscaler_off", "Disable OptiScaler", "Remove Victoria’s OptiScaler proxy from LARP. Your configuration files are preserved."),
+                ("optiscaler_on", "Enable OptiScaler", "Restore the bundled OptiScaler for the next launch."),
+                ("optiscaler_off", "Disable OptiScaler", "Turn off Victoria’s OptiScaler for the next launch and keep your settings."),
             ] {
                 if ui.add_enabled(self.job.is_none(), egui::Button::new(title)).clicked() {
                     self.pending = Some(Pending::new(title, details, "Continue", Action::Tool(tool)));

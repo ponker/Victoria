@@ -37,7 +37,19 @@ Extract the whole release ZIP, open **Launcher.bat**, and choose the folder cont
 <!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
-- [OptiScaler](optiscaler/README.txt) can be installed from Tools or `Enable-OptiScaler.cmd`. See [LARP’s frame generation guide](larp/docs/frame-generation.md) for the other files your GPU needs.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:d9039fe25cb4dee9379808ac723a7d7668dea3f98fdcdbe78d1d1c2f80ca8916 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:1600038471e0cf0576cc8f71f8ab47bb03d4d98f6c8a7ff6b12927fe82fecb3d -->
+
+- The Windows release includes [OptiScaler](optiscaler/README.txt), NVIDIA DLSS and Streamline, AMD FidelityFX, and DittoSR. MVFG is built into LARP. Pick a supported upscaler and frame generator in F10, enable 2x, and load a save. For OptiScaler's DLSS-G input, select DLSS as the frame generator and enable Reflex. Insert opens OptiScaler; Tools can disable or re-enable it.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 
@@ -74,7 +86,19 @@ The runtime reads the list at launch, ignores spaces around IDs, and matches the
 
 On Windows install Rust through rustup, Visual Studio C++ Build Tools, and the Windows SDK with DXC. `Launcher.bat` builds the Victoria window; PLAY builds the locked LARP workspace and replacement shaders. See [integration notes](larp/VICTORIA.md) for the upstream revision and Victoria’s changes.
 
-To package a release, download the [Microsoft.Direct3D.D3D12 1.620.2 NuGet package](https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.620.2) and pass its `.nupkg` file to `scripts/package-victoria.py --agility-sdk`. The packager verifies its SHA-256 and includes the x64 runtime and license.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:95c588710387858100e0d702593271b4a27116fee2b74ea49a0998ded5d9fa00 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:3402b322f9ab394cace7585e16e9f119faa3948cab966fd628899c84baf45684 -->
+
+To package a release, install 7-Zip (`7z` on PATH) and pass the official archives to `scripts/package-victoria.py`: [Direct3D Agility SDK 1.620.2](https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.620.2) with `--agility-sdk`, [OptiScaler 0.9.5](https://github.com/OptiScaler/OptiScaler/releases/tag/v0.9.5) with `--optiscaler`, [x64 Streamline SDK 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16) with `--streamline`, and [DittoSR 0.7.1](https://github.com/Vancete/DittoSR/releases/tag/v0.7.1) with `--dittosr`. The packager verifies each SHA-256 and preserves the runtime notices.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 

@@ -299,25 +299,51 @@ pub fn load_mfg() {
     }
 }
 
+/// Load the packaged DLL by its own name before Streamline resolves its
+/// exports. Windows does not load it at process startup like a DXGI proxy,
+/// so recovery mode can exclude it. Existing proxy installs still take priority.
+fn active_optiscaler(
+    found: &crate::fgtools::Found,
+) -> Option<&(PathBuf, Option<crate::fgtools::OptiScaler>)> {
+    let tool = found.optiscaler.as_ref()?;
+    let (dll, _) = tool;
+    let standalone = dll.file_name().is_some_and(|name| name.eq_ignore_ascii_case("OptiScaler.dll"));
+    if !standalone {
+        return Some(tool);
+    }
+    if larp_core::switch::on("LARP_NO_MODS") || larp_core::switch::on("LARP_PRELOAD") {
+        return None;
+    }
+    match load_library(dll) {
+        Ok(()) => {
+            tracing::info!(path = %dll.display(), "OptiScaler loaded before Streamline");
+            Some(tool)
+        }
+        Err(code) => {
+            tracing::warn!(path = %dll.display(), error = code, "OptiScaler could not load; using LARP's own frame generation");
+            None
+        }
+    }
+}
+
 /// OptiScaler beside `larp.exe`, and an unlocker on a card it does not start
 /// on by itself: what `fgtools::plan` says is logged, the Streamline backend
 /// picked where OptiScaler answers for DLSS-G, and the menu's frame
 /// generation status given OptiScaler's sentence. Call after [`load_mfg`]
 /// and before the host device is made. Without OptiScaler and without an
 /// external unlocker nothing is done.
-fn note_fg_tools() {
-    let found = crate::fgtools::found();
+fn note_fg_tools(optiscaler: Option<&(PathBuf, Option<crate::fgtools::OptiScaler>)>) {
     let unlocker = larp_hle::mfg::external_loaded();
-    if found.optiscaler.is_none() && !unlocker {
+    if optiscaler.is_none() && !unlocker {
         return;
     }
-    if let Some((dll, ini)) = &found.optiscaler {
+    if let Some((dll, ini)) = optiscaler {
         tracing::info!(path = %dll.display(), ini = ini.is_some(), "OptiScaler found beside larp.exe (not part of larp; docs/frame-generation.md)");
     }
     let backend = std::env::var("LARP_FG_BACKEND").ok().filter(|v| !v.trim().is_empty());
     let streamline = larp_hle::slfg::find_runtime();
     let plan = crate::fgtools::plan(
-        found.optiscaler.as_ref().map(|(_, ini)| ini.as_ref()),
+        optiscaler.map(|(_, ini)| ini.as_ref()),
         crate::fgtools::Run {
             unlocker,
             arch: larp_hle::mfg::arch(),
@@ -500,8 +526,9 @@ pub fn load_mods() {
 /// called before anything else that can load a mod) is dropped, and the main
 /// module's real name back, when they are loaded.
 pub fn load_all(host: crate::host_name::Guard) {
+    let optiscaler = active_optiscaler(crate::fgtools::found());
     load_mfg();
-    note_fg_tools();
+    note_fg_tools(optiscaler);
     load_winmm(host.shown_as());
     load_mods();
     drop(host);

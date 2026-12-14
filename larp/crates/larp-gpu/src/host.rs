@@ -21843,6 +21843,14 @@ impl Host {
             if let Err(e) = associated {
                 tracing::warn!(error = %e, "window: DXGI still handles Alt+Enter (its full-screen state shows nothing)");
             }
+            // The game can supply its own window class. Set its icons as well
+            // as those of the layer window, without messaging the title thread.
+            let (large, small) = victoria_icons();
+            for (slot, icon) in [(GCLP_HICON, large), (GCLP_HICONSM, small)] {
+                if !icon.0.is_null() {
+                    SetClassLongPtrW(hwnd, slot, icon.0 as isize);
+                }
+            }
             SHOWN_IN.store(hwnd.0 as usize, Ordering::Release);
             // Apply startup display mode (`LARP_DISPLAY_MODE=borderless|fullscreen|windowed`)
             // asynchronously via PostMessageW to the window thread so we never deadlock the
@@ -23694,13 +23702,31 @@ mod presenter_window_proc_tests {
     }
 }
 
+fn victoria_icons() -> (HICON, HICON) {
+    // SAFETY: resource ID 1 belongs to the current executable. LR_SHARED
+    // leaves ownership with Windows; test binaries may have no icon.
+    unsafe {
+        let Ok(module) = GetModuleHandleW(None) else { return (HICON::default(), HICON::default()) };
+        let load = |cx, cy| {
+            LoadImageW(
+                Some(module.into()), PCWSTR(1 as *const u16), IMAGE_ICON,
+                GetSystemMetrics(cx), GetSystemMetrics(cy), LR_SHARED,
+            ).map_or_else(|_| HICON::default(), |icon| HICON(icon.0))
+        };
+        (load(SM_CXICON, SM_CYICON), load(SM_CXSMICON, SM_CYSMICON))
+    }
+}
+
 fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
     use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH};
     const CLASS: PCWSTR = w!("larp");
     // SAFETY: registers our class once and creates a window of it.
     unsafe {
         let instance = GetModuleHandleW(None)?;
+        let (large, small) = victoria_icons();
         let class = WNDCLASSEXW {
+            hIcon: large,
+            hIconSm: small,
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(window_proc),
             hInstance: instance.into(),

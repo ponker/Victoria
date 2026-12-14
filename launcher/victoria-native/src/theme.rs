@@ -167,8 +167,9 @@ pub fn load_trimmed_texture(
     Some(ctx.load_texture(name, pixels, egui::TextureOptions::LINEAR))
 }
 
-pub fn window_icon(path: &Path) -> Option<egui::IconData> {
-    let image = image::open(path).ok()?.to_rgba8();
+pub fn window_icon() -> Option<egui::IconData> {
+    let logo = include_bytes!("../../../assets/victoria-logo.png");
+    let image = image::load_from_memory_with_format(logo, image::ImageFormat::Png).ok()?.to_rgba8();
     let image = image::imageops::resize(&image, 256, 256, image::imageops::FilterType::Lanczos3);
     Some(egui::IconData {
         rgba: image.into_raw(),

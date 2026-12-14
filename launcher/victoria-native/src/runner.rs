@@ -6,9 +6,45 @@
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::Instant;
+
+/// The output view is plain text. Strip terminal CSI commands (including
+/// color and reset) while keeping Unicode and ordinary square brackets.
+fn plain_line(bytes: &[u8]) -> String {
+    let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+    let bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
+    let mut plain = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"\x1b[") {
+            let mut end = i + 2;
+            while bytes.get(end).is_some_and(|b| (0x20..=0x3f).contains(b)) {
+                end += 1;
+            }
+            if bytes.get(end).is_some_and(|b| (0x40..=0x7e).contains(b)) {
+                i = end + 1;
+                continue;
+            }
+        }
+        if bytes[i] != 0x1b {
+            plain.push(bytes[i]);
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&plain).into_owned()
+}
+
+fn forward_lines(mut reader: impl BufRead, tx: Sender<String>) {
+    let mut line = Vec::new();
+    while let Ok(1..) = reader.read_until(b'\n', &mut line) {
+        if tx.send(plain_line(&line)).is_err() {
+            break;
+        }
+        line.clear();
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -55,18 +91,10 @@ impl Job {
         let (tx, rx) = channel();
         if let Some(out) = child.stdout.take() {
             let tx = tx.clone();
-            thread::spawn(move || {
-                for line in BufReader::new(out).lines().map_while(Result::ok) {
-                    let _ = tx.send(line);
-                }
-            });
+            thread::spawn(move || forward_lines(BufReader::new(out), tx));
         }
         if let Some(err) = child.stderr.take() {
-            thread::spawn(move || {
-                for line in BufReader::new(err).lines().map_while(Result::ok) {
-                    let _ = tx.send(line);
-                }
-            });
+            thread::spawn(move || forward_lines(BufReader::new(err), tx));
         }
         Ok(Self {
             label,
@@ -192,5 +220,28 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(5), "still running after the tree closed");
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+}
+
+#[cfg(test)]
+mod output_tests {
+    use super::*;
+
+    #[test]
+    fn output_removes_terminal_colors_and_preserves_unicode() {
+        let (tx, rx) = channel();
+        let trace = "\x1b[2m2026-12-14T10:44:00Z\x1b[0m \x1b[32mINFO\x1b[0m [GPU] Café — 29.5 fps\r\n";
+        forward_lines(trace.as_bytes(), tx);
+        assert_eq!(
+            rx.into_iter().collect::<Vec<_>>(),
+            ["2026-12-14T10:44:00Z INFO [GPU] Café — 29.5 fps"]
+        );
+    }
+
+    #[test]
+    fn an_invalid_byte_does_not_stop_reading_the_output() {
+        let (tx, rx) = channel();
+        forward_lines(&b"bad \xff\r\nnext line"[..], tx);
+        assert_eq!(rx.into_iter().collect::<Vec<_>>(), ["bad �", "next line"]);
     }
 }

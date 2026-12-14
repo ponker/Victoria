@@ -88,6 +88,13 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=/DELAYLOAD:d3d12.dll");
         println!("cargo:rustc-link-arg-bins=delayimp.lib");
     }
+    let icon = "../../../launcher/victoria-app.ico";
+    println!("cargo:rerun-if-changed={icon}");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let mut res = winresource::WindowsResource::new();
+        res.set_icon(icon);
+        res.compile().expect("embedding Victoria's game icon");
+    }
     let built = replacements();
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
     std::fs::write(out.join("shader-replacements.txt"), built.join("\n")).expect("write replacement filenames");

@@ -1,16 +1,22 @@
 OptiScaler for Victoria's LARP runtime
 
-Enable-OptiScaler.cmd (or Tools > Install OptiScaler in the launcher) fetches
-OptiScaler 0.9.5 from its official GitHub release and checks the pinned SHA-256.
-The installer places the OptiScaler dxgi.dll proxy and XeSS files alongside
-larp.exe and uses OptiScaler-LARP.ini for new installs. It keeps any existing INI.
-Disable-OptiScaler.cmd removes only the pinned proxy, retaining settings.
-The legacy OptiScaler.ini is for Mandy and is not used by the LARP installer.
+The Windows release includes the OptiScaler 0.9.5 payload, its XeSS and
+FidelityFX libraries, and NVIDIA Streamline 2.14.16 with the DLSS and DLSS-G
+runtime files. Victoria starts OptiScaler before Streamline on the playable
+launch and leaves it out of Safe Mode and the separate pipeline preload.
 
-See larp/docs/frame-generation.md for GPU requirements, DLSS and NVIDIA
-Streamline dependencies and the in-game F10 and Insert controls. This release
-does not bundle vendor SDKs or external unlockers.
+On a supported NVIDIA GPU, select DLSS as the frame generator in F10, turn
+on 2x frame generation and Reflex, and load a save. Insert opens OptiScaler.
+OptiScaler takes DLSS-G inputs from Streamline and uses XeFG for output.
+See larp/docs/frame-generation.md for GPU requirements. RTX 20/30 systems
+may still need the external MFG Unlocker described there; it is separate
+from OptiScaler and is not included.
 
-OptiScaler: https://github.com/optiscaler/OptiScaler (GPL-3.0)
-fakenvapi: https://github.com/FakeMichau/fakenvapi (MIT)
-Intel XeSS licenses are fetched with the official package.
+Tools > Disable OptiScaler turns off Victoria's copy and keeps your settings.
+Tools > Enable OptiScaler restores it without a download. Source checkouts
+can use Enable-OptiScaler.cmd and install the NVIDIA DLLs separately.
+
+Upstream releases and corresponding source:
+OptiScaler: https://github.com/optiscaler/OptiScaler/releases/tag/v0.9.5
+fakenvapi: https://github.com/FakeMichau/fakenvapi
+Streamline: https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16

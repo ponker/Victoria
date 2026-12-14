@@ -304,7 +304,13 @@ fn parse_budget_mb(value: &str) -> Result<u64, String> {
     }
 }
 
+#[cfg(windows)]
+#[path = "../../../../launcher/victoria-taskbar.rs"]
+mod taskbar;
+
 fn main() -> Result<()> {
+    #[cfg(windows)]
+    taskbar::share_taskbar_button();
     agility::choose();
     larp_core::logging::init();
     larp_tracy::thread_name("larp-main");
