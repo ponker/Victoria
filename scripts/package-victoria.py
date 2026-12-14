@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import io
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 import re
@@ -201,9 +202,11 @@ def package(runtime, launcher, shaders, revision, runtime_revision, sdk, optisca
 
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("runtime", "launcher", "shaders", "agility-sdk", "optiscaler", "streamline", "dittosr", "output"):
-        parser.add_argument(f"--{name}", required=True, type=Path)
+    for flag in ("--runtime", "--launcher", "--shaders", "--agility-sdk", "--optiscaler", "--streamline", "--dittosr", "--output"):
+        parser.add_argument(flag, required=True, type=Path)
     addons = parser.add_mutually_exclusive_group()
     addons.add_argument("--trainer", type=Path, help="Legacy Travers trainer (optional)")
     addons.add_argument("--menyoo", type=Path, help="Pinned Menyoo bundle (requires redistribution permission)")

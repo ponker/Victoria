@@ -12,12 +12,15 @@ game assets in the repository. It is not an official product.
 
 ## Starting it
 
-- Windows: double-click `Launcher.bat` at the repository root. It looks for Python 3.12 or newer **with Tcl/Tk**
-  (the window needs it): the `py` launcher's versions, `python` on PATH, then the per-user installs under
-  `%LOCALAPPDATA%\Programs\Python`. Without one it asks, then installs Python 3.12 for your user account only (no
-  admin): winget if present, else the python.org installer pinned and checked against its SHA-256, the same one
-  `Build.bat` uses, with Tcl/Tk. `LEONIDA_PY_INSTALL_DRYRUN=1` prints those commands and runs nothing.
-- Linux: `python3 tools/leonida_launcher.py` (needs Tkinter: the `python3-tk` package).
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:7400a215f8d5b6d0f0e8c749256fe314cbe80c336f18ad02795ad3e2845d528c -->
+
+This page describes the legacy Mandy launcher. Victoria’s `Launcher.bat` opens the Rust launcher; see the [Victoria README](../README.md) for setup.
+
+To open the legacy launcher, run `python tools/leonida_launcher.py` on Windows or `python3 tools/leonida_launcher.py` on Linux with Python 3.12 or newer and Tkinter installed.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Standard library only (`tools/leonida_launcher.py`). The window tells Windows it draws at the screen's own scale, so
 its text is sharp at 125-200 %; sizes in pixels follow that scale. Nothing slow runs on the window's thread before
@@ -276,7 +279,7 @@ console the warning follows, Settings' greying (`settings_rules`: frame generati
 Series S / X, 8 / 16 / 24 GB and `LEONIDA_FG_WITH_RT` unset / 1 / 0, and the NVIDIA-only controls on NVIDIA, AMD,
 Intel or a chosen card, the registry stubbed), the output pump's batches (`take_output`: 10 001 lines are one insert a turn), the
 translations (every text of the window in every language), the language choice, the driver number, Copy my info, the
-mod list, what is new upstream (the pull requests' titles) and the Python offer of `Launcher.bat`.
+mod list and what is new upstream (the pull requests' titles).
 
 ## Saves: what the bytes are, and what is not edited
 
@@ -305,7 +308,7 @@ mod list, what is new upstream (the pull requests' titles) and the Python offer 
 game's tile, a picture over the whole window, the sections top right, the logo with a large PLAY button), and
 `launcher/serve.py` the small server behind it. `python -I launcher/serve.py` serves it on 127.0.0.1 only and opens
 it in a window of its own (Edge or Chrome in app mode, else the default browser). `--no-run` only looks: PLAY and the
-tools print the command they would run. `Launcher.bat` still opens the Tkinter window above.
+tools print the command they would run.
 
 - Who may ask: a request must name this machine in Host and carry the token written into the page for that run (a
   header for `/api`, a cookie for pictures and the event stream). Mods, saves and captures are named by folder, name

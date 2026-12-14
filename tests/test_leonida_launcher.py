@@ -2123,41 +2123,39 @@ class MemoryNoteTests(unittest.TestCase):
         self.assertIn("Memory: ? GB RAM", launcher.info_text(settings(), "abc", [], "3.12", "8.6", "Linux"))
 
 
+@unittest.skipUnless(os.name == "nt", "requires Windows cmd.exe")
 class LauncherBatTests(unittest.TestCase):
-    def test_it_looks_for_tk_and_offers_the_same_python_as_build(self):
-        launcher_bat = (ROOT / "Launcher.bat").read_text(encoding="ascii").splitlines()
-        build_bat = (ROOT / "Build.bat").read_text(encoding="ascii").splitlines()
-        self.assertTrue(any("import tkinter" in line for line in launcher_bat))
-        pinned = [line for line in build_bat if line.startswith(('set "PYURL=', 'set "PYSHA='))]
-        self.assertEqual(len(pinned), 2)
-        for line in pinned:
-            self.assertIn(line, launcher_bat)
-        self.assertTrue(any("Include_tcltk=1" in line for line in launcher_bat))
-        self.assertTrue(any("LEONIDA_PY_INSTALL_DRYRUN" in line for line in launcher_bat))
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name) / "Victoria checkout"
+        self.root.mkdir()
+        self.launcher = self.root / "Launcher.bat"
+        shutil.copyfile(ROOT / "Launcher.bat", self.launcher)
+        builder = self.root / "launcher" / "build-exe.cmd"
+        builder.parent.mkdir()
+        builder.write_bytes(b"@echo off\r\necho attempted>builder-ran.txt\r\nexit /b 7\r\n")
+        self.marker = self.root / "builder-ran.txt"
 
-    def test_an_update_that_replaces_it_while_it_runs_ends_cleanly(self):
-        # cmd reads the next line of a running batch file from the byte where it stopped. The Launcher.bat before
-        # the overhaul stopped at byte 749 (after its python line, CRLF): there the new file must hold only :: lines
-        # (labels, skipped from any byte) up to the exit, and its own python line must end the script itself.
-        # The exit passes ERRORLEVEL explicitly so Wine's CMD also returns git's or the build's status.
-        raw = (ROOT / "Launcher.bat").read_bytes()
-        if b"\r\n" not in raw:   # a checkout without the CRLF attribute applied
-            raw = raw.replace(b"\n", b"\r\n")
-        start = raw.index(b"goto :start\r\n") + len(b"goto :start\r\n")
-        resume_exit = b"exit /b %ERRORLEVEL%\r\n:start\r\n"
-        self.assertIn(resume_exit, raw, "the replacement batch must return the updater's status")
-        stop = raw.index(resume_exit)
-        self.assertLess(start, 749)
-        self.assertGreater(stop, 749 + 200)
-        self.assertTrue(all(line and set(line) == {":"} for line in raw[start:stop].decode("ascii").split("\r\n")[:-1]))
-        run = [line for line in raw.decode("ascii").split("\r\n") if "leonida_launcher.py" in line and "PY_EXE" in line]
-        self.assertEqual(len(run), 1)
-        self.assertIn("&& exit /b 0 ||", run[0])
-        # The launcher's own exit code (git's or the build's with --update) goes back to the caller, and the whole
-        # error path is on that line: no label the replacing file would have to keep.
-        self.assertIn('call set "RC=%%errorlevel%%"', run[0])
-        self.assertIn("exit /b !RC!", run[0])
-        self.assertNotIn("call :", run[0])
+    def run_launcher(self):
+        return subprocess.run(["cmd.exe", "/d", "/c", "call", str(self.launcher)],
+                              cwd=self.root.parent, capture_output=True, timeout=15)
+
+    def test_source_checkout_calls_builder_and_stops_when_it_fails(self):
+        result = self.run_launcher()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertTrue(self.marker.is_file(), result.stderr)
+        self.assertFalse((self.root / "Victoria Launcher.exe").exists())
+
+    def test_packaged_launcher_skips_builder(self):
+        system32 = Path(os.environ["SystemRoot"]) / "System32"
+        # Use a system executable that exits on its own without requiring input.
+        shutil.copyfile(system32 / "where.exe", self.root / "Victoria Launcher.exe")
+        self.assertIn('start "" "%~dp0Victoria Launcher.exe"',
+                      self.launcher.read_text(encoding="ascii").splitlines())
+        result = self.run_launcher()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.marker.exists())
 
 
 if __name__ == "__main__":

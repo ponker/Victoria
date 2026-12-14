@@ -90,7 +90,15 @@ The runtime reads the list at launch, ignores spaces around IDs, and matches the
 
 <!-- coderabbit-ai-generated-section:v1:cd8916387932e28b1ec7705c450d44958130c35875d7d50cc234067b5811106c -->
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:88296da29ca23f5953f1a14225b3337f5974f3f36e60032ddde464a2e9798b0e -->
+
+Clone with `git clone --recursive https://github.com/ponker/Victoria` to include the submodules used by the legacy tools.
+
 On Windows install Rust through rustup, Visual Studio C++ Build Tools, and the Windows SDK with DXC. `Launcher.bat` builds the Victoria window; PLAY builds the locked LARP workspace and replacement shaders. See [integration notes](larp/VICTORIA.md) for the upstream revision and Victoria’s changes.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 

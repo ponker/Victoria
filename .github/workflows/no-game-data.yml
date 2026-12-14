@@ -1,7 +1,7 @@
 name: No Game Data
 on:
   push:
-    branches: [main]
+    branches: [main, victoria-base]
   pull_request:
   # The merge queue tests each pull request on top of the latest main (and those ahead of it) before it merges.
   merge_group:

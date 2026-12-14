@@ -44,6 +44,8 @@ def patch(data):
 
 
 if __name__ == '__main__':
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
     if len(sys.argv) != 3:
         raise SystemExit(__doc__)
     source, destination = map(Path, sys.argv[1:])

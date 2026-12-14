@@ -30,6 +30,13 @@ FOREIGN = {"--search", "--state", "--index-url", "--help",
            "--invert-paths", "--test-threads", "--ignored", "--nocapture", "--all-targets",
            "--ssa-rewrite", "--eliminate-dead-code-aggressive", "--eliminate-dead-branches", "--merge-blocks",
            "--cfg-cleanup", "--merge-return", "--scalar-replacement"}
+# The imported LARP guides also quote git and gh commands. These options
+# are external only on the pages that demonstrate those commands.
+FOREIGN_BY_PAGE = {
+    "larp/SECURITY.md": {"--predicate-type"},
+    "larp/docs/agents/git.md": {"--oneline"},
+    "larp/docs/backlog-maintenance.md": {"--duplicate-of", "--contains"},
+}
 # Pages that quote another project's tree (SCARAB, americas-recomp, VIctory).
 OTHER_PROJECTS = {"docs/fssm_crosscheck.md", "docs/d3d12_xs_surface.md", "docs/port_plan.md"}
 CLAP_LONG_FIELD = re.compile(
@@ -147,9 +154,10 @@ def unknown_flags(pages, code):
     """[(page:line, flag)] for flags in `pages` ({name: text}) that do not occur in `code` (one string)."""
     out = []
     for page, text in sorted(pages.items()):
+        foreign = FOREIGN | FOREIGN_BY_PAGE.get(page, set())
         for n, line in enumerate(text.split("\n"), 1):
             for flag in sorted(set(FLAG.findall(line))):
-                if flag not in FOREIGN and flag not in code:
+                if flag not in foreign and flag not in code:
                     out.append((f"{page}:{n}", flag))
     return out
 
