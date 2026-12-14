@@ -18301,12 +18301,21 @@ impl Meter {
             let _ = std::thread::Builder::new()
                 .name("larp-caption".into())
                 .spawn(|| {
+                    let mut icon_window = 0;
                     loop {
                         let next = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take();
                         match next {
-                            // SAFETY: a window handle and a NUL-terminated text.
-                            Some((hwnd, text)) => unsafe {
-                                let _ = SetWindowTextW(HWND(hwnd as *mut _), PCWSTR(text.as_ptr()));
+                            Some((window, text)) => {
+                                let hwnd = HWND(window as *mut _);
+                                // Keep the title's window decoration off the presentation path.
+                                if window != icon_window && window == SHOWN_IN.load(Ordering::Acquire) {
+                                    set_victoria_window_icons(hwnd);
+                                    icon_window = window;
+                                }
+                                // SAFETY: a window handle and a NUL-terminated text.
+                                unsafe {
+                                    let _ = SetWindowTextW(hwnd, PCWSTR(text.as_ptr()));
+                                }
                             },
                             None => std::thread::sleep(std::time::Duration::from_millis(100)),
                         }
@@ -21845,14 +21854,6 @@ impl Host {
             if let Err(e) = associated {
                 tracing::warn!(error = %e, "window: DXGI still handles Alt+Enter (its full-screen state shows nothing)");
             }
-            // The game can supply its own window class. Set its icons as well
-            // as those of the layer window, without messaging the title thread.
-            let (large, small) = victoria_icons();
-            for (slot, icon) in [(GCLP_HICON, large), (GCLP_HICONSM, small)] {
-                if !icon.0.is_null() {
-                    SetClassLongPtrW(hwnd, slot, icon.0 as isize);
-                }
-            }
             SHOWN_IN.store(hwnd.0 as usize, Ordering::Release);
             // Apply startup display mode (`LARP_DISPLAY_MODE=borderless|fullscreen|windowed`)
             // asynchronously via PostMessageW to the window thread so we never deadlock the
@@ -23716,6 +23717,16 @@ fn victoria_icons() -> (HICON, HICON) {
             ).map_or_else(|_| HICON::default(), |icon| HICON(icon.0))
         };
         (load(SM_CXICON, SM_CYICON), load(SM_CXSMICON, SM_CYSMICON))
+    }
+}
+
+fn set_victoria_window_icons(hwnd: HWND) {
+    let (large, small) = victoria_icons();
+    for (slot, icon) in [(GCLP_HICON, large), (GCLP_HICONSM, small)] {
+        if !icon.0.is_null() {
+            // SAFETY: the icon is a shared resource of our executable.
+            unsafe { SetClassLongPtrW(hwnd, slot, icon.0 as isize) };
+        }
     }
 }
 
