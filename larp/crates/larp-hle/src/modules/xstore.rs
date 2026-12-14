@@ -1,6 +1,6 @@
 //! XStore as an offline console answers it: the game's own licence is
 //! local and active (a full, owned game). Durable add-ons are recognized
-//! only when declared in `LARP_OWNED`. What needs the store service
+//! when declared by the defaults or `LARP_OWNED`. What needs the store service
 //! (catalog, consumables, purchase and update
 //! pages, collection ids, update checks) fails with the documented store
 //! network error.
@@ -143,12 +143,18 @@ extern "system" fn license_for_package_async(
     let ours = text(package).is_some_and(|p| p == xpackage::identifier());
     license_for(ours, block)
 }
-/// CNF compatibility: a list of self-declared store IDs, with no defaults.
+/// CNF compatibility: these two add-ons are self-declared unless overridden.
+const DEFAULT_DURABLES: &str = "9PN4LLBR8RCH,9PLVSSH8849X";
+
+/// An explicit list replaces the defaults; invalid Unicode grants nothing.
 fn declared_durables() -> &'static [String] {
     static OWNED: OnceLock<Vec<String>> = OnceLock::new();
     OWNED.get_or_init(|| {
         std::env::var("LARP_OWNED")
-            .unwrap_or_default()
+            .unwrap_or_else(|err| match err {
+                std::env::VarError::NotPresent => DEFAULT_DURABLES.to_owned(),
+                std::env::VarError::NotUnicode(_) => String::new(),
+            })
             .split(',')
             .map(str::trim)
             .filter(|id| !id.is_empty())
@@ -157,7 +163,7 @@ fn declared_durables() -> &'static [String] {
     })
 }
 
-/// Only explicitly declared durables are treated as owned offline.
+/// Only declared durables are treated as owned offline.
 extern "system" fn license_for_durables_async(
     _: This,
     _: Handle,
@@ -471,9 +477,12 @@ mod tests {
         const CHILD: &str = "VICTORIA_TEST_DURABLES";
         if let Ok(mode) = std::env::var(CHILD) {
             let configured = mode == "configured";
+            let defaults = mode == "unset";
             let this = &raw const OBJECT;
             let context = handle(&CONTEXT);
             for (id, expected) in [
+                (c"9pn4llbr8rch".as_ptr(), defaults),
+                (c"9PLVSSH8849X".as_ptr(), defaults),
                 (c"TESTADDON001".as_ptr(), configured),
                 (c"testaddon002".as_ptr(), configured),
                 (c"TESTADDON00".as_ptr(), false),
@@ -496,7 +505,7 @@ mod tests {
         }
 
         // Use a process per config so the environment and cached declarations are isolated.
-        for (mode, ids) in [("unset", None), ("blank", Some(" , ")), ("configured", Some(" testaddon001, , TESTADDON002 "))] {
+        for (mode, ids) in [("unset", None), ("blank", Some(" , ")), ("disabled", Some("none")), ("configured", Some(" testaddon001, , TESTADDON002 "))] {
             let mut child = std::process::Command::new(std::env::current_exe().unwrap());
             child
                 .args(["--exact", "modules::xstore::tests::durable_licences_follow_only_the_declared_ids"])

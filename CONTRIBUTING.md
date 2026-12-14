@@ -17,8 +17,13 @@ Thanks for helping. A few rules keep the project safe to host:
 
 <!-- coderabbit-ai-generated-section:v1:8f8c022cbb11f2c469fbf936057413ff5968f62161ca68dfb4a0aab6d3edeaba -->
 
-- **No keys, decryption or protection workarounds**, and no links to where to get them. The tools only read files
-  that are already plain on disk. Victoria makes one exception for CNF's opt-in offline durable DLC declarations in `LARP_OWNED`.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:9ce343c49808ed7618db4d43980e67dcc1a710bcb1f8296f5b4de49d921e8517 -->
+
+- **No keys, decryption or protection workarounds**, and no links to where to get them. The tools only read files that are already plain on disk. Victoria makes one exception for CNF's offline durable DLC declarations: two defaults and optional overrides in `LARP_OWNED`.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 - **Nothing online:** no Xbox Live or Rockstar services or domains.

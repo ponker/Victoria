@@ -47,14 +47,22 @@ Extract the whole release ZIP, open **Launcher.bat**, and choose the folder cont
 
 ## DLC you own
 
-Victoria supports CNF's offline DLC declarations. Set `LARP_OWNED` to a comma-separated list of the Microsoft Store product IDs for add-ons you own, then start Victoria from the same PowerShell window:
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:dec126f51da2ddbef0c7fcbd81da8525874ca8a33c3d25070411d6f55d3ee41d -->
+
+Victoria declares the Ultimate Edition Upgrade (`9PN4LLBR8RCH`) and Vintage Vice City Pack (`9PLVSSH8849X`) as owned by default using CNF's offline approach. Victoria does not verify purchases, install DLC files, or include game content. In-game activation has not been verified.
+
+To replace the defaults with a list of add-ons you own, set `LARP_OWNED` to their comma-separated Microsoft Store product IDs and start Victoria from the same PowerShell window:
 
 ```powershell
 $env:LARP_OWNED = '<first product ID>,<second product ID>'
 .\Launcher.bat
 ```
 
-Replace the placeholders with your product IDs. The runtime reads the list at launch, ignores spaces around IDs, and matches them without regard to case. It trusts your declarations without checking your Microsoft account. This supplies durable licences to the game offline; it does not install DLC files or ship game content. With no list, add-ons are reported as unowned. To clear the list for the next launch, run `Remove-Item Env:LARP_OWNED`.
+The runtime reads the list at launch, ignores spaces around IDs, and matches them without regard to case. Set `$env:LARP_OWNED = 'none'` to disable both defaults, or run `Remove-Item Env:LARP_OWNED` to restore them for the next launch.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## Build from source
 
