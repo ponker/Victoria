@@ -67,7 +67,9 @@ if ($env:LOCALAPPDATA) {
     [void][IO.Directory]::CreateDirectory($logDir)
     $log = Join-Path $logDir ('play-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff') + '.log')
     $ErrorActionPreference = 'Continue'
-    & $runtime run $gameExe --execute --console $console 2>&1 | Tee-Object -FilePath $log
+    & $runtime run $gameExe --execute --console $console 2>&1 | ForEach-Object {
+        if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.ToString() } else { $_ }
+    } | Tee-Object -FilePath $log
 } else {
     & $runtime run $gameExe --execute --console $console
 }

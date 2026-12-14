@@ -48,6 +48,7 @@ mod subrender;
 #[cfg(windows)]
 mod tdr_cmd;
 mod translate;
+mod travers;
 mod ziplogs;
 
 use std::path::{Path, PathBuf};

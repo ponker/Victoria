@@ -1,13 +1,15 @@
-"""Package a Windows source build without game files or vendor SDKs."""
+"""Package a Windows source build with the pinned redistributable Agility SDK."""
 
 import argparse
 import hashlib
+import io
 import subprocess
 from pathlib import Path
 import re
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
+AGILITY_SHA256 = "70489669c2bbeaf318b62d72b0ac3e753d521387bfc848c9763791c4e920bfcc"
 TRAINER_REVISION = "c42a81c35bdab2a0d11302cd8ae45ab41aa5925a"
 TRAINER_SHA256 = "d4447b8e18d9179e32818c906875e3eb15d017047b88eab017c9c2dc3301a76c"
 
@@ -22,7 +24,20 @@ def original_trainer():
     return data
 
 
-def package(runtime, launcher, shaders, revision, runtime_revision, output):
+def agility_files(sdk):
+    data = sdk.read_bytes()
+    if hashlib.sha256(data).hexdigest() != AGILITY_SHA256:
+        raise ValueError("Agility SDK does not match Microsoft.Direct3D.D3D12 1.620.2")
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        return {
+            "D3D12Core.dll": archive.read("build/native/bin/x64/D3D12Core.dll"),
+            "d3d12SDKLayers.dll": archive.read("build/native/bin/x64/d3d12SDKLayers.dll"),
+            "LICENSE.txt": archive.read("LICENSE.txt"),
+            "LICENSE-CODE.txt": archive.read("LICENSE-CODE.txt"),
+        }
+
+
+def package(runtime, launcher, shaders, revision, runtime_revision, sdk, output):
     files = {
         "bin/larp.exe": runtime,
         "Victoria Launcher.exe": launcher,
@@ -65,18 +80,21 @@ def package(runtime, launcher, shaders, revision, runtime_revision, output):
             check=True,
         )
     trainer = original_trainer()
+    agility = agility_files(sdk)
     with zipfile.ZipFile(output, "x", zipfile.ZIP_DEFLATED) as archive:
         for name, path in sorted(files.items()):
             archive.write(path, f"Victoria/{name}")
         archive.writestr("Victoria/trainer/GTA6.dll", trainer)
+        for name, data in agility.items():
+            archive.writestr(f"Victoria/bin/D3D12/{name}", data)
         archive.writestr("Victoria/BUILD.txt", f"Victoria source: {revision}\nLARP build source: {runtime_revision}\nhttps://github.com/ponker/Victoria/tree/{revision}\n")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("runtime", "launcher", "shaders", "output"):
+    for name in ("runtime", "launcher", "shaders", "agility-sdk", "output"):
         parser.add_argument(f"--{name}", required=True, type=Path)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--runtime-revision", help="Earlier build commit with identical runtime inputs")
     args = parser.parse_args()
-    package(args.runtime, args.launcher, args.shaders, args.revision, args.runtime_revision or args.revision, args.output)
+    package(args.runtime, args.launcher, args.shaders, args.revision, args.runtime_revision or args.revision, args.agility_sdk, args.output)

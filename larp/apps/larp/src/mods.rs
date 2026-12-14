@@ -43,6 +43,11 @@ fn load_library(_path: &Path) -> Result<(), u32> {
     Err(0)
 }
 
+/// Loads Victoria's bundled trainer after the title has started.
+pub(crate) fn load_travers(path: &Path) -> Result<(), u32> {
+    load_library(path)
+}
+
 /// Whether an external MFG Unlocker DLL was loaded.
 #[allow(dead_code)]
 pub fn mfg_loaded() -> bool {

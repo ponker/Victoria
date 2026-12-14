@@ -36,6 +36,8 @@ class PlayLarp(unittest.TestCase):
             "import json, os, sys\n"
             "with open(os.environ['VICTORIA_TEST_RESULT'], 'w') as f:\n"
             "    json.dump({'args': sys.argv[1:], 'env': {k: v for k, v in os.environ.items() if k.startswith('LARP_')}}, f)\n"
+            "print('native stdout')\n"
+            "print('native stderr', file=sys.stderr)\n"
             "sys.exit(37)\n",
             encoding="utf-8", newline="\n",
         )
@@ -89,6 +91,19 @@ class PlayLarp(unittest.TestCase):
         self.assertEqual(env["LARP_UPSCALER_SCALE"], "quality")
         self.assertEqual(env["LARP_FRAME_GENERATION"], "2x")
         self.assertEqual(env["LARP_RESOLUTION"], "1440p")
+
+    def test_log_preserves_native_output_and_exit_code(self):
+        self.env["LOCALAPPDATA"] = str(self.script.parent.parent / "local")
+        result = self.invoke()
+        self.assertEqual(result.returncode, 37, result.stdout + result.stderr)
+        self.assertIn("native stdout", result.stdout)
+        self.assertIn("native stderr", result.stdout)
+        self.assertNotIn("NativeCommandError", result.stdout + result.stderr)
+        logs = list(Path(self.env["LOCALAPPDATA"]).rglob("play-*.log"))
+        self.assertEqual(len(logs), 1)
+        contents = logs[0].read_text(encoding="utf-8-sig")
+        self.assertIn("native stdout", contents)
+        self.assertIn("native stderr", contents)
 
     def test_missing_game_executable_is_rejected(self):
         (self.game / "game_scarlett_master.exe").unlink()
