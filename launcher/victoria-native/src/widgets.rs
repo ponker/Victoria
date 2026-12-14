@@ -145,7 +145,8 @@ pub enum Tone {
 /// A glass pill with an icon and a text in capitals, `height` high: the MISTY launcher's buttons.
 pub fn pill(ui: &mut egui::Ui, icon: Option<Icon>, text: &str, tone: Tone, height: f32) -> egui::Response {
     let font = FontId::new((height * 0.33).clamp(11.0, 17.0), semi());
-    let galley = ui.painter().layout_no_wrap(text.to_uppercase(), font, Color32::WHITE);
+    let foreground = if tone == Tone::Accent { Color32::from_rgb(42, 29, 39) } else { TEXT };
+    let galley = ui.painter().layout_no_wrap(text.to_uppercase(), font, foreground);
     let icon_room = if icon.is_some() { height * 0.42 + 9.0 } else { 0.0 };
     let width = galley.size().x + icon_room + height * 0.95;
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
@@ -156,9 +157,9 @@ pub fn pill(ui: &mut egui::Ui, icon: Option<Icon>, text: &str, tone: Tone, heigh
     match tone {
         Tone::Accent | Tone::Danger => {
             if tone == Tone::Accent {
-                // The mark's sunset across the pill: purple, hot pink, orange.
+                // A soft pink-to-peach highlight for the primary action.
                 let lift = if hovered { 1.1 } else { 1.0 };
-                painter.add(gradient_pill(rect, [VIOLET_DEEP, PINK, ORANGE].map(|c| c.gamma_multiply(lift))));
+                painter.add(gradient_pill(rect, [Color32::from_rgb(250, 142, 177), Color32::from_rgb(255, 173, 166), Color32::from_rgb(255, 204, 154)].map(|c| c.gamma_multiply(lift))));
             } else {
                 let fill = if hovered { DANGER.gamma_multiply(1.12) } else { DANGER };
                 painter.rect_filled(rect, radius, fill.gamma_multiply(0.92));
@@ -180,14 +181,16 @@ pub fn pill(ui: &mut egui::Ui, icon: Option<Icon>, text: &str, tone: Tone, heigh
         let size = height * 0.42;
         let centre = Pos2::new(x + size / 2.0, rect.center().y);
         if tone == Tone::Glass {
-            draw_icon(painter, icon, centre, size * 0.8, PINK);
+            draw_icon(painter, icon, centre, size * 0.8, TEXT);
+        } else if tone == Tone::Accent {
+            draw_icon(painter, icon, centre, size * 0.65, foreground);
         } else {
             painter.circle_filled(centre, size * 0.62, Color32::from_rgba_unmultiplied(255, 255, 255, 46));
             draw_icon(painter, icon, centre, size * 0.55, Color32::WHITE);
         }
         x += size + 9.0;
     }
-    painter.galley(Pos2::new(x, rect.center().y - galley.size().y / 2.0), galley, TEXT);
+    painter.galley(Pos2::new(x, rect.center().y - galley.size().y / 2.0), galley, foreground);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -265,4 +268,23 @@ pub fn heading(text: &str, size: f32) -> egui::RichText {
 /// A label in the semibold face.
 pub fn label(text: &str, size: f32, colour: Color32) -> egui::RichText {
     egui::RichText::new(text).family(semi()).size(size).color(colour)
+}
+
+/// A neutral glass seam: a soft core that fades at both ends and into its surroundings.
+pub fn glass_divider(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 4.0), Sense::hover());
+    let mut mesh = egui::Mesh::default();
+    for (row, opacity) in [0, 52, 0].into_iter().enumerate() {
+        for (x, fade) in [(0.0, 0), (0.15, opacity), (0.85, opacity), (1.0, 0)] {
+            mesh.colored_vertex(Pos2::new(rect.left() + rect.width() * x, rect.top() + row as f32 * 2.0),
+                Color32::from_white_alpha(fade));
+        }
+    }
+    for row in 0..2 {
+        for col in 0..3 {
+            let i = row * 4 + col;
+            mesh.indices.extend([i, i + 1, i + 4, i + 1, i + 5, i + 4]);
+        }
+    }
+    ui.painter().add(egui::Shape::mesh(mesh));
 }

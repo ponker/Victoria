@@ -12,7 +12,7 @@ use crate::saves;
 use crate::settings::{self, EXPECTED_EXE, Settings};
 use crate::theme;
 use crate::theme::*;
-use crate::widgets::{self, Icon, Tone, heading, label, pill, remember_glass, round_icon};
+use crate::widgets::{self, Icon, Tone, heading, label, pill, remember_glass};
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Vec2};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -45,22 +45,11 @@ impl Page {
         }
     }
 
-    fn icon(self) -> Icon {
-        match self {
-            Page::Play => Icon::Home,
-            Page::Settings => Icon::Gear,
-            Page::Controls => Icon::Pad,
-            Page::Mods => Icon::Grid,
-            Page::Saves => Icon::Save,
-            Page::Tools => Icon::Wrench,
-            Page::About => Icon::Info,
-        }
-    }
 }
 
-/// The window's corner radius, and the sidebar's width.
+/// The window's corner radius and navigation height.
 const WINDOW_RADIUS: f32 = 16.0;
-const SIDEBAR: f32 = 88.0;
+const HEADER_HEIGHT: f32 = 52.0;
 
 enum Action {
     Stop,
@@ -120,6 +109,7 @@ pub struct VictoriaApp {
     settings: Settings,
     page: Page,
     job: Option<Job>,
+    activity: crate::activity::Activity,
     chain: Option<Chain>,
     log: Vec<String>,
     state: String,
@@ -127,10 +117,9 @@ pub struct VictoriaApp {
     last_exit: Option<i32>,
     diagnostic: bool,
     logo: Option<egui::TextureHandle>,
-    /// Victoria's VI mark (assets/logo.png), at the top of the sidebar.
-    mark: Option<egui::TextureHandle>,
-    /// The Victoria wordmark (assets/victoria-wordmark.png), Home's title.
+    /// Victoria's wordmark for the header, and the supplied game logo for Home.
     wordmark: Option<egui::TextureHandle>,
+    game_logo: Option<egui::TextureHandle>,
     /// The backdrop's art: Home's, and the other pages' ([`live::Live::add_art`] indices).
     art_home: usize,
     art_pages: usize,
@@ -169,19 +158,17 @@ impl VictoriaApp {
             &repo.join("assets").join("victoria-logo.png"),
             "logo",
         );
-        let mark = theme::load_trimmed_texture(&cc.egui_ctx, &repo.join("assets").join("logo.png"), "mark");
         let wordmark = theme::load_trimmed_texture(&cc.egui_ctx, &repo.join("assets").join("victoria-wordmark.png"), "wordmark");
+        let game_logo = theme::load_trimmed_texture(&cc.egui_ctx, &repo.join("assets").join("game-logo.png"), "game-logo");
         // The art behind the pages (assets/, kept in the repository): Home's sunset skyline, or the picture
         // the settings name, and the night skyline behind the others; either stands in for a missing other.
         let assets = repo.join("assets");
-        let home_art = if settings.background.trim().is_empty() {
-            assets.join("hero.png")
-        } else {
-            PathBuf::from(settings.background.trim())
-        };
+        let default_art = default_home_art(&repo);
+        let home_art = if settings.background.trim().is_empty() { default_art.clone() } else { PathBuf::from(settings.background.trim()) };
         let mut live = live::Live::new();
-        let home = theme::load_image(&home_art).map(|image| live.add_art(&cc.egui_ctx, image));
-        let pages = theme::load_image(&assets.join("victoria-hero.png")).map(|image| live.add_art(&cc.egui_ctx, image));
+        let home = theme::load_image(&home_art).or_else(|| theme::load_image(&default_art))
+            .map(|image| live.add_art(&cc.egui_ctx, image, false));
+        let pages = theme::load_image(&assets.join("victoria-hero.png")).map(|image| live.add_art(&cc.egui_ctx, image, true));
         let (art_home, art_pages) = (home.or(pages).unwrap_or(0), pages.or(home).unwrap_or(0));
         let version = git_version(&repo);
         let game_check = check_game(&settings.game_dir);
@@ -190,6 +177,7 @@ impl VictoriaApp {
             settings,
             page: Page::Play,
             job: None,
+            activity: crate::activity::Activity::load(),
             chain: None,
             log: Vec::new(),
             state: "Ready".into(),
@@ -197,8 +185,8 @@ impl VictoriaApp {
             last_exit: None,
             diagnostic: false,
             logo,
-            mark,
             wordmark,
+            game_logo,
             art_home,
             art_pages,
             show_output: false,
@@ -226,6 +214,18 @@ impl VictoriaApp {
 
     fn flash(&mut self, text: impl Into<String>) {
         self.note = Some((text.into(), Instant::now()));
+    }
+
+    fn set_background(&mut self, ctx: &egui::Context, path: Option<PathBuf>) -> Result<(), String> {
+        let image_path = path.clone().unwrap_or_else(|| default_home_art(&self.repo));
+        let image = theme::load_image(&image_path).ok_or_else(|| "Could not open that image. Choose a PNG or JPEG file.".to_string())?;
+        self.settings.background = path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        if self.art_home == self.art_pages {
+            self.art_home = self.live.add_art(ctx, image, false);
+        } else {
+            self.live.replace_art(ctx, self.art_home, image);
+        }
+        Ok(())
     }
 
     fn refresh_mods(&mut self) {
@@ -260,6 +260,7 @@ impl VictoriaApp {
         match Job::spawn(label.to_string(), kind, &command, &self.repo) {
             Ok(job) => {
                 self.job = Some(job);
+                self.show_output = true;
                 self.state = state.to_string();
                 self.last_exit = None;
             }
@@ -352,11 +353,13 @@ impl VictoriaApp {
         match action {
             Action::Stop => {
                 self.chain = None;
-                if let Some(job) = self.job.as_mut() {
+                if let Some(mut job) = self.job.take() {
                     job.stop();
+                    if job.kind == Kind::Game { self.activity.checkpoint(true); }
                 }
-                self.log.push("Stopping ...".into());
-                self.state = "Stopping".into();
+                self.log.push("Stopped.".into());
+                self.state = "Stopped".into();
+                self.last_exit = None;
             }
             Action::Diagnostic => self.start_play(true),
             Action::Tool(name) => self.run_tool(name),
@@ -428,49 +431,55 @@ impl VictoriaApp {
         self.flash("Copied your info to the clipboard.");
     }
 
-    /// The sidebar, as the MISTY launcher's: the mark at the top, the pages as round icons in a glass pill in
-    /// the middle, About in its own glass circle at the foot, on a darker band.
-    fn sidebar(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        // (Its darker band is the backdrop's, under the glass: `live::Live::paint`.)
-        // Victoria's mark (assets/logo.png), as wide as the sidebar allows.
-        if let Some(mark) = &self.mark {
-            let size = mark.resolution_vec2();
-            let w = (rect.width() - 22.0).min(size.x);
-            let h = w * size.y / size.x.max(1.0);
-            let at = Rect::from_min_size(Pos2::new(rect.center().x - w / 2.0, rect.top() + 20.0), Vec2::new(w, h));
-            ui.painter().image(mark.id(), at, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+    /// A single baseline for the wordmark, centered navigation, and window controls.
+    fn navigation(&mut self, ui: &mut egui::Ui, window: Rect) {
+        let y = window.top() + HEADER_HEIGHT * 0.5;
+        if let Some(wordmark) = &self.wordmark {
+            let size = wordmark.resolution_vec2();
+            let scale = (94.0 / size.x.max(1.0)).min(31.0 / size.y.max(1.0));
+            let rect = Rect::from_center_size(Pos2::new(window.left() + 62.0, y), size * scale);
+            ui.painter().image(wordmark.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+        } else {
+            ui.painter().text(Pos2::new(window.left() + 62.0, y), egui::Align2::CENTER_CENTER,
+                "VICTORIA", egui::FontId::new(15.0, theme::heavy()), TEXT);
         }
-
-        let pages = [Page::Play, Page::Mods, Page::Settings, Page::Controls, Page::Saves, Page::Tools];
-        let (size, gap, pad) = (46.0, 6.0, 7.0);
-        let height = pages.len() as f32 * size + (pages.len() - 1) as f32 * gap + 2.0 * pad;
-        let group = Rect::from_center_size(rect.center(), Vec2::new(size + 2.0 * pad, height));
-        remember_glass(ui, egui::Id::unique("sidebar group"), group, group.width() / 2.0);
-        let mut inner = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(group.shrink(pad))
-                .layout(egui::Layout::top_down(egui::Align::Center)),
-        );
-        inner.spacing_mut().item_spacing.y = gap;
-        for page in pages {
-            if round_icon(&mut inner, page.icon(), self.page == page, size, &t(page.label())).clicked() {
-                self.page = page;
+        let pages = [Some(Page::Play), Some(Page::Settings), Some(Page::Controls), Some(Page::Mods),
+            Some(Page::Saves), Some(Page::Tools), Some(Page::About), None];
+        let font = egui::FontId::new(11.0, theme::semi());
+        let tabs = pages.map(|page| {
+            let label = page.map_or_else(|| t("Output"), |page| t(page.label())).to_uppercase();
+            let width = ui.painter().layout_no_wrap(label.clone(), font.clone(), TEXT).size().x;
+            (page, label, width + 24.0)
+        });
+        let mut x = window.center().x - 0.5 * tabs.iter().map(|tab| tab.2).sum::<f32>();
+        for (page, label, width) in tabs {
+            let rect = Rect::from_min_size(Pos2::new(x, y - 16.0), Vec2::new(width, 32.0));
+            let resp = ui.put(rect, egui::Button::new(RichText::new(label).font(font.clone())
+                .color(if page == Some(self.page) || (page.is_none() && self.page == Page::Play && self.show_output) { TEXT } else { MUTED }))
+                .frame(false));
+            let active = if page.is_none() { self.page == Page::Play && self.show_output }
+                else { page == Some(self.page) && (self.page != Page::Play || !self.show_output) };
+            if active {
+                let point = Pos2::new(rect.center().x, rect.bottom() - 1.0);
+                ui.painter().line_segment([point - Vec2::new(9.0, 0.0), point + Vec2::new(9.0, 0.0)], egui::Stroke::new(2.0, PINK));
             }
-        }
-        let foot = Rect::from_center_size(Pos2::new(rect.center().x, rect.bottom() - 56.0), Vec2::splat(size + 2.0 * pad));
-        remember_glass(ui, egui::Id::unique("sidebar foot"), foot, foot.width() / 2.0);
-        let mut inner = ui.new_child(
-            egui::UiBuilder::new().max_rect(foot.shrink(pad)).layout(egui::Layout::top_down(egui::Align::Center)),
-        );
-        if round_icon(&mut inner, Icon::Info, self.page == Page::About, size, &t("About")).clicked() {
-            self.page = Page::About;
+            if resp.clicked() {
+                if let Some(page) = page {
+                    self.page = page;
+                    if page == Page::Play { self.show_output = false; }
+                } else {
+                    self.show_output = self.page != Page::Play || !self.show_output;
+                    self.page = Page::Play;
+                }
+            }
+            x += width;
         }
     }
 
     /// The window's own minimise and close, thin lines in its top right corner.
     fn window_controls(&mut self, ui: &mut egui::Ui, window: Rect) {
         for (i, close) in [(0, true), (1, false)] {
-            let centre = Pos2::new(window.right() - 26.0 - i as f32 * 32.0, window.top() + 22.0);
+            let centre = Pos2::new(window.right() - 26.0 - i as f32 * 32.0, window.top() + HEADER_HEIGHT * 0.5);
             let rect = Rect::from_center_size(centre, Vec2::splat(26.0));
             let response = ui
                 .interact(rect, egui::Id::unique(("window control", i)), egui::Sense::click())
@@ -514,63 +523,6 @@ impl VictoriaApp {
         }
     }
 
-    /// The top row, as the MISTY launcher's: the game on the left, what runs in the middle (with a spinner),
-    /// the card on the right.
-    fn top_row(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        let third = rect.width() / 3.0;
-        let at = |i: f32| Rect::from_min_size(Pos2::new(rect.left() + i * third, rect.top()), Vec2::new(third, rect.height()));
-        let found = settings::game_exe_present(&self.settings.game_dir);
-        let mut left = ui.new_child(egui::UiBuilder::new().max_rect(at(0.0)).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        widgets::chip(&mut left, "game", Vec2::new(16.0, 8.0), |ui| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                ui.label(RichText::new(t("Your game")).size(10.5).color(MUTED));
-                let (text, colour) = if found { ("GTA VI · Series build", TEXT) } else { ("Not chosen yet", WARN) };
-                ui.label(label(&t(text), 13.0, colour));
-            });
-        });
-        let mut middle = ui.new_child(egui::UiBuilder::new().max_rect(at(1.0)).layout(egui::Layout::top_down(egui::Align::Center)));
-        middle.add_space(((rect.height() - 46.0) / 2.0).max(0.0));
-        let running = self.job.as_ref().map(|job| (job.label.clone(), job.started.elapsed().as_secs()));
-        widgets::chip(&mut middle, "status", Vec2::new(16.0, 8.0), |ui| {
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    match &running {
-                        Some((what, secs)) => {
-                            ui.label(label(&self.state, 12.5, TEXT));
-                            ui.label(RichText::new(format!("{what} · {secs}s")).size(10.5).color(MUTED));
-                        }
-                        None => {
-                            let (colour, text) = self.rail_state();
-                            ui.label(label(&t(text), 12.5, colour));
-                            ui.label(RichText::new(format!("Victoria {}", self.version)).size(10.5).color(MUTED));
-                        }
-                    }
-                });
-                ui.add_space(6.0);
-                if running.is_some() {
-                    ui.add(egui::Spinner::new().size(18.0).color(PINK));
-                }
-            });
-        });
-        let mut right = ui.new_child(egui::UiBuilder::new().max_rect(at(2.0)).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        right.vertical(|ui| {
-            ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                let name = self.card.names.first().cloned().unwrap_or_else(|| t("Graphics card").to_string());
-                ui.label(label(&name, 13.0, TEXT));
-                let vram = if self.card.vram > 0 {
-                    format!("{:.0} GB · ", self.card.vram as f64 / (1u64 << 30) as f64)
-                } else {
-                    String::new()
-                };
-                let console = if self.settings.series_s { "Series S" } else { "Series X" };
-                ui.label(RichText::new(format!("{vram}{console}")).size(10.5).color(MUTED));
-            });
-        });
-    }
-
     /// A page's head: the way back to Home, its name in the heavy face, and what it is for.
     fn page_head(&mut self, ui: &mut egui::Ui, title: &str, subtitle: &str) {
         if pill(ui, Some(Icon::Back), &t("Back"), Tone::Glass, 30.0).clicked() {
@@ -589,38 +541,98 @@ impl VictoriaApp {
         match self.last_exit {
             Some(0) => (OK, "Ready"),
             Some(_) => (DANGER, "Stopped"),
-            None => (FAINT, "Ready"),
+            None => (OK, "Ready"),
         }
     }
 
-    /// Home's bottom row, as the MISTY launcher's: pills to the mods and the output on the left, the tools a
-    /// bug report wants on the right; a note just said sits above it.
+    /// The three dashboard shortcuts sit below the hero, beside the session card.
     fn home_bottom(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        let mut left = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        if pill(&mut left, Some(Icon::Grid), &t("Mods"), Tone::Glass, 38.0).clicked() {
-            self.page = Page::Mods;
-        }
-        let output = if self.show_output { t("Hide output") } else { t("Output") };
-        if pill(&mut left, Some(Icon::Log), &output, Tone::Glass, 38.0).clicked() {
-            self.show_output = !self.show_output;
-        }
-        if let Some((text, at)) = &self.note {
-            if at.elapsed() < Duration::from_secs(8) {
-                left.add_space(8.0);
-                left.label(RichText::new(text).size(11.5).color(MUTED));
+        let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Min)));
+        row.spacing_mut().item_spacing.x = 12.0;
+        let available = (rect.width() - 24.0).max(1.0);
+        for (index, page, title, description) in [
+            (0, Page::Saves, "SAVES", "Your local profiles"),
+            (1, Page::Mods, "MODS", "Manage your mods"),
+            (2, Page::Tools, "TOOLS", "Diagnostics & more"),
+        ] {
+            let width = if index == 0 { available * 0.42 } else { available * 0.29 };
+            let (tile, response) = row.allocate_exact_size(Vec2::new(width, rect.height()), egui::Sense::click());
+            remember_glass(&row, response.id, tile, 12.0);
+            let paint = row.painter();
+            if response.hovered() { paint.rect_filled(tile, 12.0, Color32::from_rgba_unmultiplied(255, 255, 255, 20)); }
+            let mut text_x = tile.left() + 15.0;
+            if index == 0 && width >= 210.0 {
+                if let Some(texture) = self.live.texture(self.art_home) {
+                    let thumb = Rect::from_min_size(tile.min + Vec2::new(12.0, 12.0), Vec2::new(88.0, tile.height() - 24.0));
+                    paint.image(texture, thumb, Rect::from_min_max(Pos2::new(0.22, 0.28), Pos2::new(0.78, 0.88)), Color32::WHITE);
+                    text_x = thumb.right() + 12.0;
+                }
             }
+            paint.text(Pos2::new(text_x, tile.top() + 16.0), egui::Align2::LEFT_TOP, title, egui::FontId::new(12.0, theme::semi()), TEXT);
+            paint.text(Pos2::new(text_x, tile.top() + 40.0), egui::Align2::LEFT_TOP, description, egui::FontId::proportional(10.5), MUTED);
+            paint.text(Pos2::new(text_x, tile.bottom() - 14.0), egui::Align2::LEFT_BOTTOM, "Open  →", egui::FontId::proportional(10.5), ORANGE);
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.page = page; }
         }
-        let mut right = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        if pill(&mut right, Some(Icon::Folder), &t("Logs"), Tone::Glass, 38.0).clicked() {
-            self.open_folder(settings::logs_dir());
-        }
-        if pill(&mut right, Some(Icon::Bug), &t("Diagnostic mode"), Tone::Glass, 38.0).clicked() {
-            self.pending = Some(Pending::diagnostic());
-        }
-        if pill(&mut right, Some(Icon::Copy), &t("Copy my info"), Tone::Glass, 38.0).clicked() {
-            let ctx = right.ctx().clone();
-            self.copy_info(&ctx);
-        }
+    }
+
+    /// Only report session details that Victoria can actually observe.
+    fn home_status(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        remember_glass(ui, egui::Id::unique("home status"), rect, 14.0);
+        let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(17.0)).layout(egui::Layout::top_down(egui::Align::Min)));
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(&mut inner, |inner| {
+            inner.spacing_mut().item_spacing.y = 3.0;
+            inner.label(RichText::new("SESSION ACTIVITY").size(11.0).color(MUTED));
+            inner.add_space(7.0);
+            let (colour, state) = self.rail_state();
+            let seconds = self.activity.seconds();
+            let last = self.activity.last_started().and_then(|n| i64::try_from(n).ok()).and_then(|n| chrono::DateTime::from_timestamp(n, 0))
+                .map(|t| t.with_timezone(&chrono::Local).format("%b %d, %H:%M").to_string())
+                .unwrap_or_else(|| "No launches yet".to_string());
+            let detail = if self.state != state { self.state.clone() }
+                else if self.job.is_some() { "Launch in progress".to_string() }
+                else if state == "Stopped" { "Last run ended".to_string() }
+                else { "Waiting for the next launch".to_string() };
+            let rows = [
+                (t(state).to_string(), detail, colour),
+                ("Launcher playtime".to_string(), format!("{}h {:02}m, including menus", seconds / 3600, (seconds % 3600) / 60), ORANGE),
+                ("Last launched".to_string(), last, ORANGE),
+            ];
+            let mut previous: Option<Pos2> = None;
+            for (title, detail, dot_colour) in rows {
+                let response = inner.horizontal(|ui| {
+                    let (dot, _) = ui.allocate_exact_size(Vec2::new(16.0, 35.0), egui::Sense::hover());
+                    let center = Pos2::new(dot.center().x, dot.top() + 10.0);
+                    if let Some(prior) = previous {
+                        ui.painter().line_segment([prior + Vec2::new(0.0, 5.0), center - Vec2::new(0.0, 5.0)], egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 190, 165, 110)));
+                    }
+                    ui.painter().circle_filled(center, 5.0, dot_colour);
+                    previous = Some(center);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.label(RichText::new(title).size(12.0).color(TEXT));
+                        ui.label(RichText::new(detail).size(10.5).color(MUTED));
+                    });
+                });
+                response.response.on_hover_text("Time is measured by Victoria while the game is running.");
+            }
+            inner.add_space(6.0);
+            widgets::glass_divider(inner);
+            inner.add_space(5.0);
+            inner.label(RichText::new("LAUNCH SETTINGS").size(10.5).color(MUTED));
+            inner.label(RichText::new(if self.settings.series_s { "Xbox Series S" } else { "Xbox Series X" }).size(12.0).color(TEXT));
+            inner.label(RichText::new(if self.settings.precompile { "Pipeline preload enabled" } else { "Pipeline preload off" }).size(10.5).color(MUTED));
+            inner.add_space(5.0);
+            widgets::glass_divider(inner);
+            inner.add_space(4.0);
+            inner.horizontal_wrapped(|inner| {
+                if inner.button("Output").clicked() { self.show_output = true; }
+                if inner.button("Logs").clicked() { self.open_folder(settings::logs_dir()); }
+                if inner.button("Copy info").clicked() { self.copy_info(inner.ctx()); }
+            });
+            if let Some((note, at)) = &self.note {
+                if at.elapsed() < Duration::from_secs(8) { inner.label(RichText::new(note).size(10.0).color(MUTED)); }
+            }
+        });
     }
 
     /// The output drawer on Home's right: what the runtime and the scripts say.
@@ -630,6 +642,9 @@ impl VictoriaApp {
         inner.horizontal(|ui| {
             ui.label(heading(&t("OUTPUT"), 16.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button(t("Hide")).clicked() {
+                    self.show_output = false;
+                }
                 if ui.small_button(t("Clear")).clicked() {
                     self.log.clear();
                 }
@@ -652,49 +667,38 @@ impl VictoriaApp {
     /// Home, as the MISTY launcher's server screen: a small pill saying what this start will be, the name in
     /// the heavy face, a few lines on what it is, PLAY and CONFIGURE.
     fn page_play(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(44.0);
-        let summary = if self.settings.series_s { "SERIES S / LARP" } else { "SERIES X / LARP" };
-        widgets::chip(ui, "summary", Vec2::new(14.0, 6.0), |ui| {
-            ui.horizontal(|ui| {
-                let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), egui::Sense::hover());
-                ui.painter().circle_filled(dot.center(), 3.5, if self.job.is_some() { ORANGE } else { PINK });
-                ui.label(label(summary, 11.5, TEXT));
-            });
-        });
-        ui.add_space(14.0);
-        // The title: Victoria's wordmark; the name in the heavy face only if its file is missing.
-        match &self.wordmark {
-            Some(wordmark) => {
-                let size = wordmark.resolution_vec2();
-                let h = 180.0f32.min(ui.available_height() * 0.4);
-                ui.add(egui::Image::new(egui::load::SizedTexture::new(wordmark.id(), Vec2::new(h * size.x / size.y.max(1.0), h))));
+        ui.add_space(35.0);
+        // The player's game logo, with a text fallback if its file is missing.
+        match &self.game_logo {
+            Some(game_logo) => {
+                let size = game_logo.resolution_vec2();
+                let h = 140.0f32.min(ui.available_height() * 0.43);
+                ui.add(egui::Image::new(egui::load::SizedTexture::new(game_logo.id(), Vec2::new(h * size.x / size.y.max(1.0), h))));
             }
             None => {
-                ui.label(heading("VICTORIA", 78.0));
+                ui.label(heading("GRAND THEFT AUTO VI", 34.0));
             }
         }
         ui.add_space(4.0);
-        ui.allocate_ui(Vec2::new(480.0, 0.0), |ui| {
-            ui.label(
-                RichText::new(t(
-                    "Run your own copy of the Xbox Series game on PC. Press F10 for settings and F3 for performance stats.",
-                ))
-                .size(13.0)
-                .color(MUTED),
-            );
-        });
-        ui.add_space(24.0);
+        ui.label(RichText::new("YOUR GAME  ·  SINGLE PLAYER").size(14.0).color(MUTED));
+        ui.add_space(10.0);
+        widgets::glass_divider(ui);
+        ui.add_space(5.0);
+        let seconds = self.activity.seconds();
+        ui.label(RichText::new(format!("Launcher playtime: {}h {:02}m   ·   {}", seconds / 3600, (seconds % 3600) / 60,
+            if self.settings.series_s { "Xbox Series S" } else { "Xbox Series X" })).size(11.0).color(MUTED));
+        ui.add_space(16.0);
         ui.horizontal(|ui| {
             let running = self.job.is_some();
             if running {
                 if pill(ui, Some(Icon::Stop), &t("Stop"), Tone::Danger, 48.0).clicked() {
                     self.pending = Some(Pending::stop());
                 }
-            } else if pill(ui, Some(Icon::Play), &t("Play"), Tone::Accent, 48.0).clicked() {
+            } else if pill(ui, Some(Icon::Play), &t("Launch game"), Tone::Accent, 44.0).clicked() {
                 self.start_play(false);
             }
             ui.add_space(4.0);
-            if pill(ui, Some(Icon::Gear), &t("Configure"), Tone::Glass, 48.0).clicked() {
+            if pill(ui, Some(Icon::Gear), &t("Options"), Tone::Glass, 44.0).clicked() {
                 self.page = Page::Settings;
             }
         });
@@ -727,6 +731,37 @@ impl VictoriaApp {
         });
         card(ui, "Pipeline preload", "Warm pipelines from earlier runs before starting play", |ui| {
             ui.checkbox(&mut self.settings.precompile, "Preload pipelines before play");
+        });
+        card(ui, "Liquid glass", "Changes preview immediately. Select Save to keep them.", |ui| {
+            let glass = &mut self.settings.glass;
+            ui.add(egui::Slider::new(&mut glass.frost, 0.0..=1.0).text("Frost"));
+            ui.add(egui::Slider::new(&mut glass.refraction, 0.0..=1.0).text("Refraction"));
+            ui.add(egui::Slider::new(&mut glass.highlight, 0.0..=1.0).text("Edge lighting"));
+            ui.add(egui::Slider::new(&mut glass.tint, 0.0..=0.8).text("Dark tint"));
+            if ui.button("Reset glass").clicked() { *glass = settings::GlassSettings::default(); }
+        });
+        card(ui, "Dashboard artwork", "Choose a PNG or JPEG from your computer", |ui| {
+            let name = if self.settings.background.is_empty() { "Default sunset" } else { &self.settings.background };
+            ui.label(RichText::new(name).size(11.0).color(MUTED));
+            ui.horizontal(|ui| {
+                if ui.button("Choose image").clicked() {
+                    if let Some(path) = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg"]).pick_file() {
+                        match self.set_background(ui.ctx(), Some(path)) {
+                            Ok(()) => self.flash("Artwork updated. Select Save to keep it."),
+                            Err(error) => self.flash(error),
+                        }
+                    }
+                }
+                if ui.button("Use default").clicked() {
+                    match self.set_background(ui.ctx(), None) {
+                        Ok(()) => self.flash("Default artwork restored. Select Save to keep it."),
+                        Err(error) => self.flash(error),
+                    }
+                }
+            });
+            if let Some((note, at)) = &self.note {
+                if at.elapsed() < Duration::from_secs(8) { ui.label(RichText::new(note).size(11.0).color(TEXT)); }
+            }
         });
         if ui.button("Save").clicked() {
             match self.settings.save() {
@@ -794,6 +829,7 @@ impl VictoriaApp {
             ui.label(RichText::new(ABOUT).size(12.5).color(TEXT));
         });
         ui.add_space(14.0);
+        ui.label(RichText::new("Dashboard photo: Miami Sunset by Joe deSousa (CC0), Wikimedia Commons.").size(10.5).color(MUTED));
         for line in CREDITS.lines() {
             if line.trim().is_empty() {
                 ui.add_space(6.0);
@@ -869,6 +905,7 @@ impl eframe::App for VictoriaApp {
         if let Some(job) = self.job.as_mut() {
             let lines = job.drain();
             for line in lines {
+                if job.kind == Kind::Game { self.activity.observe(&line); }
                 self.state = commands::state_for_line(&self.state, &line);
                 self.log.push(line);
             }
@@ -878,11 +915,13 @@ impl eframe::App for VictoriaApp {
             }
             if let Some(code) = job.poll() {
                 for line in job.drain() {
+                    if job.kind == Kind::Game { self.activity.observe(&line); }
                     self.state = commands::state_for_line(&self.state, &line);
                     self.log.push(line);
                 }
                 let label = job.label.clone();
                 let kind = job.kind;
+                if kind == Kind::Game { self.activity.checkpoint(true); }
                 self.job = None;
                 self.last_exit = code;
                 self.state = match code {
@@ -897,6 +936,7 @@ impl eframe::App for VictoriaApp {
                     self.open_folder(settings::logs_dir());
                 }
             } else {
+                if job.kind == Kind::Game { self.activity.checkpoint(false); }
                 ctx.request_repaint_after(Duration::from_millis(80));
             }
         }
@@ -904,37 +944,42 @@ impl eframe::App for VictoriaApp {
         self.live.update(&ctx);
         let window = ctx.viewport_rect();
         let art = if self.page == Page::Play { self.art_home } else { self.art_pages };
-        // The layout, as the MISTY launcher's: the sidebar, then the page under a row of chips.
-        let side = Rect::from_min_max(window.min, Pos2::new(window.left() + SIDEBAR, window.bottom()));
-        self.live.paint(&ctx, window, WINDOW_RADIUS, art, side, &self.glass);
-        self.sidebar(root, side);
-        let content = Rect::from_min_max(Pos2::new(side.right() + 40.0, window.top()), Pos2::new(window.right() - 40.0, window.bottom()));
-        // The window moves by its top (it has no title bar of Windows' own); a double click maximises it.
-        let top = Rect::from_min_max(Pos2::new(side.right(), window.top()), Pos2::new(window.right() - 80.0, window.top() + 96.0));
-        let drag = root.interact(top, egui::Id::unique("window drag"), egui::Sense::click_and_drag());
-        if drag.drag_started() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-        }
-        if drag.double_clicked() {
-            let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-        }
-        self.top_row(root, Rect::from_min_max(Pos2::new(content.left(), window.top() + 40.0), Pos2::new(content.right(), window.top() + 92.0)));
-
-        let home = self.page == Page::Play;
-        let bottom = if home { window.bottom() - 96.0 } else { window.bottom() - 20.0 };
-        let page = Rect::from_min_max(Pos2::new(content.left(), window.top() + 108.0), Pos2::new(content.right(), bottom));
-        let mut ui = root.new_child(egui::UiBuilder::new().max_rect(page).layout(egui::Layout::top_down(egui::Align::Min)));
-        ui.set_clip_rect(page.expand2(Vec2::new(24.0, 0.0)));
-        if home {
-            self.page_play(&mut ui);
-            if self.show_output || (self.job.is_some() && !self.log.is_empty()) {
-                let drawer = Rect::from_min_max(Pos2::new(page.center().x + 40.0, page.top() + 30.0), Pos2::new(page.right(), page.bottom() - 8.0));
-                self.output_drawer(root, drawer);
+        // A quiet header and a wide artwork-led dashboard.
+        let header = Rect::from_min_max(window.min, Pos2::new(window.right(), window.top() + HEADER_HEIGHT));
+        self.live.paint(&ctx, window, WINDOW_RADIUS, art, header, &self.glass, self.settings.glass);
+        let drag_regions = [
+            Rect::from_min_max(window.min + Vec2::new(8.0, 8.0), window.min + Vec2::new(146.0, HEADER_HEIGHT - 3.0)),
+            Rect::from_min_max(Pos2::new(window.right() - 146.0, window.top() + 8.0), Pos2::new(window.right() - 76.0, header.bottom() - 3.0)),
+        ];
+        for (i, rect) in drag_regions.into_iter().enumerate() {
+            let drag = root.interact(rect, egui::Id::unique(("window drag", i)), egui::Sense::click_and_drag());
+            if drag.drag_started() { ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag); }
+            if drag.double_clicked() {
+                let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
             }
-            let row = Rect::from_min_max(Pos2::new(content.left(), window.bottom() - 82.0), Pos2::new(content.right(), window.bottom() - 34.0));
-            self.home_bottom(root, row);
+        }
+        self.navigation(root, window);
+        let content = Rect::from_min_max(Pos2::new(window.left() + 38.0, window.top() + HEADER_HEIGHT + 14.0), Pos2::new(window.right() - 38.0, window.bottom() - 28.0));
+        let home = self.page == Page::Play;
+        let bottom = if home { content.bottom() - 112.0 } else { content.bottom() };
+        let page = Rect::from_min_max(content.min, Pos2::new(content.right(), bottom));
+        if home {
+            let rail_width = 270.0;
+            let rail = Rect::from_min_max(Pos2::new(page.right() - rail_width, page.top() + 70.0), Pos2::new(page.right(), content.bottom()));
+            let hero = Rect::from_min_max(page.min, Pos2::new(rail.left() - 24.0, page.bottom()));
+            let mut ui = root.new_child(egui::UiBuilder::new().max_rect(hero).layout(egui::Layout::top_down(egui::Align::Min)));
+            ui.set_clip_rect(hero);
+            self.page_play(&mut ui);
+            if self.show_output {
+                self.output_drawer(root, rail);
+            } else {
+                self.home_status(root, rail);
+            }
+            self.home_bottom(root, Rect::from_min_max(Pos2::new(content.left(), content.bottom() - 96.0), Pos2::new(rail.left() - 24.0, content.bottom())));
         } else {
+            let mut ui = root.new_child(egui::UiBuilder::new().max_rect(page).layout(egui::Layout::top_down(egui::Align::Min)));
+            ui.set_clip_rect(page);
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(&mut ui, |ui| {
                 ui.set_width(ui.available_width() - 8.0);
                 match self.page {
@@ -1061,6 +1106,12 @@ fn row(ui: &mut egui::Ui, label: &str, hint: &str, add: impl FnOnce(&mut egui::U
         });
         ui.add_space(6.0);
     });
+}
+
+fn default_home_art(repo: &Path) -> PathBuf {
+    // Joe deSousa, Miami Sunset, CC0: https://commons.wikimedia.org/wiki/File:Miami_Sunset_(45863661094).jpg
+    let photo = repo.join("assets").join("miami-sunset.png");
+    if photo.is_file() { photo } else { repo.join("assets").join("hero.png") }
 }
 
 fn folder_row(ui: &mut egui::Ui, label: &str, hint: &str, value: &mut String) {

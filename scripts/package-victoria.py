@@ -120,7 +120,7 @@ def package(runtime, launcher, shaders, revision, runtime_revision, sdk, optisca
         "LICENSE": ROOT / "LICENSE",
         "README.md": ROOT / "README.md",
     }
-    for image in ("hero.png", "victoria-hero.png", "victoria-logo.png", "victoria-wordmark.png"):
+    for image in ("game-logo.png", "hero.png", "logo.png", "miami-sunset.png", "victoria-hero.png", "victoria-logo.png", "victoria-wordmark.png"):
         files[f"assets/{image}"] = ROOT / "assets" / image
     for relative in (
         "Enable-OptiScaler.cmd", "Disable-OptiScaler.cmd", "scripts/optiscaler-larp.ps1",

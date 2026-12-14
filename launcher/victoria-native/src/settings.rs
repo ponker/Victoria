@@ -38,6 +38,33 @@ pub(crate) fn valid_adapter(text: &str) -> bool {
     crate::cards::valid_adapter(text)
 }
 
+/// Launcher-only appearance preferences, stored alongside the existing settings.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GlassSettings {
+    pub frost: f32,
+    pub refraction: f32,
+    pub highlight: f32,
+    pub tint: f32,
+}
+
+impl Default for GlassSettings {
+    fn default() -> Self {
+        Self { frost: 0.94, refraction: 0.48, highlight: 0.55, tint: 0.46 }
+    }
+}
+
+impl GlassSettings {
+    fn from_json(value: Option<&serde_json::Value>) -> Self {
+        let mut glass: Self = value.cloned().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+        glass.frost = glass.frost.clamp(0.0, 1.0);
+        glass.refraction = glass.refraction.clamp(0.0, 1.0);
+        glass.highlight = glass.highlight.clamp(0.0, 1.0);
+        glass.tint = glass.tint.clamp(0.0, 0.8);
+        glass
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -66,6 +93,7 @@ pub struct Settings {
     pub adapter: String,
     pub last_switches: String,
     pub background: String,
+    pub glass: GlassSettings,
     pub check_updates: bool,
     pub language: String,
     pub dred: bool,
@@ -102,6 +130,7 @@ impl Default for Settings {
             adapter: String::new(),
             last_switches: String::new(),
             background: String::new(),
+            glass: GlassSettings::default(),
             check_updates: true,
             language: String::new(),
             dred: false,
@@ -199,6 +228,7 @@ impl Settings {
             adapter: text("adapter").unwrap_or_default(),
             last_switches: text("last_switches").unwrap_or_default(),
             background: text("background").unwrap_or_default(),
+            glass: GlassSettings::from_json(object.get("glass")),
             check_updates: flag("check_updates", true),
             language: text("language").unwrap_or_default(),
             dred: flag("dred", false),
@@ -273,6 +303,18 @@ pub fn mods_dir_of(settings: &Settings, repo: &std::path::Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn glass_preferences_keep_defaults_for_old_files_and_bound_saved_values() {
+        assert_eq!(GlassSettings::from_json(None), GlassSettings::default());
+        let value = serde_json::json!({"frost": 0.4, "refraction": 5.0, "tint": -0.1});
+        let glass = GlassSettings::from_json(Some(&value));
+        assert_eq!(glass.frost, 0.4);
+        assert_eq!(glass.refraction, 1.0);
+        assert_eq!(glass.tint, 0.0);
+        assert_eq!(glass.highlight, GlassSettings::default().highlight);
+        assert_eq!(GlassSettings::from_json(Some(&serde_json::to_value(glass).unwrap())), glass);
+    }
+
     use super::*;
 
     #[test]

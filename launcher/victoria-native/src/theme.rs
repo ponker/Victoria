@@ -8,14 +8,14 @@ use eframe::egui::{self, Color32, Stroke};
 use std::path::Path;
 use std::sync::Arc;
 
-pub const BG: Color32 = Color32::from_rgb(0x15, 0x0a, 0x28);
-pub const PANEL: Color32 = Color32::from_rgb(0x1d, 0x0f, 0x36);
-pub const PANEL2: Color32 = Color32::from_rgb(0x24, 0x13, 0x41);
+pub const BG: Color32 = Color32::from_rgb(0x16, 0x15, 0x1c);
+pub const PANEL: Color32 = Color32::from_rgb(0x28, 0x25, 0x2f);
+pub const PANEL2: Color32 = Color32::from_rgb(0x32, 0x2c, 0x39);
 pub const RAISED: Color32 = Color32::from_rgb(0x30, 0x1b, 0x52);
 pub const LINE: Color32 = Color32::from_rgb(0x2f, 0x1b, 0x4f);
 pub const EDGE: Color32 = Color32::from_rgb(0x4a, 0x31, 0x70);
 pub const TEXT: Color32 = Color32::from_rgb(0xfb, 0xf4, 0xff);
-pub const MUTED: Color32 = Color32::from_rgb(0xb9, 0xa8, 0xd4);
+pub const MUTED: Color32 = Color32::from_rgb(0xc7, 0xbb, 0xc8);
 pub const FAINT: Color32 = Color32::from_rgb(0x80, 0x6c, 0xa0);
 /// The mark's sunset: purple, hot pink (the accent), orange.
 pub const VIOLET_DEEP: Color32 = Color32::from_rgb(0x7c, 0x3a, 0xed);
@@ -176,4 +176,25 @@ pub fn window_icon() -> Option<egui::IconData> {
         width: 256,
         height: 256,
     })
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+
+    #[test]
+    fn dashboard_accepts_png_and_jpeg_and_rejects_invalid_files() {
+        let dir = std::env::temp_dir().join(format!("victoria-art-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let picture = image::RgbImage::from_pixel(3, 2, image::Rgb([200, 100, 50]));
+        for name in ["picture.png", "picture.jpg"] {
+            let path = dir.join(name);
+            picture.save(&path).unwrap();
+            assert_eq!(load_image(&path).unwrap().resolution(), [3, 2]);
+        }
+        let bad = dir.join("bad.jpg");
+        std::fs::write(&bad, b"not an image").unwrap();
+        assert!(load_image(&bad).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

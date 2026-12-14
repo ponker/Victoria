@@ -72,6 +72,9 @@ class PackageVictoria(unittest.TestCase):
     def test_release_includes_frame_generation_runtime(self):
         self.make_package(self.sdk_archive())
         with zipfile.ZipFile(self.output) as archive:
+            self.assertEqual(archive.read('Victoria/assets/miami-sunset.png'), (ROOT / 'assets/miami-sunset.png').read_bytes())
+            self.assertEqual(archive.read('Victoria/assets/logo.png'), (ROOT / 'assets/logo.png').read_bytes())
+            self.assertEqual(archive.read('Victoria/assets/game-logo.png'), (ROOT / 'assets/game-logo.png').read_bytes())
             for name in ('OptiScaler.dll', 'libxess_fg.dll', 'fakenvapi.dll', 'libxell.dll',
                          'amd_fidelityfx_framegeneration_dx12.dll', 'D3D12_Optiscaler/D3D12Core.dll'):
                 self.assertEqual(archive.read(f'Victoria/bin/{name}'), name.encode())

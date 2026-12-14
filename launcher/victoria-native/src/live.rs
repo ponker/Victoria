@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The backdrop and the liquid-glass panels. The backdrop is a piece of art (assets/hero.png on Home,
-//! assets/victoria-hero.png on the other pages): a wide banner laid along the bottom of the window, its sky
-//! carried up to the top (the texture's top row, clamped), darkened toward the left where the text stands, as
-//! the MISTY launcher lays its art behind the page. Without art, a slow aurora stands in. The glass is a
+//! assets/victoria-hero.png on the other pages), cropped to cover the window and darkened toward the
+//! left where the text stands. Without art, a slow aurora stands in. The glass is a
 //! frosted copy of the same art, bent a little, with a bright rim (Liquid Glass, after
 //! liquid-glass.ybouane.com).
 
+use crate::settings::GlassSettings;
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 use std::time::Instant;
 
@@ -36,9 +36,9 @@ impl Live {
     }
 
     /// Adds a piece of art; its index is the one [`Live::paint`] takes.
-    pub fn add_art(&mut self, ctx: &egui::Context, mut image: egui::ColorImage) -> usize {
+    pub fn add_art(&mut self, ctx: &egui::Context, mut image: egui::ColorImage, smooth: bool) -> usize {
         let aspect = image.resolution()[0] as f32 / image.resolution()[1].max(1) as f32;
-        smooth_sky(&mut image);
+        if smooth { smooth_sky(&mut image); }
         let frost = frosted(&image);
         let n = self.art.len();
         self.art.push(Art {
@@ -47,6 +47,21 @@ impl Live {
             aspect,
         });
         n
+    }
+
+    /// Replace an existing image without retaining its textures on every selection.
+    pub fn replace_art(&mut self, ctx: &egui::Context, which: usize, image: egui::ColorImage) {
+        let aspect = image.resolution()[0] as f32 / image.resolution()[1].max(1) as f32;
+        let frost = frosted(&image);
+        self.art[which] = Art {
+            back: ctx.load_texture(format!("art{which}"), image, egui::TextureOptions::LINEAR),
+            frost: ctx.load_texture(format!("frost{which}"), frost, egui::TextureOptions::LINEAR),
+            aspect,
+        };
+    }
+
+    pub fn texture(&self, which: usize) -> Option<egui::TextureId> {
+        self.art.get(which).map(|art| art.back.id())
     }
 
     /// Without art: re-renders the aurora at most thirty times a second. With art there is nothing to do.
@@ -75,10 +90,8 @@ impl Live {
         }
     }
 
-    /// Paints art `which` (or the aurora) over the whole window, rounded by `radius`, the shade over it, the
-    /// darker `band` of the sidebar (its left corners the window's), then each card's glass, on the background
-    /// layer: the glass over the band too. Each card is clipped to the region it was laid out in.
-    pub fn paint(&self, ctx: &egui::Context, screen: Rect, radius: f32, which: usize, band: Rect, cards: &[(Rect, f32, Rect)]) {
+    /// Paint the artwork and glass beneath the controls. Each panel is clipped to its layout region.
+    pub fn paint(&self, ctx: &egui::Context, screen: Rect, radius: f32, which: usize, band: Rect, cards: &[(Rect, f32, Rect)], tuning: GlassSettings) {
         let painter = ctx.layer_painter(egui::LayerId::background());
         let (back, frost, map) = match self.art.get(which).or(self.art.first()) {
             Some(art) => (art.back.id(), art.frost.id(), Mapping::Banner(art.aspect)),
@@ -93,27 +106,50 @@ impl Live {
         let shade = |p: Pos2| {
             let fx = ((p.x - screen.left()) / screen.width()).clamp(0.0, 1.0);
             let fy = ((p.y - screen.top()) / screen.height()).clamp(0.0, 1.0);
-            let a = 236.0 - 96.0 * fx + 24.0 * (fy - 0.5).max(0.0);
-            Color32::from_rgba_unmultiplied(17, 8, 32, a.clamp(0.0, 255.0) as u8)
+            let a = 182.0 - 105.0 * fx + 80.0 * (fy - 0.35).max(0.0);
+            Color32::from_rgba_unmultiplied(15, 13, 22, a.clamp(0.0, 235.0) as u8)
         };
         painter.add(rounded_mesh(egui::TextureId::default(), screen, radius, &|_| egui::epaint::WHITE_UV, &shade, 1.0));
-        let r = radius as u8;
-        painter.rect_filled(band, egui::CornerRadius { nw: r, sw: r, ne: 0, se: 0 }, Color32::from_rgba_unmultiplied(14, 6, 27, 226));
-        painter.line_segment([band.right_top(), band.right_bottom()], Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 12)));
+        header_fade(&painter, frost, &uv, band, radius, tuning);
         for (rect, r, clip) in cards {
             if rect.width() < 2.0 || rect.height() < 2.0 || !clip.intersects(*rect) {
                 continue;
             }
-            glass(&painter.with_clip_rect(*clip), frost, &uv, *rect, *r);
+            glass(&painter.with_clip_rect(*clip), (back, frost), &uv, *rect, *r, tuning);
         }
     }
+}
+
+/// Fade the same frosted artwork into the main backdrop without a rim or bottom seam.
+fn header_fade(painter: &egui::Painter, frost: egui::TextureId, uv: &dyn Fn(Pos2) -> Pos2,
+    band: Rect, radius: f32, tuning: GlassSettings,
+) {
+    let depth = band.height() * 1.85;
+    let mut mesh = egui::Mesh::with_texture(frost);
+    for row in 0..=24 {
+        let y = depth * row as f32 / 24.0;
+        let corner = (radius - y).max(0.0);
+        let inset = radius - (radius * radius - corner * corner).sqrt();
+        let progress = y / depth;
+        let alpha = (1.0 - progress * progress * (3.0 - 2.0 * progress)) * tuning.frost;
+        let tone = (255.0 * (0.79 - 0.34 * tuning.tint)) as u8;
+        let color = Color32::from_rgba_unmultiplied(tone, tone, tone, (alpha * 255.0) as u8);
+        for x in [band.left() + inset, band.right() - inset] {
+            let pos = Pos2::new(x, band.top() + y);
+            mesh.vertices.push(egui::epaint::Vertex { pos, uv: uv(pos), color });
+        }
+        if row > 0 {
+            let i = 2 * (row - 1);
+            mesh.indices.extend([i, i + 1, i + 2, i + 1, i + 3, i + 2]);
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// How a window point finds its place in the backdrop's texture.
 #[derive(Clone, Copy)]
 enum Mapping {
-    /// A banner of that width over height, as wide as the window and along its bottom; above it the
-    /// texture's top row (clamped) carries the sky up.
+    /// Artwork cropped around its center to fill the window without stretching.
     Banner(f32),
     /// The whole texture over the whole window (the aurora).
     Stretch,
@@ -124,8 +160,15 @@ impl Mapping {
         let fx = (p.x - screen.left()) / screen.width().max(1.0);
         match self {
             Mapping::Banner(aspect) => {
-                let h = screen.width() / aspect.max(0.1);
-                Pos2::new(fx, (p.y - (screen.bottom() - h)) / h.max(1.0))
+                // Cover the window while preserving the artwork's proportions.
+                let viewport_aspect = screen.width() / screen.height().max(1.0);
+                if aspect > viewport_aspect {
+                    let visible = viewport_aspect / aspect;
+                    Pos2::new((1.0 - visible) * 0.5 + fx * visible, (p.y - screen.top()) / screen.height().max(1.0))
+                } else {
+                    let visible = aspect / viewport_aspect.max(0.1);
+                    Pos2::new(fx, (1.0 - visible) * 0.5 + ((p.y - screen.top()) / screen.height().max(1.0)) * visible)
+                }
             }
             Mapping::Stretch => Pos2::new(fx, (p.y - screen.top()) / screen.height().max(1.0)),
         }
@@ -296,32 +339,36 @@ fn box_blur(rgb: &mut [[f32; 3]], w: usize, h: usize) {
 
 /// One glass slab: a soft shadow, the frosted backdrop bent a little, a lit rim. Dark purple glass, as the
 /// MISTY cards are dark over their art.
-fn glass(painter: &egui::Painter, frost: egui::TextureId, uv: &dyn Fn(Pos2) -> Pos2, rect: Rect, radius: f32) {
-    let radius = radius.max(0.0);
-    for (grow, alpha) in [(12.0, 8), (6.0, 14), (2.0, 20)] {
-        painter.rect_filled(rect.translate(Vec2::new(0.0, 4.0)).expand(grow), radius + grow * 0.7, Color32::from_black_alpha(alpha));
+/// A native interpretation of the Liquid Glass demo: bend the backdrop at the bevel,
+/// blend in frost, then light the rim. Text and icons are painted separately.
+fn glass(painter: &egui::Painter, textures: (egui::TextureId, egui::TextureId), uv: &dyn Fn(Pos2) -> Pos2, rect: Rect, radius: f32, tuning: GlassSettings) {
+    let radius = radius.clamp(0.0, rect.width().min(rect.height()) * 0.5);
+    let bend = 1.0 + tuning.refraction;
+    if tuning.frost < 1.0 {
+        painter.add(rounded_mesh(textures.0, rect, radius, uv, &|_| Color32::WHITE, bend));
     }
-    let top = Color32::from_rgba_unmultiplied(146, 104, 196, 118);
-    let bottom = Color32::from_rgba_unmultiplied(78, 42, 126, 128);
-    let tint = |p: Pos2| {
-        let fy = ((p.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
-        mix(top, bottom, fy)
+    if tuning.frost > 0.0 {
+        let frost = Color32::from_white_alpha((tuning.frost * 255.0) as u8);
+        painter.add(rounded_mesh(textures.1, rect, radius, uv, &|_| frost, bend));
+    }
+    let shade = |p: Pos2| {
+        let y = ((p.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
+        Color32::from_rgba_unmultiplied(25, 21, 33, (255.0 * tuning.tint * (0.85 + 0.35 * y)) as u8)
     };
-    painter.rect_filled(rect, radius, Color32::from_rgba_unmultiplied(30, 12, 54, 120));
-    painter.add(rounded_mesh(frost, rect, radius, uv, &tint, 1.035));
-    // The rim: a white line all round, brighter along the top, and a fainter one inside it.
-    painter.rect_stroke(rect, radius, Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 34)), egui::StrokeKind::Inside);
-    painter.rect_stroke(
-        rect.shrink(2.0),
-        (radius - 2.0).max(0.0),
-        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 10)),
-        egui::StrokeKind::Inside,
-    );
-    // Only along the straight part of the top edge: past it the rim curves down and the line would float.
-    painter.line_segment(
-        [Pos2::new(rect.left() + radius, rect.top() + 0.6), Pos2::new(rect.right() - radius, rect.top() + 0.6)],
-        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 90)),
-    );
+    painter.add(rounded_mesh(egui::TextureId::default(), rect, radius, &|_| egui::epaint::WHITE_UV, &shade, 1.0));
+    let h = tuning.highlight;
+    if h > 0.0 {
+        for (inset, strength) in [(0.5, 95.0), (2.0, 35.0), (3.0, 16.0)] {
+            if rect.width().min(rect.height()) <= inset * 2.0 { break; }
+            painter.rect_stroke(rect.shrink(inset), (radius - inset).max(0.0),
+                Stroke::new(1.0, Color32::from_white_alpha((h * strength) as u8)), egui::StrokeKind::Inside);
+        }
+        if rect.width() > radius * 2.0 {
+            painter.line_segment(
+                [Pos2::new(rect.left() + radius, rect.top() + 1.0), Pos2::new(rect.right() - radius, rect.top() + 1.0)],
+                Stroke::new(1.0, Color32::from_white_alpha((h * 135.0) as u8)));
+        }
+    }
 }
 
 /// A filled rounded rectangle, its corners real rather than square: each corner point's texture place is
@@ -338,6 +385,8 @@ fn rounded_mesh(
     let r = radius.min(rect.width().min(rect.height()) * 0.5);
     let center = rect.center();
     let center_uv = uv(center);
+    let refract = scale != 1.0;
+    let bevel = (rect.width().min(rect.height()) * 0.24).min(13.0);
     let mut mesh = egui::Mesh::with_texture(texture);
     mesh.vertices.push(egui::epaint::Vertex { pos: center, uv: center_uv, color: colour(center) });
     let corners = [
@@ -351,36 +400,49 @@ fn rounded_mesh(
         for step in 0..=6 {
             let angle = start + (step as f32 / 6.0) * std::f32::consts::FRAC_PI_2;
             let point = Pos2::new(corner.x + r * angle.cos(), corner.y + r * angle.sin());
-            let v = center_uv + (uv(point) - center_uv) * scale;
-            mesh.vertices.push(egui::epaint::Vertex { pos: point, uv: v, color: colour(point) });
+            let delta = point - center;
+            let dir = Vec2::new(delta.x / rect.width(), delta.y / rect.height()).normalized();
+            let sample = point - dir * (bevel * (scale - 1.0));
+            mesh.vertices.push(egui::epaint::Vertex { pos: point, uv: uv(sample), color: colour(point) });
+            if refract {
+                let inner = center + Vec2::new(delta.x * (1.0 - 2.0 * bevel / rect.width()), delta.y * (1.0 - 2.0 * bevel / rect.height()));
+                mesh.vertices.push(egui::epaint::Vertex { pos: inner, uv: uv(inner), color: colour(inner) });
+            }
             n += 1;
         }
     }
     for i in 0..n {
-        mesh.indices.extend([0, 1 + i, 1 + (i + 1) % n]);
+        let next = (i + 1) % n;
+        if refract {
+            let (outer, following) = (1 + 2 * i, 1 + 2 * next);
+            mesh.indices.extend([0, outer + 1, following + 1, outer, following, following + 1, outer, following + 1, outer + 1]);
+        } else {
+            mesh.indices.extend([0, 1 + i, 1 + next]);
+        }
     }
     egui::Shape::mesh(mesh)
-}
-
-fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
-    let t = t.clamp(0.0, 1.0);
-    let lerp = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
-    Color32::from_rgba_unmultiplied(lerp(a.r(), b.r()), lerp(a.g(), b.g()), lerp(a.b(), b.b()), lerp(a.a(), b.a()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A banner lies along the window's bottom at full width; above it, places fall off the texture's top
-    /// (clamped to its top row: the sky).
+    /// The full viewport is covered by an undistorted, centered crop.
     #[test]
-    fn a_banner_lies_along_the_bottom() {
+    fn art_covers_the_viewport_without_stretching() {
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0));
-        let map = Mapping::Banner(4.0);
-        assert_eq!(map.uv(screen, Pos2::new(0.0, 800.0)), Pos2::new(0.0, 1.0));
-        assert_eq!(map.uv(screen, Pos2::new(1200.0, 500.0)), Pos2::new(1.0, 0.0));
-        assert!(map.uv(screen, Pos2::new(600.0, 100.0)).y < 0.0);
+        let wide = Mapping::Banner(4.0);
+        let left = wide.uv(screen, screen.left_top());
+        let right = wide.uv(screen, screen.right_bottom());
+        assert!((left.x - 0.3125).abs() < 0.0001);
+        assert!((right.x - 0.6875).abs() < 0.0001);
+        assert_eq!((left.y, right.y), (0.0, 1.0));
+        let tall = Mapping::Banner(1.0);
+        let top = tall.uv(screen, screen.left_top());
+        let bottom = tall.uv(screen, screen.right_bottom());
+        assert_eq!((top.x, bottom.x), (0.0, 1.0));
+        assert!((top.y - 1.0 / 6.0).abs() < 0.0001);
+        assert!((bottom.y - 5.0 / 6.0).abs() < 0.0001);
     }
 
     #[test]
@@ -389,5 +451,18 @@ mod tests {
         let f = frosted(&image);
         assert_eq!(f.resolution(), [128, 32]);
         assert_eq!(f.pixels()[0], Color32::from_rgb(160, 80, 40));
+    }
+
+    #[test]
+    fn replacing_home_art_keeps_other_pages_and_updates_aspect() {
+        let ctx = egui::Context::default();
+        let mut live = Live::new();
+        let home = live.add_art(&ctx, egui::ColorImage::new([4, 2], vec![Color32::WHITE; 8]), false);
+        let pages = live.add_art(&ctx, egui::ColorImage::new([2, 2], vec![Color32::BLACK; 4]), false);
+        let page_id = live.texture(pages);
+        live.replace_art(&ctx, home, egui::ColorImage::new([2, 4], vec![Color32::WHITE; 8]));
+        assert_eq!(live.art.len(), 2);
+        assert_eq!(live.art[home].aspect, 0.5);
+        assert_eq!(live.texture(pages), page_id);
     }
 }
