@@ -242,14 +242,24 @@ fn no_upscaler(runtime: Option<&str>) -> String {
     }
 }
 
+/// Streamline can provide DLSS-G independently of the direct NGX path.
+fn streamline_offers_dlss() -> bool {
+    crate::slfg::live() && CAMERA_SOURCE.get().is_some()
+}
+
 /// `generator` can generate in this run.
 fn can(generator: Generator) -> bool {
-    GAVE_UP[generator.index()].get().is_none() && matches!(OFFERED[generator.index()].get(), Some(Ok(_)))
+    (generator == Generator::Dlss && streamline_offers_dlss())
+        || (GAVE_UP[generator.index()].get().is_none() && matches!(OFFERED[generator.index()].get(), Some(Ok(_))))
 }
 
 /// The most frames `generator` can generate to one of the title's, or why
 /// it cannot in this run.
 fn offered_by(generator: Generator) -> Result<u32, String> {
+    if generator == Generator::Dlss && streamline_offers_dlss() {
+        // Streamline applies its own supported count during present.
+        return Ok(crate::mfg::effective_max_generated(1).clamp(1, MOST_GENERATED));
+    }
     if let Some(why) = GAVE_UP[generator.index()].get() {
         return Err(format!("given up for the rest of the run: {why}"));
     }
@@ -260,17 +270,36 @@ fn offered_by(generator: Generator) -> Result<u32, String> {
     })
 }
 
-/// The generator [`ask_generator`] named; unless it named one, DLSS where it
-/// can generate, else FSR where it can.
-fn chosen() -> Generator {
-    match ASKED_GENERATOR.load(Relaxed) {
+fn chosen_from(request: u32, dlss_available: bool, fsr_available: bool) -> Generator {
+    match request {
         1 => Generator::Dlss,
         2 => Generator::Fsr,
         3 => Generator::Mvfg,
         4 => Generator::Ditto,
-        _ if !can(Generator::Dlss) && can(Generator::Fsr) => Generator::Fsr,
+        _ if !dlss_available && fsr_available => Generator::Fsr,
         _ => Generator::Dlss,
     }
+}
+
+/// The requested generator, defaulting to DLSS where available, else FSR.
+fn chosen() -> Generator {
+    chosen_from(ASKED_GENERATOR.load(Relaxed), can(Generator::Dlss), can(Generator::Fsr))
+}
+
+/// A live Streamline swap chain can also present frames made by another generator.
+pub(crate) fn uses_streamline() -> bool {
+    crate::slfg::live() && chosen() == Generator::Dlss
+}
+
+#[cfg(test)]
+#[test]
+fn choosing_a_generator_keeps_explicit_choices_when_streamline_offers_dlss() {
+    for (id, generator) in [(2, Generator::Fsr), (3, Generator::Mvfg), (4, Generator::Ditto)] {
+        assert_eq!(chosen_from(id, true, true), generator);
+    }
+    assert_eq!(chosen_from(0, true, true), Generator::Dlss);
+    assert_eq!(chosen_from(0, false, true), Generator::Fsr);
+    assert_eq!(chosen_from(1, false, true), Generator::Dlss);
 }
 
 /// The generator that generates when frames are asked for, and the most
@@ -318,7 +347,7 @@ pub fn status() -> String {
     if asked == 0 {
         return String::new();
     }
-    if let Some(said) = crate::slfg::status() {
+    if chosen() == Generator::Dlss && let Some(said) = crate::slfg::status() {
         return said;
     }
     let (generator, most) = match offered() {
@@ -1247,7 +1276,7 @@ pub(crate) const CARD_INPUTS: &str = "layer: frame generation's copies of depth 
 /// dispatch stands, and its camera is read.
 pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
     // Streamline's frame generation (`crate::slfg`) tags the same copies.
-    if generated_each() == 0 && !(crate::slfg::live() && asked() != 0) {
+    if generated_each() == 0 && !(uses_streamline() && asked() != 0) {
         return;
     }
     let _zone = larp_tracy::zone!("frame generation: copy the frame's inputs");
@@ -3117,8 +3146,16 @@ pub(crate) fn present(
     window: [u32; 2],
     format: DXGI_FORMAT,
     plain: bool,
+    streamline: bool,
     mut proxy: Option<&mut crate::fsrfg::Proxy>,
 ) -> bool {
+    if streamline {
+        if generated_each() != 0 {
+            // Drain the native generator before Streamline starts presenting.
+            switch(&mut held(&PRESENTING), host, swap_chain, (window, format), (Generator::Dlss, 0));
+        }
+        return false;
+    }
     // The frame's colour without the interface: this present's texture joins the
     // ring of textures the title presents, and the first copy submitted for it
     // since its last present, if any, is it (`crate::hudless`). Consumed

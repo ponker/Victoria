@@ -21489,7 +21489,7 @@ impl Host {
             // As before a resize: nothing of ours still holds a back buffer.
             settle_now(WHY_SYNC);
             crate::dlssfg::before_resize();
-            crate::slfg::resizing();
+            crate::slfg::pause_generation();
             // Also retire windows whose destruction we did not observe.
             window_destroyed(p.hwnd.0);
             if let Some(p) = presenter.as_mut()
@@ -21513,7 +21513,7 @@ impl Host {
             // Presents sent ahead hold back buffers until they have run.
             settle_now(WHY_SYNC);
             crate::dlssfg::before_resize();
-            crate::slfg::resizing();
+            crate::slfg::pause_generation();
             if let Some(proxy) = p.fsr_proxy.as_mut() {
                 proxy.disable(p.swap_chain.as_raw());
             }
@@ -21551,22 +21551,24 @@ impl Host {
         // generates before it, unless the frame is read back at once.
         let read_now = crate::capture::wanted(frame) || crate::capture::listed(frame);
         let laid: Vec<crate::dlssfg::Over> = over.iter().map(|plane| (plane.0, plane.1)).collect();
-        // Streamline's frame generation (`crate::slfg`): the swap chain is
-        // its own and generates at our present; larp's own stays out.
-        let streamline = crate::slfg::live();
-        if !streamline
-            && crate::dlssfg::present(
-                self,
-                &p.swap_chain,
-                shown,
-                &laid,
-                [own.0, own.1],
-                [width, height],
-                format,
-                read_now,
-                p.fsr_proxy.as_mut(),
-            )
-        {
+        // A Streamline swap chain presents normally with DLSS-G off so the
+        // generator selected in F10 can still use the native presenter.
+        let streamline = crate::dlssfg::uses_streamline();
+        if !streamline {
+            crate::slfg::pause_generation();
+        }
+        if crate::dlssfg::present(
+            self,
+            &p.swap_chain,
+            shown,
+            &laid,
+            [own.0, own.1],
+            [width, height],
+            format,
+            read_now,
+            streamline,
+            p.fsr_proxy.as_mut(),
+        ) {
             let fsr_chain = p.fsr_proxy.as_ref().filter(|proxy| proxy.is_armed()).map(|_| &p.swap_chain);
             p.meter.frame(p.hwnd, fsr_chain);
             return Some(false);

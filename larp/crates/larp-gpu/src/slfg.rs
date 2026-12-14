@@ -1187,9 +1187,8 @@ pub(crate) fn after_present() {
     }
 }
 
-/// Before the swap chain's buffers are made again: frame generation off
-/// (asked on again at the next present).
-pub(crate) fn resizing() {
+/// Switch DLSS-G off before resizing or presenting with another generator.
+pub(crate) fn pause_generation() {
     if !live() {
         return;
     }
