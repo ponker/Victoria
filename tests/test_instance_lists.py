@@ -464,9 +464,10 @@ class ManyInstancesTests(unittest.TestCase):
         def best(fn):
             times = []
             for _ in range(3):
-                t0 = time.perf_counter()
+                # Compare CPU work; a parallel CI worker can preempt either reader.
+                t0 = time.process_time()
                 fn()
-                times.append(time.perf_counter() - t0)
+                times.append(time.process_time() - t0)
             return min(times)
 
         fast = best(lambda: self._grass(data, n))

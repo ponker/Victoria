@@ -30,6 +30,14 @@ FOREIGN = {"--search", "--state", "--index-url", "--help",
            "--invert-paths", "--test-threads", "--ignored", "--nocapture", "--all-targets",
            "--ssa-rewrite", "--eliminate-dead-code-aggressive", "--eliminate-dead-branches", "--merge-blocks",
            "--cfg-cleanup", "--merge-return", "--scalar-replacement"}
+# The imported LARP guides also quote git and gh commands. These options
+# are external only on the pages that demonstrate those commands. Keep these
+# as bare option names so the source scan doesn't treat them as declarations.
+FOREIGN_BY_PAGE = {
+    "larp/SECURITY.md": {"predicate-type"},
+    "larp/docs/agents/git.md": {"oneline"},
+    "larp/docs/backlog-maintenance.md": {"duplicate-of", "contains"},
+}
 # Pages that quote another project's tree (SCARAB, americas-recomp, VIctory).
 OTHER_PROJECTS = {"docs/fssm_crosscheck.md", "docs/d3d12_xs_surface.md", "docs/port_plan.md"}
 CLAP_LONG_FIELD = re.compile(
@@ -147,9 +155,10 @@ def unknown_flags(pages, code):
     """[(page:line, flag)] for flags in `pages` ({name: text}) that do not occur in `code` (one string)."""
     out = []
     for page, text in sorted(pages.items()):
+        foreign = FOREIGN | {"--" + name for name in FOREIGN_BY_PAGE.get(page, ())}
         for n, line in enumerate(text.split("\n"), 1):
             for flag in sorted(set(FLAG.findall(line))):
-                if flag not in FOREIGN and flag not in code:
+                if flag not in foreign and flag not in code:
                     out.append((f"{page}:{n}", flag))
     return out
 
@@ -228,6 +237,16 @@ def ps1_flag_mismatches(pages, sources):
 
 
 class DocsCliFlags(unittest.TestCase):
+    def test_external_larp_options_do_not_leak_into_source(self):
+        source = read("tests/test_docs_cli_flags.py")
+        for page, names in FOREIGN_BY_PAGE.items():
+            with self.subTest(page=page):
+                flags = ["--" + name for name in sorted(names)]
+                text = " ".join(flags)
+                self.assertEqual(unknown_flags({page: text}, source), [])
+                self.assertEqual(unknown_flags({"docs/example.md": text}, source),
+                                 [("docs/example.md:1", flag) for flag in flags])
+
     def test_dev_inherits_only_the_selected_producer_flags(self):
         pages = {"docs/dev.md": ("```\n"
                                  "python -I scripts/dev.py boot-trace --d3d12 --negative-controls\n"

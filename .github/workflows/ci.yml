@@ -1,9 +1,9 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, victoria-base]
     # Docs-only merges already ran all documentation tests on their pull request and are excluded here so they
-    # neither waste runner slots nor coalesce/cancel a pending code push in ci-push-refs/heads/main.
+    # neither waste runner slots nor coalesce a pending code push for the same branch.
     paths-ignore:
       - "README.md"
       - "CONTRIBUTING.md"

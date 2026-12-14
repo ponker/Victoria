@@ -1,4 +1,4 @@
-"""Bounded nightly main signal without expanding the per-push runner queue. No hosted CI required."""
+"""Bounded nightly and per-branch CI runs. No hosted CI required."""
 from pathlib import Path
 import re
 import unittest
@@ -37,7 +37,9 @@ class MainSignal(unittest.TestCase):
             text = workflow(name)
             for trigger in ("push", "pull_request", "workflow_dispatch"):
                 self.assertRegex(text, rf"(?m)^  {trigger}:")
-            self.assertRegex(text, r"(?m)^    branches: \[main\]$")
+        for name in ("ci", "no-game-data"):
+            with self.subTest(workflow=name):
+                self.assertRegex(workflow(name), r"(?m)^  push:\n    branches: \[main, victoria-base\]$")
 
     def test_existing_coalescing_expression_is_unchanged(self):
         for name in WORKFLOWS:
@@ -53,6 +55,9 @@ class MainSignal(unittest.TestCase):
     def test_groups_keep_bursts_bounded_and_schedules_independent(self):
         for name in WORKFLOWS:
             self.assertEqual(group(name, "push", 1), group(name, "push", 2))
+            victoria = "refs/heads/victoria-base"
+            self.assertEqual(group(name, "push", 1, ref=victoria), group(name, "push", 2, ref=victoria))
+            self.assertNotEqual(group(name, "push", 1, ref=victoria), group(name, "push", 1))
             self.assertEqual(group(name, "pull_request", 1, pr=771), group(name, "pull_request", 2, pr=771))
             self.assertNotEqual(group(name, "pull_request", 1, pr=771), group(name, "pull_request", 2, pr=782))
             self.assertNotEqual(group(name, "schedule", 1), group(name, "push", 1))
