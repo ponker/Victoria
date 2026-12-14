@@ -452,6 +452,15 @@ pub fn game_running() -> bool {
 /// The state shown after a line of output.
 pub fn state_for_line(state: &str, line: &str) -> String {
     let text = line.trim();
+    if text == "Preparing previously recorded pipelines before play..." {
+        return "Preparing pipelines".into();
+    }
+    if text == "Starting game..." {
+        return "Starting game".into();
+    }
+    if state == "Starting game" && text.starts_with("title ") {
+        return "Running".into();
+    }
     if text.contains("Building the layer") || text.starts_with("Compiling ") {
         return "Building the runtime".into();
     }
@@ -624,6 +633,7 @@ pub fn larp_play_command(settings: &Settings, repo: &Path, diagnostic: bool) -> 
         "-Data".into(), crate::settings::larp_data_root().to_string_lossy().into_owned(),
     ];
     if settings.series_s { args.push("-SeriesS".into()); }
+    if !settings.precompile { args.push("-SkipPreload".into()); }
     if diagnostic { args.push("-Diagnostic".into()); }
     args
 }
@@ -631,6 +641,24 @@ pub fn larp_play_command(settings: &Settings, repo: &Path, diagnostic: bool) -> 
 #[cfg(test)]
 mod larp_launcher_tests {
     use super::*;
+
+    #[test]
+    fn preload_status_is_held_until_the_playable_launch() {
+        let preparing = state_for_line("Starting", "Preparing previously recorded pipelines before play...");
+        assert_eq!(preparing, "Preparing pipelines");
+        assert_eq!(state_for_line(&preparing, "pipelines: 100 compiled"), preparing);
+        assert_eq!(state_for_line(&preparing, "title          00000001"), preparing);
+        assert_eq!(state_for_line(&preparing, "Starting game..."), "Starting game");
+        assert_eq!(state_for_line("Starting game", "title          00000001"), "Running");
+    }
+
+    #[test]
+    fn turning_off_preload_passes_the_skip_switch() {
+        let on = Settings::default();
+        assert!(!larp_play_command(&on, Path::new("Victoria"), false).iter().any(|s| s == "-SkipPreload"));
+        let off = Settings { precompile: false, ..on };
+        assert!(larp_play_command(&off, Path::new("Victoria"), false).iter().any(|s| s == "-SkipPreload"));
+    }
 
     #[test]
     fn play_uses_larp_and_keeps_paths_as_single_arguments() {

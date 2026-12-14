@@ -44,11 +44,19 @@ fn write_config(dll: &Path, game_dir: &Path) -> std::io::Result<()> {
     std::fs::write(dll.with_file_name("recomp.ini"), bytes)
 }
 
-/// Schedules the bundled trainer unless mods are disabled. Returns a cancellation guard.
+fn disabled(no_mods: Option<&str>, preload: Option<&str>) -> bool {
+    no_mods.is_some_and(|v| v.trim() == "1")
+        || preload.is_some_and(|v| {
+            larp_core::switch::match_word(v, &["1", "on", "true", "yes"]).is_some()
+        })
+}
+
+/// Schedules the bundled trainer unless mods are disabled or this is a preload run.
 pub fn start(game_dir: &Path) -> Option<Loader> {
     let exe = std::env::current_exe().ok()?;
-    let disabled = std::env::var("LARP_NO_MODS").is_ok_and(|v| v.trim() == "1");
-    let dll = trainer_path(&exe, disabled)?;
+    let no_mods = std::env::var("LARP_NO_MODS").ok();
+    let preload = std::env::var("LARP_PRELOAD").ok();
+    let dll = trainer_path(&exe, disabled(no_mods.as_deref(), preload.as_deref()))?;
     if let Err(error) = write_config(&dll, game_dir) {
         eprintln!(
             "Travers trainer: could not write trainer/recomp.ini ({error}); trainer not loaded"
@@ -83,6 +91,17 @@ pub fn start(game_dir: &Path) -> Option<Loader> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trainer_is_suppressed_for_preloads_and_safe_mode() {
+        assert!(disabled(Some("1"), None));
+        for value in ["1", " On ", "TRUE", "yes"] {
+            assert!(disabled(None, Some(value)), "{value:?}");
+        }
+        for value in [None, Some("0"), Some("off"), Some("garbage")] {
+            assert!(!disabled(None, value), "{value:?}");
+        }
+    }
 
     #[test]
     fn trainer_is_found_only_when_installed_and_mods_enabled() {

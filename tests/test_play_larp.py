@@ -28,12 +28,25 @@ class PlayLarp(unittest.TestCase):
         self.data = root / "data with spaces"
         self.output = root / "result.json"
         self.build_output = root / "build.json"
+        self.trace = root / "trace.jsonl"
+        self.cache = root / "cache"
+        self.cache.mkdir()
         exe = root / "larp" / "target" / "x86_64-pc-windows-msvc" / "release" / "larp.exe"
         exe.parent.mkdir(parents=True)
         (root / "larp" / "Cargo.toml").touch()
         exe.write_text(
             "#!/usr/bin/env python3\n"
             "import json, os, sys\n"
+            "with open(os.environ['VICTORIA_TEST_TRACE'], 'a') as f:\n"
+            "    f.write(json.dumps({'args': sys.argv[1:], 'preload': os.environ.get('LARP_PRELOAD')}) + '\\n')\n"
+            "if sys.argv[1:] == ['config', '--get', 'cache_dir']:\n"
+            "    if os.environ.get('VICTORIA_TEST_CONFIG_NOISE'): print('[info] OptiScaler loaded')\n"
+            "    print(os.environ['VICTORIA_TEST_CACHE'])\n"
+            "    if os.environ.get('VICTORIA_TEST_CONFIG_NOISE'): print('[info] OptiScaler unloading')\n"
+            "    sys.exit(0)\n"
+            "if os.environ.get('LARP_PRELOAD') == '1':\n"
+            "    if not os.environ.get('VICTORIA_TEST_INCOMPLETE'): print('VICTORIA_PRELOAD_COMPLETE')\n"
+            "    sys.exit(int(os.environ.get('VICTORIA_TEST_PRELOAD_EXIT', '0')))\n"
             "with open(os.environ['VICTORIA_TEST_RESULT'], 'w') as f:\n"
             "    json.dump({'args': sys.argv[1:], 'env': {k: v for k, v in os.environ.items() if k.startswith('LARP_')}}, f)\n"
             "print('native stdout')\n"
@@ -57,6 +70,8 @@ class PlayLarp(unittest.TestCase):
         self.env = os.environ.copy()
         self.env["VICTORIA_TEST_RESULT"] = str(self.output)
         self.env["VICTORIA_TEST_BUILD"] = str(self.build_output)
+        self.env["VICTORIA_TEST_TRACE"] = str(self.trace)
+        self.env["VICTORIA_TEST_CACHE"] = str(self.cache)
         self.env["PATH"] = str(fake_bin) + os.pathsep + self.env["PATH"]
         for name in list(self.env):
             if name.startswith("LARP_"):
@@ -91,6 +106,57 @@ class PlayLarp(unittest.TestCase):
         self.assertEqual(env["LARP_UPSCALER_SCALE"], "quality")
         self.assertEqual(env["LARP_FRAME_GENERATION"], "2x")
         self.assertEqual(env["LARP_RESOLUTION"], "1440p")
+
+    def recorded_calls(self):
+        return [json.loads(line) for line in self.trace.read_text().splitlines()]
+
+    def test_preloads_before_game_and_restores_environment(self):
+        result = self.invoke("-SeriesS")
+        self.assertEqual(result.returncode, 37, result.stdout + result.stderr)
+        calls = self.recorded_calls()
+        self.assertEqual([c["args"][0] for c in calls], ["config", "run", "run"])
+        self.assertEqual([c["preload"] for c in calls], [None, "1", None])
+        self.assertEqual(calls[1]["args"], calls[2]["args"])
+        self.assertEqual(calls[2]["args"][-1], "series-s")
+
+    def test_optiscaler_logging_does_not_hide_the_cache_path(self):
+        self.env["VICTORIA_TEST_CONFIG_NOISE"] = "1"
+        result = self.invoke()
+        self.assertEqual(result.returncode, 37, result.stdout + result.stderr)
+        self.assertEqual([c["args"][0] for c in self.recorded_calls()], ["config", "run", "run"])
+
+    def test_preload_failure_does_not_start_game(self):
+        self.env["VICTORIA_TEST_PRELOAD_EXIT"] = "17"
+        result = self.invoke()
+        self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
+        self.assertFalse(self.output.exists())
+        self.assertEqual([c["args"][0] for c in self.recorded_calls()], ["config", "run"])
+
+    def test_incomplete_preload_does_not_start_game(self):
+        self.env["VICTORIA_TEST_INCOMPLETE"] = "1"
+        result = self.invoke()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.output.exists())
+        self.assertEqual([c["args"][0] for c in self.recorded_calls()], ["config", "run"])
+
+    def test_explicit_safe_mode_skips_preload(self):
+        self.env["LARP_SAFE_MODE"] = "1"
+        result = self.invoke()
+        self.assertEqual(result.returncode, 37, result.stdout + result.stderr)
+        self.assertEqual([c["args"][0] for c in self.recorded_calls()], ["run"])
+
+    def test_skip_preload_switch(self):
+        result = self.invoke("-SkipPreload")
+        self.assertEqual(result.returncode, 37, result.stdout + result.stderr)
+        self.assertEqual([c["args"][0] for c in self.recorded_calls()], ["run"])
+
+    def test_crash_marker_preserves_safe_mode_for_game(self):
+        (self.cache / "safe-mode.marker").write_text("previous crash")
+        result = self.invoke()
+        self.assertEqual(result.returncode, 37, result.stdout + result.stderr)
+        calls = self.recorded_calls()
+        self.assertEqual([c["args"][0] for c in calls], ["config", "run"])
+        self.assertIsNone(calls[-1]["preload"])
 
     def test_log_preserves_native_output_and_exit_code(self):
         self.env["LOCALAPPDATA"] = str(self.script.parent.parent / "local")

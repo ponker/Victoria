@@ -725,6 +725,9 @@ impl VictoriaApp {
                 ui.selectable_value(&mut self.settings.series_s, false, "Series X");
             });
         });
+        card(ui, "Pipeline preload", "Warm pipelines from earlier runs before starting play", |ui| {
+            ui.checkbox(&mut self.settings.precompile, "Preload pipelines before play");
+        });
         if ui.button("Save").clicked() {
             match self.settings.save() {
                 Ok(()) => self.flash("Settings saved."),
@@ -739,9 +742,13 @@ impl VictoriaApp {
 
     fn page_mods(&mut self, ui: &mut egui::Ui) {
         self.page_head(ui, "Mods", "LARP can load compatible DLL and ASI mods from its mods folder.");
-        ui.label("Travers’s trainer is provided separately. This build does not load it automatically.");
+        ui.label("Victoria attempts to load Travers’s trainer after the game starts. Safe Mode and LARP_NO_MODS disable it.");
         if ui.button("Open mods folder").clicked() {
-            self.open_folder(settings::larp_local_root().join("mods"));
+            if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+                self.open_folder(PathBuf::from(local).join("larp").join("mods"));
+            } else {
+                self.flash("LOCALAPPDATA is not set; LARP's local mods folder is unavailable.");
+            }
         }
     }
 

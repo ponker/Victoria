@@ -13,8 +13,14 @@ Thanks for helping. A few rules keep the project safe to host:
   before committing.
 
 <!-- /coderabbit-ai-generated:v1 -->
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:8f8c022cbb11f2c469fbf936057413ff5968f62161ca68dfb4a0aab6d3edeaba -->
+
 - **No keys, decryption or protection workarounds**, and no links to where to get them. The tools only read files
-  that are already plain on disk.
+  that are already plain on disk. Victoria makes one exception for CNF's opt-in offline durable DLC declarations in `LARP_OWNED`.
+
+<!-- /coderabbit-ai-generated:v1 -->
 - **Nothing online:** no Xbox Live or Rockstar services or domains.
 - Short excerpts needed to explain a format (a few header bytes, one instruction sequence) are fine in docs and
   comments.

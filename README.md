@@ -10,7 +10,14 @@ Victoria uses the [LarpCity](https://github.com/larpcity/larp) compatibility lay
 
 Extract the whole release ZIP, open **Launcher.bat**, and choose the folder containing `game_scarlett_master.exe`. You can also open **Play-Victoria.cmd**. The default is Series X; choose Series S for a lighter profile. Install the Microsoft Visual C++ 2015–2022 x64 Redistributable if Windows reports missing runtime DLLs.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:497b821e49258e3dea42d983c64c628db105bf2527da382d1f54a8fe527e4b3a -->
+
 - **F10** opens Victoria’s settings menu. **F3** switches between Victoria’s stats panel and FPS counter. **F9** cycles the HUD modes.
+- Victoria first runs a separate preload that warms pipelines recorded in earlier runs, then starts play. A temporary game window may appear during preload. New pipelines can still compile when first encountered. Settings can disable preload; after a crash, Victoria starts Safe Mode directly.
+
+<!-- /coderabbit-ai-generated:v1 -->
 - Optional GPU SDKs go next to the runtime. See [LARP’s SDK layout](larp/README.md#running-a-source-build-in-place).
 <!-- coderabbit-ai-generated:v1 -->
 
@@ -34,7 +41,24 @@ Extract the whole release ZIP, open **Launcher.bat**, and choose the folder cont
 
 <!-- /coderabbit-ai-generated:v1 -->
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:a43a066a7ab35879582e3c545367a4ce756d023520379a4d597f94549db7b89a -->
+
+## DLC you own
+
+Victoria supports CNF's offline DLC declarations. Set `LARP_OWNED` to a comma-separated list of the Microsoft Store product IDs for add-ons you own, then start Victoria from the same PowerShell window:
+
+```powershell
+$env:LARP_OWNED = '<first product ID>,<second product ID>'
+.\Launcher.bat
+```
+
+Replace the placeholders with your product IDs. The runtime reads the list at launch, ignores spaces around IDs, and matches them without regard to case. It trusts your declarations without checking your Microsoft account. This supplies durable licences to the game offline; it does not install DLC files or ship game content. With no list, add-ons are reported as unowned. To clear the list for the next launch, run `Remove-Item Env:LARP_OWNED`.
+
 ## Build from source
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 

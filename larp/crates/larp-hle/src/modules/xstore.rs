@@ -1,11 +1,13 @@
 //! XStore as an offline console answers it: the game's own licence is
-//! local and active (a full, owned game); the user owns no add-ons; what
-//! needs the store service (catalog, consumables, purchase and update
+//! local and active (a full, owned game). Durable add-ons are recognized
+//! only when declared in `LARP_OWNED`. What needs the store service
+//! (catalog, consumables, purchase and update
 //! pages, collection ids, update checks) fails with the documented store
 //! network error.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::ffi::{c_char, c_void};
+use std::sync::OnceLock;
 
 use super::xasync::{self, AsyncBlock, E_ILLEGAL_METHOD_CALL};
 use super::xgameruntime::{
@@ -89,7 +91,7 @@ extern "system" fn associated_products_async(
     offline(block, "associated products")
 }
 
-/// The user owns no add-ons: an empty query.
+/// The offline catalog is empty, even when specific durables are declared.
 extern "system" fn entitled_products_async(
     _: This,
     _: Handle,
@@ -141,18 +143,31 @@ extern "system" fn license_for_package_async(
     let ours = text(package).is_some_and(|p| p == xpackage::identifier());
     license_for(ours, block)
 }
-/// The user owns no durables: their licences are not valid.
+/// CNF compatibility: a list of self-declared store IDs, with no defaults.
+fn declared_durables() -> &'static [String] {
+    static OWNED: OnceLock<Vec<String>> = OnceLock::new();
+    OWNED.get_or_init(|| {
+        std::env::var("LARP_OWNED")
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_ascii_uppercase)
+            .collect()
+    })
+}
+
+/// Only explicitly declared durables are treated as owned offline.
 extern "system" fn license_for_durables_async(
     _: This,
     _: Handle,
     store_id: *const c_char,
     block: *mut AsyncBlock,
 ) -> HRESULT {
-    tracing::debug!(
-        store_id = text(store_id).unwrap_or_default(),
-        "store: durable not owned"
-    );
-    license_for(false, block)
+    let id = text(store_id).unwrap_or_default();
+    let declared = declared_durables().iter().any(|item| item.eq_ignore_ascii_case(&id));
+    tracing::debug!(store_id = %id, declared, "store: offline durable licence requested");
+    license_for(declared, block)
 }
 extern "system" fn license_result(_: This, block: *mut AsyncBlock, out: *mut Handle) -> HRESULT {
     xasync::result(block, (&raw const LICENSE_CALL).cast(), out)
@@ -450,6 +465,56 @@ static VTABLE: Methods<76> = Methods([
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn durable_licences_follow_only_the_declared_ids() {
+        const CHILD: &str = "VICTORIA_TEST_DURABLES";
+        if let Ok(mode) = std::env::var(CHILD) {
+            let configured = mode == "configured";
+            let this = &raw const OBJECT;
+            let context = handle(&CONTEXT);
+            for (id, expected) in [
+                (c"TESTADDON001".as_ptr(), configured),
+                (c"testaddon002".as_ptr(), configured),
+                (c"TESTADDON00".as_ptr(), false),
+                (c"TESTADDON003".as_ptr(), false),
+                (c"".as_ptr(), false),
+                (std::ptr::null(), false),
+            ] {
+                let mut block = xasync::AsyncBlock {
+                    queue: std::ptr::null_mut(),
+                    context: std::ptr::null_mut(),
+                    callback: None,
+                    internal: [0; 4],
+                };
+                assert_eq!(license_for_durables_async(this, context, id, &mut block), S_OK);
+                let mut licence = std::ptr::null();
+                assert_eq!(license_result(this, &mut block, &mut licence), S_OK);
+                assert_eq!(is_license_valid(this, licence), expected, "{mode}, id {id:?}");
+            }
+            return;
+        }
+
+        // Use a process per config so the environment and cached declarations are isolated.
+        for (mode, ids) in [("unset", None), ("blank", Some(" , ")), ("configured", Some(" testaddon001, , TESTADDON002 "))] {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child
+                .args(["--exact", "modules::xstore::tests::durable_licences_follow_only_the_declared_ids"])
+                .env(CHILD, mode);
+            if let Some(ids) = ids {
+                child.env("LARP_OWNED", ids);
+            } else {
+                child.env_remove("LARP_OWNED");
+            }
+            let output = child.output().expect("run isolated licence test");
+            assert!(
+                output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+                "{mode}: {} {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
 
     #[test]
     fn game_license_bytes_have_zeroed_padding_and_round_trip() {

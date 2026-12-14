@@ -4317,7 +4317,11 @@ pub fn preload_done(made: u64) -> ! {
         std::thread::sleep(Duration::from_millis(100));
     }
     let not_written = super::blobs::queued_writes();
+    crate::shader_cache::end();
     tracing::info!(made, blobs_not_written = not_written, "pipelines: preload done, leaving");
+    if not_written == 0 {
+        eprintln!("VICTORIA_PRELOAD_COMPLETE");
+    }
     // This exit skips the runner's cleanup after run() returns.
     if let Some(hook) = PRELOAD_EXIT.get() {
         hook();

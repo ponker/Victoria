@@ -3,6 +3,7 @@ param(
     [string]$Data = '',
     [switch]$SeriesS,
     [switch]$Diagnostic,
+    [switch]$SkipPreload,
     [switch]$NoDlss,
     [ValidateSet('', 'quality', 'balanced', 'performance', 'ultra')][string]$Dlss = '',
     [switch]$NoFrameGen,
@@ -62,15 +63,57 @@ foreach ($name in $More.Keys) {
 
 $console = if ($SeriesS) { 'series-s' } else { 'series-x' }
 if ($Diagnostic) { $env:LARP_D3D12_DRED = '1' }
+$log = $null
 if ($env:LOCALAPPDATA) {
     $logDir = Join-Path $env:LOCALAPPDATA 'Victoria\Larp\logs'
     [void][IO.Directory]::CreateDirectory($logDir)
     $log = Join-Path $logDir ('play-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff') + '.log')
-    $ErrorActionPreference = 'Continue'
-    & $runtime run $gameExe --execute --console $console 2>&1 | ForEach-Object {
-        if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.ToString() } else { $_ }
-    } | Tee-Object -FilePath $log
-} else {
-    & $runtime run $gameExe --execute --console $console
 }
-exit $LASTEXITCODE
+$ErrorActionPreference = 'Continue'
+
+function Convert-NativeLine {
+    process {
+        $line = if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.ToString() } else { "$_" }
+        if ($line -eq 'VICTORIA_PRELOAD_COMPLETE') { $script:preloadComplete = $true }
+        $line
+    }
+}
+function Invoke-LarpRun {
+    if ($log) {
+        & $runtime run $gameExe --execute --console $console 2>&1 | Convert-NativeLine | Tee-Object -FilePath $log -Append
+    } else {
+        & $runtime run $gameExe --execute --console $console 2>&1 | Convert-NativeLine
+    }
+    $script:runtimeExit = $LASTEXITCODE
+}
+
+# A preload consumes a crash marker on exit. Leave it for the playable run.
+$alreadyPreload = $null -ne [Environment]::GetEnvironmentVariable('LARP_PRELOAD', 'Process')
+$safeRequested = @($env:LARP_SAFE_MODE, $env:LARP_SAFE_STRICT) | Where-Object { $_ -and $_.Trim() -match '^(?i:1|on|yes|true)$' }
+$doPreload = -not $SkipPreload -and -not $alreadyPreload -and -not $safeRequested
+if ($doPreload) {
+    $cachePaths = @(& $runtime config --get cache_dir 2>$null | Where-Object {
+        $_ -is [string] -and [IO.Path]::IsPathRooted($_)
+    })
+    if ($LASTEXITCODE -ne 0 -or $cachePaths.Count -ne 1 -or -not $cachePaths[0]) {
+        Write-Warning 'Could not determine the cache location; skipping preload to preserve crash recovery.'
+        $doPreload = $false
+    } elseif (Test-Path -LiteralPath (Join-Path $cachePaths[0] 'safe-mode.marker')) {
+        Write-Host 'A previous run ended unexpectedly; starting the game directly so Safe Mode can recover it.'
+        $doPreload = $false
+    }
+}
+if ($doPreload) {
+    Write-Output 'Preparing previously recorded pipelines before play...'
+    $script:preloadComplete = $false
+    $env:LARP_PRELOAD = '1'
+    try { Invoke-LarpRun } finally { Remove-Item Env:LARP_PRELOAD -ErrorAction SilentlyContinue }
+    if ($script:runtimeExit -ne 0) { exit $script:runtimeExit }
+    if (-not $script:preloadComplete) {
+        Write-Error 'Pipeline preload did not finish; the game was not started. Check the launch log.'
+        exit 1
+    }
+}
+Write-Output 'Starting game...'
+Invoke-LarpRun
+exit $script:runtimeExit
