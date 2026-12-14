@@ -13,7 +13,13 @@ Victoria’s Launcher and Play scripts both use LARP. The release ZIP includes W
 - **F3:** Switch between stats and the FPS counter. **F9:** Cycle between FPS, stats and hidden.
 - **Window caption:** Victoria’s name and frame rate.
 
-Mandy’s trainer, settings and shader caches do not carry across. The launcher exposes the profiles for manual paired save and storage migration.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:89abf61aa8d50140a59355ecf49f9e8a0f9c01548c32178581d5d75b9f83badf -->
+
+Mandy’s settings and shader caches do not carry across. The launcher exposes the profiles for manual paired save and storage migration. The release includes the original Travers trainer as an optional legacy add-on; it is not loaded automatically and LARP compatibility is unverified. Victoria’s OptiScaler installer uses the LARP executable folder and the LARP configuration.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 
 <!-- /coderabbit-ai-generated:v1 -->

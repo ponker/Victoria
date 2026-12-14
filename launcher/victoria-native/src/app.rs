@@ -739,6 +739,7 @@ impl VictoriaApp {
 
     fn page_mods(&mut self, ui: &mut egui::Ui) {
         self.page_head(ui, "Mods", "LARP can load compatible DLL and ASI mods from its mods folder.");
+        ui.label("Travers’s trainer is provided separately. This build does not load it automatically.");
         if ui.button("Open mods folder").clicked() {
             self.open_folder(settings::larp_local_root().join("mods"));
         }
@@ -755,7 +756,17 @@ impl VictoriaApp {
     }
 
     fn page_tools(&mut self, ui: &mut egui::Ui) {
-        self.page_head(ui, "Tools", "Diagnostics for the LARP runtime");
+        self.page_head(ui, "Tools", "Diagnostics and optional frame generation");
+        ui.horizontal(|ui| {
+            for (tool, title, details) in [
+                ("optiscaler_on", "Install OptiScaler", "Download the pinned OptiScaler build and install it for LARP. Configure the required GPU SDKs separately."),
+                ("optiscaler_off", "Disable OptiScaler", "Remove Victoria’s OptiScaler proxy from LARP. Your configuration files are preserved."),
+            ] {
+                if ui.add_enabled(self.job.is_none(), egui::Button::new(title)).clicked() {
+                    self.pending = Some(Pending::new(title, details, "Continue", Action::Tool(tool)));
+                }
+            }
+        });
         if ui.button("Run in diagnostic mode").clicked() {
             self.pending = Some(Pending::diagnostic());
         }

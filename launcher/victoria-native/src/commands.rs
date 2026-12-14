@@ -309,7 +309,7 @@ pub fn tool_command(name: &str, repo: &Path) -> Result<Vec<String>, String> {
         "get_fidelityfx" => ps(runtime.join("scripts").join("get-amd-fidelityfx.ps1")),
         "build" => ps(runtime.join("scripts").join("build-nvidia.ps1")),
         "optiscaler_on" => cmd(repo.join("Enable-OptiScaler.cmd"), &["quiet"]),
-        "optiscaler_off" => cmd(repo.join("Disable-OptiScaler.cmd"), &[]),
+        "optiscaler_off" => cmd(repo.join("Disable-OptiScaler.cmd"), &["quiet"]),
         "precompile_all" => cmd(repo.join("PRECOMPILE.cmd"), &[]),
         "gpu_timeout" => cmd(repo.join("GPU-Timeout.cmd"), &[]),
         "update" => vec![
