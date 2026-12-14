@@ -31,17 +31,14 @@ STREAMLINE_FILES = (
     "sl.interposer.dll", "sl.common.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll",
     "nvngx_dlssg.dll", "reflex.license.txt", "nvngx_dlss.license.txt",
 )
-TRAINER_REVISION = "c42a81c35bdab2a0d11302cd8ae45ab41aa5925a"
-TRAINER_SHA256 = "d4447b8e18d9179e32818c906875e3eb15d017047b88eab017c9c2dc3301a76c"
+TRAINER_SHA256 = "ced4d374f4fd12836da4ac405e29d82b0edbfe39fa3e96612b75d79a010da818"
 
 
-def original_trainer():
-    """Read the unchanged, permissioned trainer from Victoria's Git history."""
-    data = subprocess.check_output(
-        ["git", "-C", str(ROOT), "show", f"{TRAINER_REVISION}:trainer/GTA6.dll"]
-    )
+def trainer_bytes(path):
+    """Read the owner-supplied trainer and reject any other binary."""
+    data = path.read_bytes()
     if hashlib.sha256(data).hexdigest() != TRAINER_SHA256:
-        raise ValueError("Travers trainer does not match the original Victoria binary")
+        raise ValueError("Travers trainer does not match the pinned binary")
     return data
 
 
@@ -109,7 +106,7 @@ def write_frame_tools(archive, optiscaler, streamline, dittosr):
             archive.writestr(f"Victoria/bin/dittosr/{name.removeprefix('DittoSR/')}", dittosr.read(name))
 
 
-def package(runtime, launcher, shaders, revision, runtime_revision, sdk, optiscaler, streamline, dittosr, output):
+def package(runtime, launcher, shaders, revision, runtime_revision, sdk, optiscaler, streamline, dittosr, trainer, output):
     files = {
         "bin/larp.exe": runtime,
         "Victoria Launcher.exe": launcher,
@@ -151,7 +148,7 @@ def package(runtime, launcher, shaders, revision, runtime_revision, sdk, optisca
              "larp/.cargo", "larp/rust-toolchain.toml", "launcher/victoria-app.ico", "launcher/victoria-taskbar.rs"],
             check=True,
         )
-    trainer = original_trainer()
+    trainer = trainer_bytes(trainer)
     agility = agility_files(sdk)
     require_digest(streamline, STREAMLINE_SHA256, "Streamline v2.14.16")
     require_digest(dittosr, DITTOSR_SHA256, "DittoSR v0.7.1")
@@ -179,9 +176,9 @@ def package(runtime, launcher, shaders, revision, runtime_revision, sdk, optisca
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("runtime", "launcher", "shaders", "agility-sdk", "optiscaler", "streamline", "dittosr", "output"):
+    for name in ("runtime", "launcher", "shaders", "agility-sdk", "optiscaler", "streamline", "dittosr", "trainer", "output"):
         parser.add_argument(f"--{name}", required=True, type=Path)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--runtime-revision", help="Earlier build commit with identical runtime inputs")
     args = parser.parse_args()
-    package(args.runtime, args.launcher, args.shaders, args.revision, args.runtime_revision or args.revision, args.agility_sdk, args.optiscaler, args.streamline, args.dittosr, args.output)
+    package(args.runtime, args.launcher, args.shaders, args.revision, args.runtime_revision or args.revision, args.agility_sdk, args.optiscaler, args.streamline, args.dittosr, args.trainer, args.output)

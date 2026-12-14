@@ -94,7 +94,13 @@ On Windows install Rust through rustup, Visual Studio C++ Build Tools, and the W
 
 <!-- coderabbit-ai-generated-section:v1:3402b322f9ab394cace7585e16e9f119faa3948cab966fd628899c84baf45684 -->
 
-To package a release, install 7-Zip (`7z` on PATH) and pass the official archives to `scripts/package-victoria.py`: [Direct3D Agility SDK 1.620.2](https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.620.2) with `--agility-sdk`, [OptiScaler 0.9.5](https://github.com/OptiScaler/OptiScaler/releases/tag/v0.9.5) with `--optiscaler`, [x64 Streamline SDK 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16) with `--streamline`, and [DittoSR 0.7.1](https://github.com/Vancete/DittoSR/releases/tag/v0.7.1) with `--dittosr`. The packager verifies each SHA-256 and preserves the runtime notices.
+To package a release, install 7-Zip (`7z` on PATH) and pass the official archives to `scripts/package-victoria.py`: [Direct3D Agility SDK 1.620.2](https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.620.2) with `--agility-sdk`, [OptiScaler 0.9.5](https://github.com/OptiScaler/OptiScaler/releases/tag/v0.9.5) with `--optiscaler`, [x64 Streamline SDK 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16) with `--streamline`, and [DittoSR 0.7.1](https://github.com/Vancete/DittoSR/releases/tag/v0.7.1) with `--dittosr`. <!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:7eee96f16a7c69a300afc6418dee767176f06b45fc7e5d3ddd99b56ad4f12e63 -->
+
+Pass the owner-supplied trainer DLL with `--trainer`; the packager checks its pinned SHA-256 and includes it as `trainer/GTA6.dll`. The packager verifies each SHA-256 and preserves the runtime notices.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 

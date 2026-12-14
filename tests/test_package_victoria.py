@@ -23,6 +23,8 @@ class PackageVictoria(unittest.TestCase):
         self.launcher = self.root / 'launcher.exe'
         self.runtime.write_bytes(b'MZ runtime')
         self.launcher.write_bytes(b'MZ launcher')
+        self.trainer = self.root / 'GTA6.dll'
+        self.trainer.write_bytes(b'MZ trainer')
         self.shaders = self.root / 'shaders'
         self.shaders.mkdir()
         (self.shaders / 'sample.dxil').write_bytes(b'shader')
@@ -65,9 +67,9 @@ class PackageVictoria(unittest.TestCase):
                 mock.patch.object(package_victoria, 'STREAMLINE_SHA256', streamline_digest), \
                 mock.patch.object(package_victoria, 'DITTOSR_SHA256', hashlib.sha256(self.dittosr.read_bytes()).hexdigest()), \
                 mock.patch.object(package_victoria, 'extract_optiscaler', self.unpack_optiscaler), \
-                mock.patch.object(package_victoria, 'original_trainer', return_value=b'trainer'):
+                mock.patch.object(package_victoria, 'TRAINER_SHA256', hashlib.sha256(b'MZ trainer').hexdigest()):
             package_victoria.package(self.runtime, self.launcher, self.shaders, 'a' * 40,
-                                     'a' * 40, self.sdk, self.root / 'opti.7z', self.streamline, self.dittosr, self.output)
+                                     'a' * 40, self.sdk, self.root / 'opti.7z', self.streamline, self.dittosr, self.trainer, self.output)
 
     def test_release_includes_frame_generation_runtime(self):
         self.make_package(self.sdk_archive())
@@ -102,7 +104,13 @@ class PackageVictoria(unittest.TestCase):
             self.assertEqual(archive.read('Victoria/bin/D3D12/D3D12Core.dll'), b'core')
             self.assertEqual(archive.read('Victoria/bin/D3D12/d3d12SDKLayers.dll'), b'layers')
             self.assertEqual(archive.read('Victoria/bin/D3D12/LICENSE.txt'), b'license')
-            self.assertEqual(archive.read('Victoria/trainer/GTA6.dll'), b'trainer')
+            self.assertEqual(archive.read('Victoria/trainer/GTA6.dll'), b'MZ trainer')
+
+    def test_rejects_altered_trainer(self):
+        self.trainer.write_bytes(b'MZ altered')
+        with self.assertRaisesRegex(ValueError, 'trainer'):
+            self.make_package(self.sdk_archive())
+        self.assertFalse(self.output.exists())
 
     def test_rejects_altered_or_incomplete_sdk(self):
         self.sdk_archive()
