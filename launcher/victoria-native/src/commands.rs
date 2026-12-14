@@ -638,7 +638,7 @@ mod larp_launcher_tests {
         let game = r"D:\Player's games\Xbox title";
         let settings = Settings { game_dir: game.into(), series_s: true, ..Default::default() };
         let args = larp_play_command(&settings, repo, true);
-        assert_eq!(args[5], repo.join("scripts/play-larp.ps1").to_string_lossy());
+        assert_eq!(args[5], repo.join("scripts").join("play-larp.ps1").to_string_lossy());
         assert_eq!(&args[6..8], &["-Game", game]);
         assert_eq!(&args[10..], &["-SeriesS", "-Diagnostic"]);
         assert!(!args.iter().any(|arg| arg.contains("leonida")));
