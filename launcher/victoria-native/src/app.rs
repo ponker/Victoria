@@ -570,7 +570,13 @@ impl VictoriaApp {
             }
             paint.text(Pos2::new(text_x, tile.top() + 16.0), egui::Align2::LEFT_TOP, title, egui::FontId::new(12.0, theme::semi()), TEXT);
             paint.text(Pos2::new(text_x, tile.top() + 40.0), egui::Align2::LEFT_TOP, description, egui::FontId::proportional(10.5), MUTED);
-            paint.text(Pos2::new(text_x, tile.bottom() - 14.0), egui::Align2::LEFT_BOTTOM, "Open  →", egui::FontId::proportional(10.5), ORANGE);
+            let text = paint.text(Pos2::new(text_x, tile.bottom() - 14.0), egui::Align2::LEFT_BOTTOM, "Open", egui::FontId::proportional(10.5), ORANGE);
+            let start = Pos2::new(text.right() + 6.0, text.center().y);
+            let tip = start + Vec2::new(7.0, 0.0);
+            let stroke = egui::Stroke::new(1.2, ORANGE);
+            paint.line_segment([start, tip], stroke);
+            paint.line_segment([tip + Vec2::new(-3.0, -3.0), tip], stroke);
+            paint.line_segment([tip, tip + Vec2::new(-3.0, 3.0)], stroke);
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.page = page; }
         }
     }
@@ -772,7 +778,7 @@ impl VictoriaApp {
     }
 
     fn page_controls(&mut self, ui: &mut egui::Ui) {
-        self.page_head(ui, "Controls", "Open F10 → Controls in game to edit your bindings.");
+        self.page_head(ui, "Controls", "Open F10, then Controls in game to edit your bindings.");
     }
 
     fn page_mods(&mut self, ui: &mut egui::Ui) {
