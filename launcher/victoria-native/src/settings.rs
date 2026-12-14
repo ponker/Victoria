@@ -246,7 +246,8 @@ pub fn config_path() -> PathBuf {
 pub fn logs_dir() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("Leonida")
+        .join("Victoria")
+        .join("Larp")
         .join("logs")
 }
 
@@ -326,4 +327,14 @@ mod tests {
         assert_eq!(settings.fg_limit, "");
         assert_eq!(settings.language, "");
     }
+}
+
+/// LARP's existing per-user mod and SDK location.
+pub fn larp_local_root() -> PathBuf {
+    dirs::data_local_dir().unwrap_or_default().join("larp")
+}
+
+/// Victoria's LARP data is separate from both Mandy and standalone LARP.
+pub fn larp_data_root() -> PathBuf {
+    dirs::data_local_dir().unwrap_or_default().join("Victoria").join("Larp").join("data")
 }

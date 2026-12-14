@@ -6,8 +6,19 @@ layout, the engineering bar, agent-specific traps, and the canonical no-game-fil
 
 ## Repository layout
 
-A port of the Xbox Series build of GTA VI running on the player's PC from their own copy, with **two runtimes** and
-nothing of the game in the repository:
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e4b7c09d278d4a8488df4435d438259ea2b73ad83fece34cb1d44f4b79982e79 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:6be0240a7624810c6d44e517dab365445864909dd1bf445b4a2eaf3c03f85b82 -->
+
+Victoria runs from the player’s own copy. **`larp/`** is the main runtime. `Launcher.bat` and `Play-Victoria.cmd` use `scripts/play-larp.ps1`. For runtime contributions and tests, follow [the LARP instructions](larp/AGENTS.md). The Mandy trees and commands described below are kept for legacy work:
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 - **`d3d12/` (`leonida.exe`, Rust)** — the playable Direct3D 12 runtime on Windows (and Linux via Wine/Proton +
   VKD3D-Proton), launched via `Launcher.bat`, `scripts/play-d3d12.ps1` or `scripts/play-linux.sh`. Measured notes:
@@ -31,8 +42,15 @@ nothing of the game in the repository:
 
 ## Hard rules
 
-Follow the clean-room rules in [CONTRIBUTING.md](CONTRIBUTING.md) (no game data, no keys/decryption/protection
-workarounds, nothing online), plus these agent-specific rules:
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:173d76fbf7d8d76cab730e6cab1e8682f84c937901de98172b11398eaceb8e8f -->
+
+Follow the clean-room rules in [CONTRIBUTING.md](CONTRIBUTING.md), including the stated exception for imported LARP
+replacement shader sources and their associated tests, and the prohibitions on keys, decryption, protection
+workarounds and online services, plus these agent-specific rules:
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 - **Never push directly to `main`.** Always create a separate branch and open a pull request so every change goes
   through CI and review (agents may open, change, merge, and close pull requests on separate branches, but never push

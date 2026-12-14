@@ -18,18 +18,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const ABOUT: &str = "Victoria is a performance fork of mandy (formerly Leonida), tuned for RTX 20-series cards: a one-click start, XeSS frame generation on RTX 20 and 30 cards through OptiScaler, the Victoria Debug Menu (a trainer by Travers on UnknownCheats, with his permission), a full precompile and a GPU timeout fix. Like mandy, it runs your own copy of the Xbox Series build of GTA VI on a PC: a loader that maps the game's executable and a Direct3D 12 layer that draws its frames on your graphics card. It is an unofficial, independent project. It is not made, endorsed or supported by the game's publisher, and it contains none of the game: you build it from a copy you own, and nothing goes online.";
-
-const CREDITS: &str = "Built on the work of others (full credits in README.md and README-mandy.md):
-  - ProjectLeonida/mandy and its contributors: the runtime Victoria is built on
-  - trustno1-coder/VIctory-NVIDIA, Kemerd/Broadside-RT, readmet3xt-lab/Foxhound, Darner and AirKyzzZ/VIctory-Turing
-  - OptiScaler (GPL-3.0) for XeSS frame generation; Travers on UnknownCheats for the Victoria Debug Menu
-  - VIctory by Marvisak and its contributors: the loader, the runtime services, the Direct3D 12 back end, the shader recompiler
-  - avatarmanz/VIctory-7900XTX, the fork this one started from
-  - fxceless/victory-fork, DexNom/VIctory, Belobug/VIctory-Belobug-AMD, FQY55kai/ZJOU-VICTORY, myokex/victory-amd, and the people named in d3d12/README.md
-  - NVIDIA's DLSS and Streamline, which you fetch yourself under NVIDIA's own licences
-
-Licence: GPL-3.0-or-later (the LICENSE file in the repository). The launcher is part of it.";
+const ABOUT: &str = "Victoria runs your own copy of the Xbox Series title on PC using the LARP compatibility layer. It is an unofficial, independent project.";
+const CREDITS: &str = "LarpCity and its contributors — the runtime and shader translator. ProjectLeonida and the Mandy contributors — Victoria’s previous base. See the source repository for full credits and the GPL-3.0-or-later license.";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -285,62 +275,13 @@ impl VictoriaApp {
             self.flash("Something is already running. Stop it first.");
             return;
         }
-        self.settings.normalise();
         if !settings::game_exe_present(&self.settings.game_dir) {
-            self.flash(format!(
-                "Choose the game folder first: {EXPECTED_EXE} is not there."
-            ));
+            self.flash(format!("Choose the game folder first: {EXPECTED_EXE} is not there."));
             self.page = Page::Settings;
             return;
         }
-        self.card = cards::facts_from(&self.cards, &self.settings.adapter);
-        let mut own = self.settings.clone();
-        if diagnostic {
-            own.log = true;
-        }
-        let mut args = commands::switch_args(&own);
-        // The "This start" text, when edited by hand, is what PLAY passes.
-        if self.args_edited {
-            args = commands::split_switch_line(&self.start_args);
-            if diagnostic && !args.iter().any(|a| a == "-Log") {
-                args.push("-Log".into());
-            }
-        }
-        let chosen = commands::chosen_switches(&args, &self.settings.last_switches);
-        let mut run = cards::for_card(&self.settings, &self.card);
-        if diagnostic {
-            run.log = true;
-        }
-        let extra: Vec<(&str, String)> = if diagnostic {
-            vec![("LEONIDA_D3D12_DRED", "1".into())]
-        } else {
-            Vec::new()
-        };
-        let mask = cards::card_mask(&self.card);
-        match commands::play_command(&run, &self.repo, Some(&chosen), &extra, &mask, &args) {
-            Ok(command) => {
-                let snapshot = serde_json::to_string(&args).unwrap_or_default();
-                let fetches = if self.settings.fetch_needed {
-                    cards::needed_files(&self.card, &self.repo, &run)
-                } else {
-                    Vec::new()
-                };
-                if fetches.is_empty() {
-                    self.start_game(command, diagnostic, snapshot, true);
-                } else {
-                    self.chain = Some(Chain {
-                        names: fetches,
-                        game: command,
-                        failed: Vec::new(),
-                        first: true,
-                        diagnostic,
-                        snapshot,
-                    });
-                    self.next_fetch();
-                }
-            }
-            Err(why) => self.flash(why),
-        }
+        let command = commands::larp_play_command(&self.settings, &self.repo, diagnostic);
+        self.start_game(command, diagnostic, String::new(), true);
     }
 
     fn start_game(&mut self, command: Vec<String>, diagnostic: bool, snapshot: String, clear: bool) {
@@ -482,7 +423,8 @@ impl VictoriaApp {
     }
 
     fn copy_info(&mut self, ctx: &egui::Context) {
-        ctx.copy_text(commands::info_text(&self.settings, &self.version));
+        ctx.copy_text(format!("Victoria {}\nRuntime: LARP\nProfile: {}", self.version,
+            if self.settings.series_s { "Series S" } else { "Series X" }));
         self.flash("Copied your info to the clipboard.");
     }
 
@@ -655,8 +597,7 @@ impl VictoriaApp {
     /// bug report wants on the right; a note just said sits above it.
     fn home_bottom(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let mut left = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        let on = self.mods.iter().filter(|m| m.enabled).count();
-        if pill(&mut left, Some(Icon::Grid), &format!("{} ({on}/{})", t("Mods"), self.mods.len()), Tone::Glass, 38.0).clicked() {
+        if pill(&mut left, Some(Icon::Grid), &t("Mods"), Tone::Glass, 38.0).clicked() {
             self.page = Page::Mods;
         }
         let output = if self.show_output { t("Hide output") } else { t("Output") };
@@ -712,13 +653,12 @@ impl VictoriaApp {
     /// the heavy face, a few lines on what it is, PLAY and CONFIGURE.
     fn page_play(&mut self, ui: &mut egui::Ui) {
         ui.add_space(44.0);
-        let run = cards::for_card(&self.settings, &self.card);
-        let summary = start_summary(&run);
+        let summary = if self.settings.series_s { "SERIES S / LARP" } else { "SERIES X / LARP" };
         widgets::chip(ui, "summary", Vec2::new(14.0, 6.0), |ui| {
             ui.horizontal(|ui| {
                 let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), egui::Sense::hover());
                 ui.painter().circle_filled(dot.center(), 3.5, if self.job.is_some() { ORANGE } else { PINK });
-                ui.label(label(&summary, 11.5, TEXT));
+                ui.label(label(summary, 11.5, TEXT));
             });
         });
         ui.add_space(14.0);
@@ -737,9 +677,7 @@ impl VictoriaApp {
         ui.allocate_ui(Vec2::new(480.0, 0.0), |ui| {
             ui.label(
                 RichText::new(t(
-                    "Your own copy of the Xbox Series build of GTA VI, on your PC: tuned for RTX 20-series cards, \
-                     with XeSS frame generation, the Victoria Debug Menu and a full shader precompile. Unofficial; \
-                     nothing goes online.",
+                    "Run your own copy of the Xbox Series game on PC. Press F10 for settings and F3 for performance stats.",
                 ))
                 .size(13.0)
                 .color(MUTED),
@@ -772,601 +710,57 @@ impl VictoriaApp {
                     }
                 }
             });
-        } else if !self.card.nvidia && self.card.known {
-            ui.add_space(14.0);
-            ui.label(RichText::new(t("DLSS and Smooth Motion need an NVIDIA RTX card")).size(12.0).color(WARN));
         }
-    }
-
-    /// Settings' first card: what PLAY passes to scripts/play-d3d12.ps1, editable before pressing it.
-    fn launch_options(&mut self, ui: &mut egui::Ui) {
-        let run = cards::for_card(&self.settings, &self.card);
-        let options = commands::switch_args(&run);
-        card(ui, "Launch options", "What PLAY passes to scripts/play-d3d12.ps1", |ui| {
-            // The launch arguments, editable up to PLAY: the box follows the settings until
-            // the user types in it, and a reset hands the lead back to the settings.
-            if !self.args_edited {
-                self.start_args = options.join(" ");
-            }
-            let response = egui::TextEdit::singleline(&mut self.start_args)
-                .font(egui::TextStyle::Monospace)
-                .desired_width(ui.available_width())
-                .hint_text(t("Default options"))
-                .show(ui);
-            if response.response.changed() {
-                self.args_edited = true;
-            }
-            if self.args_edited {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(t("PLAY passes this text; the settings no longer change it"))
-                            .size(10.5)
-                            .color(MUTED),
-                    );
-                    if ui.small_button(t("Follow the settings again")).clicked() {
-                        self.args_edited = false;
-                        self.start_args = options.join(" ");
-                    }
-                });
-            } else {
-                ui.label(
-                    RichText::new(t("Click and type to change what PLAY passes"))
-                        .size(10.5)
-                        .color(MUTED),
-                );
-            }
-            if !self.card.nvidia && self.card.known {
-                ui.label(
-                    RichText::new(t("DLSS and Smooth Motion need an NVIDIA RTX card"))
-                        .size(10.5)
-                        .color(WARN),
-                );
-            }
-        });
     }
 
     fn page_settings(&mut self, ui: &mut egui::Ui) {
-        self.page_head(ui, "Settings", "Changes apply at the next PLAY; hover any option for what it does");
-        self.launch_options(ui);
-        ui.add_space(12.0);
-
-        card(ui, "Game folders", "Where your copy, its data and the mods are", |ui| {
-            folder_row(ui, "Game folder", "The folder with game_scarlett_master.exe", &mut self.settings.game_dir);
-            self.game_check = check_game(&self.settings.game_dir);
-            let colour = if self.game_check.starts_with("Found") { OK } else { DANGER };
-            if !self.settings.game_dir.trim().is_empty() {
-                ui.label(RichText::new(&self.game_check).size(10.5).color(colour));
-            }
-            folder_row(ui, "Data folder", "Shader caches and saves. Empty: %LOCALAPPDATA%\\Leonida\\d3d12", &mut self.settings.data_dir);
-            folder_row(ui, "Mods folder", "Empty: the mods folder of this repository", &mut self.settings.mods_dir);
+        self.page_head(ui, "Settings", "Choose your game folder and console profile. Use F10 in game for graphics and controls.");
+        card(ui, "Game folder", "Select the folder containing game_scarlett_master.exe", |ui| {
+            folder_row(ui, "Game folder", "Your own copy of the game", &mut self.settings.game_dir);
+            ui.label(check_game(&self.settings.game_dir));
         });
-
-        ui.add_space(10.0);
-        card(ui, "Picture", "How the game is drawn and scaled", |ui| {
-            row(ui, "Profile", "Series X: 1080 to 1440 lines, the default. Series S: lighter, 720 lines taken to 1080 by DLSS.", |ui| {
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut self.settings.series_s, false, "Series X");
-                    ui.selectable_value(&mut self.settings.series_s, true, "Series S");
-                });
-            });
-            row(ui, "DLSS", "NVIDIA's upscaler. Off: the picture is stretched instead.", |ui| {
-                ui.add_enabled_ui(self.card.nvidia, |ui| {
-                    ui.checkbox(&mut self.settings.dlss, t("On"));
-                });
-            });
-            if !self.card.nvidia && self.card.known {
-                ui.label(
-                    RichText::new(t("DLSS and Smooth Motion need an NVIDIA RTX card"))
-                        .size(10.5)
-                        .color(WARN),
-                );
-            }
-            row(ui, "DLSS mode", "A mode makes DLSS draw the picture from that share of the lines, on Series X too.", |ui| {
-                ui.add_enabled_ui(self.card.nvidia, |ui| {
-                    combo(ui, "dlss_mode", &mut self.settings.dlss_mode, &[
-                        ("", "Auto"),
-                        ("quality", "Quality"),
-                        ("balanced", "Balanced"),
-                        ("performance", "Performance"),
-                        ("ultra", "Ultra performance"),
-                    ], 200.0);
-                });
-            });
-            row(ui, "Download the files my card needs", "Before PLAY: NVIDIA's DLSS files on an RTX card, AMD's FSR 3 files on other cards. Off: nothing is downloaded by itself.", |ui| {
-                ui.checkbox(&mut self.settings.fetch_needed, t("On"));
-            });
-            row(ui, "Resolution", "Lines the game renders. Left out with a DLSS mode.", |ui| {
-                combo(ui, "resolution", &mut self.settings.resolution, &[
-                    ("", "Default"),
-                    ("2160", "2160"),
-                    ("1440", "1440"),
-                    ("1080", "1080"),
-                    ("720", "720"),
-                    ("540", "540"),
-                    ("480", "480"),
-                ], 200.0);
-            });
-            row(ui, "Window shape", "The game still draws 16:9 inside it (-Aspect).", |ui| {
-                combo(ui, "aspect", &mut self.settings.aspect, &[
-                    ("", "Default"),
-                    ("auto", "Auto"),
-                    ("21:9", "21:9"),
-                    ("32:9", "32:9"),
-                    ("16:10", "16:10"),
-                ], 200.0);
-            });
-            row(ui, "Picture in the window", "Fit: centred with black bars. Stretch: fills the window. Only with a window shape.", |ui| {
-                combo(ui, "present_scale", &mut self.settings.present_scale, &[
-                    ("", "Fit"),
-                    ("fit", "Fit"),
-                    ("stretch", "Stretch"),
-                ], 200.0);
-            });
-            row(ui, "Steady bodies", "Fewer stretched or jumping bodies (the relay's first stage); slower.", |ui| {
-                ui.checkbox(&mut self.settings.quality, "On");
-            });
-        });
-
-        ui.add_space(10.0);
-        card(ui, "Frame generation", "More frames shown per frame rendered", |ui| {
-            row(ui, "Mode", "DLSS: NVIDIA's frame generation. FSR 3: AMD's, for other cards. Off: only the frames the game renders.", |ui| {
-                let mut mode = if self.settings.no_frame_gen {
-                    2
-                } else if self.settings.fsr_frame_gen {
-                    1
-                } else {
-                    0
-                };
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut mode, 0, "DLSS");
-                    ui.selectable_value(&mut mode, 1, "FSR 3");
-                    ui.selectable_value(&mut mode, 2, "Off");
-                });
-                self.settings.no_frame_gen = mode == 2;
-                self.settings.fsr_frame_gen = mode == 1;
-            });
-            row(ui, "Multiplier", "Frames shown per frame rendered, with DLSS (-FrameGen). 3x and more need an RTX 50.", |ui| {
-                ui.add_enabled_ui(self.card.nvidia, |ui| {
-                    let mut value = self.settings.frame_gen.to_string();
-                    combo(ui, "frame_gen", &mut value, &[
-                        ("0", "Auto"),
-                        ("2", "2x"),
-                        ("3", "3x"),
-                        ("4", "4x"),
-                        ("5", "5x"),
-                        ("6", "6x"),
-                    ], 200.0);
-                    self.settings.frame_gen = value.parse().unwrap_or(0);
-                });
-            });
-            row(ui, "Frame limit", "Auto follows your PC. A number holds the frames shown to it.", |ui| {
-                combo(ui, "fg_limit", &mut self.settings.fg_limit, &[
-                    ("", "Auto"),
-                    ("30", "30"),
-                    ("40", "40"),
-                    ("60", "60"),
-                    ("0", "No limit"),
-                ], 200.0);
-            });
-            row(ui, "Smooth Motion", "NVIDIA's driver doubles the frames shown (RTX 40 and 50). A trial.", |ui| {
-                ui.add_enabled_ui(self.card.nvidia, |ui| {
-                    ui.checkbox(&mut self.settings.smooth_motion, t("On"));
-                });
-            });
-            if self.settings.fsr_frame_gen {
-                let note = cards::fsr3_note(
-                    "fsr",
-                    cards::fidelityfx_present(&self.repo),
-                    self.settings.fetch_needed,
-                );
-                if let Some(note) = note {
-                    ui.label(RichText::new(t(note)).size(10.5).color(WARN));
-                }
-            }
-        });
-
-        ui.add_space(10.0);
-        card(ui, "Ray tracing", "Off by default", |ui| {
-            row(
-                ui,
-                "Ray tracing",
-                "Software: the game's own, on the ray-tracing cores where the card has them, else in shaders (-RayTracing). Hardware: the cores (-HardwareRT). Also in F1 > Rays & light.",
-                |ui| {
-                    // 0 off, 1 software, 2 hardware: the F1 menu's RAY TRACING row.
-                    let mut mode = if self.settings.hardware_rt { 2 } else if self.settings.ray_tracing { 1 } else { 0 };
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(&mut mode, 0, "Off");
-                        ui.selectable_value(&mut mode, 1, "Software");
-                        ui.selectable_value(&mut mode, 2, "Hardware");
-                    });
-                    self.settings.ray_tracing = mode == 1;
-                    self.settings.hardware_rt = mode == 2;
-                },
-            );
-        });
-
-        ui.add_space(10.0);
-        card(ui, "Shaders", "Compile before the game instead of while playing", |ui| {
-            row(ui, "Prepare shaders before starting", "Compiles what the game needs first, so it stutters less. Off: -NoPrecompile.", |ui| {
-                ui.checkbox(&mut self.settings.precompile, "On");
-            });
-            row(ui, "Precompile every pipeline", "Every pipeline, once: very long the first time. Needs Prepare shaders, which it turns on.", |ui| {
-                if ui.checkbox(&mut self.settings.precompile_all, "On").changed()
-                    && self.settings.precompile_all
-                {
-                    self.settings.precompile = true;
-                }
-            });
-            ui.add_space(4.0);
-            egui::Frame::default()
-                .fill(PANEL2)
-                .stroke(egui::Stroke::new(1.0, LINE))
-                .corner_radius(8)
-                .inner_margin(egui::Margin::same(10))
-                .show(ui, |ui| {
-                    ui.label(
-                        RichText::new(
-                            "NVIDIA: set Shader Cache Size to Unlimited (Control Panel › Manage 3D settings › Global), or part of it is compiled again in game.",
-                        )
-                        .size(10.5)
-                        .color(WARN),
-                    );
-                });
-        });
-
-        ui.add_space(10.0);
-        card(ui, "General, diagnostics & advanced", "For bug reports; nothing here changes how the game looks", |ui| {
-            row(ui, "Graphics card", "The card the game runs on (-Adapter). Default: Windows' own choice.", |ui| {
-                let options = cards::adapter_options(&self.cards, &self.settings.adapter);
-                let before = self.settings.adapter.clone();
-                combo_pairs(ui, "adapter", &mut self.settings.adapter, &options, 300.0);
-                if self.settings.adapter != before {
-                    self.card = cards::facts_from(&self.cards, &self.settings.adapter);
-                }
-            });
-            if self.card.known {
-                let names = self.card.names.join(" · ");
-                let vendor = if self.card.vendor.is_empty() {
-                    String::new()
-                } else {
-                    format!(" · {}", self.card.vendor)
-                };
-                let vram = if self.card.vram > 0 {
-                    format!(" · {:.0} GB", self.card.vram as f64 / (1u64 << 30) as f64)
-                } else {
-                    String::new()
-                };
-                ui.label(
-                    RichText::new(format!("{names}{vendor}{vram}"))
-                        .size(10.5)
-                        .color(FAINT),
-                );
-            }
-            row(ui, "Language", "The window's language. System follows Windows.", |ui| {
-                let options = i18n::options();
-                let before = self.settings.language.clone();
-                combo_pairs(ui, "language", &mut self.settings.language, &options, 200.0);
-                if self.settings.language != before {
-                    i18n::set_language(&self.repo, &self.settings.language);
-                    let _ = self.settings.save();
-                }
-            });
-            row(ui, "Log to a file", "Writes the game's output to the logs folder (-Log).", |ui| {
-                ui.checkbox(&mut self.settings.log, t("On"));
-            });
-            row(ui, "Crash tracing (DRED)", "When the graphics card stops the game, the log says what it was doing.", |ui| {
-                ui.checkbox(&mut self.settings.dred, "On");
-            });
-            row(ui, "Capture", "F9 saves a frame (-Capture).", |ui| {
-                ui.checkbox(&mut self.settings.capture, "On");
-            });
-            row(ui, "Advanced options", "LEONIDA_* variables for the runtime, as NAME=value separated by ;. Only when someone asks you to.", |ui| {
-                ui.add(
-                    egui::TextEdit::multiline(&mut self.settings.advanced)
-                        .desired_rows(3)
-                        .desired_width(f32::INFINITY)
-                        .font(egui::TextStyle::Monospace)
-                        .hint_text("LEONIDA_EXAMPLE=1; LEONIDA_OTHER=2"),
-                );
-            });
-            let (_, wrong) = commands::parse_advanced(&self.settings.advanced);
-            self.advanced_wrong = wrong;
-            if !self.advanced_wrong.is_empty() {
-                ui.label(
-                    RichText::new(format!(
-                        "Not passed (not NAME=value with a LEONIDA_ name): {}",
-                        self.advanced_wrong.join("; ")
-                    ))
-                    .size(10.5)
-                    .color(DANGER),
-                );
-            }
-        });
-
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            if pill(ui, Some(Icon::Check), &t("Save"), Tone::Accent, 40.0).clicked() {
-                self.settings.normalise();
-                match self.settings.save() {
-                    Ok(()) => self.flash("Saved to %APPDATA%\\Leonida\\launcher.json"),
-                    Err(why) => self.flash(why),
-                }
-                self.card = cards::facts_from(&self.cards, &self.settings.adapter);
-                i18n::set_language(&self.repo, &self.settings.language);
-                self.refresh_mods();
-                self.refresh_saves();
-            }
-            if ui.button("Copy my info").clicked() {
-                self.copy_info(ui.ctx());
-            }
-            if ui.button("Run in diagnostic mode").clicked() {
-                self.pending = Some(Pending::diagnostic());
-            }
-        });
-    }
-
-    fn page_controls(&mut self, ui: &mut egui::Ui) {
-        self.page_head(ui, "Controls", "Your own gamepad and keyboard binds, passed as LEONIDA_KBM_BINDS");
-        card(ui, "Binds", "One entry per line or separated by ; — Action=Key, e.g. Cross=Space", |ui| {
-            ui.add(
-                egui::TextEdit::multiline(&mut self.settings.kbm_binds)
-                    .desired_rows(12)
-                    .desired_width(f32::INFINITY)
-                    .font(egui::TextStyle::Monospace)
-                    .hint_text("Cross=Space; Circle=Esc; Triangle=Tab; Square=R"),
-            );
-            ui.add_space(8.0);
+        card(ui, "Console profile", "Series S uses less memory", |ui| {
             ui.horizontal(|ui| {
-                if ui.button("Save").clicked() {
-                    self.settings.normalise();
-                    match self.settings.save() {
-                        Ok(()) => self.flash("Binds saved."),
-                        Err(why) => self.flash(why),
-                    }
-                }
-                if ui.button("Clear").clicked() {
-                    self.settings.kbm_binds.clear();
-                }
-            });
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(
-                    "Keys: letters, digits, F1–F12, Numpad0–Numpad9, Space, Enter, Tab, Esc, Backspace, LShift, RShift, LCtrl, RCtrl, Up, Down, Left, Right, Insert, Delete, Home, End, PageUp, PageDown, MouseLeft, MouseRight.",
-                )
-                .size(10.5)
-                .color(FAINT),
-            );
-        });
-    }
-
-    fn page_mods(&mut self, ui: &mut egui::Ui) {
-        self.page_head(ui, "Mods", "The mods in your mods folder; a switch turns one on or off");
-        ui.horizontal(|ui| {
-            if pill(ui, Some(Icon::Check), &t("Refresh"), Tone::Glass, 34.0).clicked() {
-                self.refresh_mods();
-            }
-            if pill(ui, Some(Icon::Folder), &t("Open mods folder"), Tone::Glass, 34.0).clicked() {
-                self.open_folder(settings::mods_dir_of(&self.settings, &self.repo));
-            }
-        });
-        ui.add_space(14.0);
-        if self.mods.is_empty() {
-            ui.label(RichText::new(t("No mods with a mod.json in this folder.")).size(12.0).color(FAINT));
-        }
-        let mut toggle: Option<(usize, bool)> = None;
-        grid(ui, self.mods.len(), |ui, index| {
-            let row = &self.mods[index];
-            tile(ui, ("mod", index), |ui| {
-                ui.horizontal(|ui| {
-                    let (dot, _) = ui.allocate_exact_size(Vec2::splat(20.0), egui::Sense::hover());
-                    widgets::draw_icon(ui.painter(), Icon::Grid, dot.center(), 16.0, if row.enabled { PINK } else { FAINT });
-                    ui.label(heading(&row.name.to_uppercase(), 17.0));
-                });
-                ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    widgets::tag(ui, &row.folder);
-                    widgets::tag(ui, &format!("{} {}", row.swaps, t("swaps")));
-                });
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    let (text, colour) = if row.enabled { (t("On"), OK) } else { (t("Off"), FAINT) };
-                    ui.label(label(&text, 12.0, colour));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let mut enabled = row.enabled;
-                        if ui.add(toggle_switch(&mut enabled)).changed() {
-                            toggle = Some((index, enabled));
-                        }
-                    });
-                });
+                ui.selectable_value(&mut self.settings.series_s, true, "Series S");
+                ui.selectable_value(&mut self.settings.series_s, false, "Series X");
             });
         });
-        if let Some((index, enabled)) = toggle {
-            let path = self.mods[index].path.clone();
-            match mods::set_enabled(&path, enabled) {
-                Ok(()) => self.refresh_mods(),
+        if ui.button("Save").clicked() {
+            match self.settings.save() {
+                Ok(()) => self.flash("Settings saved."),
                 Err(why) => self.flash(why),
             }
         }
-        if !self.mod_errors.is_empty() {
-            ui.add_space(8.0);
-            for error in &self.mod_errors {
-                ui.label(RichText::new(error).size(10.5).color(DANGER));
-            }
+    }
+
+    fn page_controls(&mut self, ui: &mut egui::Ui) {
+        self.page_head(ui, "Controls", "Open F10 → Controls in game to edit your bindings.");
+    }
+
+    fn page_mods(&mut self, ui: &mut egui::Ui) {
+        self.page_head(ui, "Mods", "LARP can load compatible DLL and ASI mods from its mods folder.");
+        if ui.button("Open mods folder").clicked() {
+            self.open_folder(settings::larp_local_root().join("mods"));
         }
     }
 
     fn page_saves(&mut self, ui: &mut egui::Ui) {
-        self.page_head(ui, "Saves", "Back up and restore the runtime's save containers");
-        card(ui, "Your saves", "Close the game before restoring", |ui| {
-            ui.horizontal(|ui| {
-                if ui.button("Back up all saves").clicked() {
-                    self.backup_all();
-                }
-                if ui.button("Restore a backup…").clicked() {
-                    if let Some(path) = rfd::FileDialog::new()
-                        .add_filter("Save backups", &["zip"])
-                        .pick_file()
-                    {
-                        self.pending = Some(Pending::new(
-                            "Restore a backup",
-                            format!(
-                                "Put the containers of {} back, replacing the same ones? The current saves are backed up first.",
-                                path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
-                            ),
-                            "Restore",
-                            Action::Restore(path),
-                        ));
-                    }
-                }
-                if ui.button("Open saves folder").clicked() {
-                    self.open_folder(saves::saves_root(&self.settings.data_root()));
-                }
-            });
-            if let Some((note, at)) = &self.save_note {
-                if at.elapsed() < Duration::from_secs(10) {
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(note).size(10.5).color(MUTED));
-                }
-            }
-            ui.add_space(10.0);
-            if self.containers.is_empty() {
-                ui.label(RichText::new("No save containers found.").size(11.0).color(FAINT));
-            } else {
-                egui::Grid::new("containers").num_columns(4).spacing([18.0, 6.0]).show(ui, |ui| {
-                    ui.label(RichText::new("Save").size(10.5).color(FAINT));
-                    ui.label(RichText::new("Version").size(10.5).color(FAINT));
-                    ui.label(RichText::new("Size").size(10.5).color(FAINT));
-                    ui.label(RichText::new("Changed").size(10.5).color(FAINT));
-                    ui.end_row();
-                    for container in &self.containers {
-                        let name = if container.display.is_empty() {
-                            &container.name
-                        } else {
-                            &container.display
-                        };
-                        ui.label(RichText::new(name).size(12.0).color(TEXT))
-                            .on_hover_text(format!(
-                                "{}/{}/{}",
-                                container.user, container.config, container.folder
-                            ));
-                        ui.label(RichText::new(format!("v{}", container.version)).size(11.0).color(MUTED));
-                        ui.label(RichText::new(saves::size_text(container.size)).size(11.0).color(MUTED));
-                        ui.label(
-                            RichText::new(saves::time_text(container.modified))
-                                .size(11.0)
-                                .color(MUTED),
-                        );
-                        ui.end_row();
-                    }
-                });
-            }
-        });
-
-        ui.add_space(10.0);
-        card(ui, "Backups", "The ZIP files in the data folder's save-backups", |ui| {
-            if self.backups.is_empty() {
-                ui.label(RichText::new("No backups yet.").size(11.0).color(FAINT));
-            }
-            let mut restore: Option<PathBuf> = None;
-            for backup in &self.backups {
-                ui.horizontal(|ui| {
-                    let name = backup
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    ui.label(RichText::new(name).size(11.5).color(TEXT));
-                    if ui.button("Restore").clicked() {
-                        restore = Some(backup.clone());
-                    }
-                });
-            }
-            if let Some(path) = restore {
-                self.pending = Some(Pending::new(
-                    "Restore a backup",
-                    "Put this backup's containers back, replacing the same ones? The current saves are backed up first.",
-                    "Restore",
-                    Action::Restore(path),
-                ));
-            }
-        });
+        self.page_head(ui, "Saves", "Keep saves and storage together when backing up or migrating your profile.");
+        if ui.button("Open LARP profile").clicked() {
+            self.open_folder(settings::larp_data_root().join("7952987A"));
+        }
+        if ui.button("Open legacy Victoria profile").clicked() {
+            self.open_folder(self.settings.data_root().join("data").join("7952987A"));
+        }
     }
 
     fn page_tools(&mut self, ui: &mut egui::Ui) {
-        self.page_head(ui, "Tools", "Victoria's own scripts; what they say shows in Home's output");
-        let items: [(&'static str, &str, &str, bool, Icon); 11] = [
-            ("update", "Update Victoria", "git pull, then a rebuild if the runtime changed", true, Icon::Check),
-            ("get_dlss", "Fetch NVIDIA DLSS files", "Downloads about 70 MB from NVIDIA's GitHub, once", true, Icon::Card),
-            ("get_fidelityfx", "Fetch AMD FidelityFX files", "Downloads about 29 MB from AMD's GitHub, once (FSR 3)", true, Icon::Card),
-            ("build", "Rebuild the runtime", "d3d12\\scripts\\build-nvidia.ps1 (a few minutes)", true, Icon::Wrench),
-            ("precompile_all", "Precompile everything", "Every pipeline the game has made, without starting it (an hour or more the first time)", true, Icon::Grid),
-            ("optiscaler_on", "XeSS frame generation on", "OptiScaler for RTX 20 and 30 cards (fetched from its GitHub release once)", true, Icon::Play),
-            ("optiscaler_off", "XeSS frame generation off", "Removes OptiScaler from the game's folder", true, Icon::Stop),
-            ("gpu_timeout", "Fix GPU timeouts", "Raises Windows' GPU timeout to 10 s (administrator, then restart)", true, Icon::Gear),
-            ("clear_cache", "Clear shader cache", "Deletes the shaders and pipelines made so far; your saves stay", true, Icon::Bug),
-            ("", "Open the logs folder", "The files -Log and the diagnostic mode write", false, Icon::Folder),
-            ("", "Open the screenshots folder", "The F4 menu's screenshots, else the F9 captures", false, Icon::Folder),
-        ];
-        let mut clicked: Option<usize> = None;
-        grid(ui, items.len(), |ui, i| {
-            let (_, title, note, confirm, icon) = items[i];
-            tile(ui, ("tool", i), |ui| {
-                ui.horizontal(|ui| {
-                    let (spot, _) = ui.allocate_exact_size(Vec2::splat(20.0), egui::Sense::hover());
-                    widgets::draw_icon(ui.painter(), icon, spot.center(), 16.0, PINK);
-                    ui.label(heading(&t(title).to_uppercase(), 15.0));
-                });
-                ui.add_space(2.0);
-                ui.label(RichText::new(t(note)).size(11.0).color(MUTED));
-                ui.add_space(8.0);
-                // One row high: a right-to-left layout on its own would take the column's whole height.
-                ui.horizontal(|ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let (text, icon) = if confirm { (t("Run"), Icon::Play) } else { (t("Open"), Icon::Folder) };
-                        if pill(ui, Some(icon), &text, Tone::Glass, 32.0).clicked() {
-                            clicked = Some(i);
-                        }
-                    });
-                });
-            });
-        });
-        if let Some(i) = clicked {
-            let (name, title, note, confirm, _) = items[i];
-                        if !confirm {
-                            if title.starts_with("Open the logs") {
-                                self.open_folder(settings::logs_dir());
-                            } else {
-                                self.open_screenshots();
-                            }
-                        } else if name == "update" {
-                            self.pending = Some(Pending::new(
-                                "Update Victoria",
-                                "Run git pull in the Victoria folder, then rebuild the runtime if it changed (a few minutes)?",
-                                "Update",
-                                Action::Tool("update"),
-                            ));
-                        } else if name == "get_dlss" || name == "get_fidelityfx" {
-                            self.pending = Some(Pending::new(
-                                title,
-                                note,
-                                "Download",
-                                Action::Tool(name),
-                            ));
-                        } else if name == "clear_cache" {
-                            let path = commands::cache_dir(&self.settings, &self.repo);
-                            let size = saves::size_text(commands::folder_size(&path));
-                            self.pending = Some(Pending::new(
-                                title,
-                                format!(
-                                    "This deletes {} ({}): the shaders and pipelines made so far. The next start makes them again, which takes a while.\n\nYour saves are not touched.",
-                                    path.display(),
-                                    size
-                                ),
-                                "Delete",
-                                Action::ClearCache,
-                            ));
-                        } else {
-                            self.pending = Some(Pending::new(title, note, "Run", Action::Tool(name)));
-                        }
+        self.page_head(ui, "Tools", "Diagnostics for the LARP runtime");
+        if ui.button("Run in diagnostic mode").clicked() {
+            self.pending = Some(Pending::diagnostic());
+        }
+        if ui.button("Open logs folder").clicked() {
+            self.open_folder(settings::logs_dir());
         }
     }
 
@@ -1756,6 +1150,12 @@ fn tool_state(name: &str) -> &'static str {
 }
 
 fn git_version(repo: &Path) -> String {
+    if let Ok(build) = std::fs::read_to_string(repo.join("BUILD.txt"))
+        && let Some(revision) = build.lines().next().and_then(|s| s.strip_prefix("Victoria source: "))
+        && revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return revision[..12].into();
+    }
     let output = Command::new("git")
         .args(["-C", &repo.to_string_lossy(), "rev-parse", "--short", "HEAD"])
         .stdin(Stdio::null())

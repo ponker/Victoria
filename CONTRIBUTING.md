@@ -2,9 +2,17 @@
 
 Thanks for helping. A few rules keep the project safe to host:
 
-- **No game data, ever.** That covers archives, the executable, carved files, shaders (DXBC, FSSM, disassembly,
-  SPIR-V), textures, models, audio, videos, and reports or logs that quote them. `.gitignore` blocks the common
-  types; check `git status` and run `python -I scripts/check_no_game_data.py` before committing.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:90b68ce45c5faf83db415876adb5121dc6f3acbc48acf5f1cd130d05d9a07565 -->
+
+- **No game data**, except the LARP replacement shader source and its associated shader test fixtures imported
+  with the LARP base. Some of those sources are translations of game shaders. Do not commit archives, game
+  executables, extracted shader binaries, textures, models, audio, videos, or reports and logs quoting them.
+  `.gitignore` blocks common types; check `git status` and run `python -I scripts/check_no_game_data.py`
+  before committing.
+
+<!-- /coderabbit-ai-generated:v1 -->
 - **No keys, decryption or protection workarounds**, and no links to where to get them. The tools only read files
   that are already plain on disk.
 - **Nothing online:** no Xbox Live or Rockstar services or domains.

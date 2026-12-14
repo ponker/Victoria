@@ -24,14 +24,14 @@ use std::path::PathBuf;
 fn repo_root() -> PathBuf {
     if let Some(dir) = std::env::var_os("VICTORIA_HOME") {
         let path = PathBuf::from(dir);
-        if path.join("scripts").join("play-d3d12.ps1").is_file() {
+        if path.join("scripts").join("play-larp.ps1").is_file() {
             return path;
         }
     }
     let exe = std::env::current_exe().unwrap_or_default();
     let mut dir = exe.parent().map(PathBuf::from).unwrap_or_default();
     for _ in 0..6 {
-        if dir.join("scripts").join("play-d3d12.ps1").is_file() {
+        if dir.join("scripts").join("play-larp.ps1").is_file() {
             return dir;
         }
         match dir.parent() {

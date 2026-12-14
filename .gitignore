@@ -56,7 +56,6 @@ __pycache__/
 # The debug menu (Travers on UnknownCheats, included with his permission): the DLL and its readme only, not the
 # recomp.ini Play-Victoria.cmd writes there (it names the player's game folder) or local backups.
 /trainer/*
-!/trainer/GTA6.dll
 !/trainer/README.txt
 # OptiScaler: Victoria's settings and the licence texts; its binaries are fetched from its release (get-optiscaler.ps1).
 /optiscaler/*

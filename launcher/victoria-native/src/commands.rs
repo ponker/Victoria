@@ -614,3 +614,33 @@ mod tests {
         assert!(path.starts_with(settings.data_root()));
     }
 }
+
+/// Starts the common LARP wrapper with separately quoted arguments.
+pub fn larp_play_command(settings: &Settings, repo: &Path, diagnostic: bool) -> Vec<String> {
+    let mut args = vec![
+        "powershell".into(), "-NoProfile".into(), "-ExecutionPolicy".into(), "Bypass".into(), "-File".into(),
+        repo.join("scripts").join("play-larp.ps1").to_string_lossy().into_owned(),
+        "-Game".into(), settings.game_dir.trim().into(),
+        "-Data".into(), crate::settings::larp_data_root().to_string_lossy().into_owned(),
+    ];
+    if settings.series_s { args.push("-SeriesS".into()); }
+    if diagnostic { args.push("-Diagnostic".into()); }
+    args
+}
+
+#[cfg(test)]
+mod larp_launcher_tests {
+    use super::*;
+
+    #[test]
+    fn play_uses_larp_and_keeps_paths_as_single_arguments() {
+        let repo = Path::new("Victoria folder");
+        let game = r"D:\Player's games\Xbox title";
+        let settings = Settings { game_dir: game.into(), series_s: true, ..Default::default() };
+        let args = larp_play_command(&settings, repo, true);
+        assert_eq!(args[5], repo.join("scripts/play-larp.ps1").to_string_lossy());
+        assert_eq!(&args[6..8], &["-Game", game]);
+        assert_eq!(&args[10..], &["-SeriesS", "-Diagnostic"]);
+        assert!(!args.iter().any(|arg| arg.contains("leonida")));
+    }
+}
