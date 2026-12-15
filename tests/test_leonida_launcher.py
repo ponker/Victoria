@@ -13,12 +13,35 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import leonida_launcher as launcher  # noqa: E402
+
+
+def wait_for_process_exit(executable, timeout=30.0):
+    """Block until no process runs `executable`, so Windows will let its image be unlinked.
+
+    `Launcher.bat` hands its window to `start`, which returns immediately, so the process may still be
+    mapping the executable when a test's temporary directory is cleaned up. Only `tasklist` tells us the
+    process is gone: `start` gives back no handle to wait on.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            listed = subprocess.run(["tasklist", "/fi", f"imagename eq {executable}", "/nh"],
+                                    capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            return   # no tasklist on this host: nothing to wait for
+        # Rows start with the image name, which `tasklist` truncates (`Victoria Launcher Probe.e`); with no
+        # match it prints only `INFO: No tasks are running which match the specified criteria`.
+        running = any(row.lstrip().startswith(executable[:24]) for row in listed.stdout.splitlines())
+        if not running:
+            return
+        time.sleep(0.1)
 
 
 def settings(**changes):
@@ -2127,6 +2150,12 @@ class MemoryNoteTests(unittest.TestCase):
 class LauncherBatTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
+        # `Launcher.bat` starts the packaged window with `start`, which returns before that process has exited.
+        # Windows refuses to unlink an executable image while the launching process still holds it open, so
+        # removing the directory as soon as the batch file returns is a race: it fails with
+        # `PermissionError: [WinError 5] Access is denied` on the copied `Victoria Launcher.exe`. `where.exe`
+        # exits on its own, so wait for it here instead of racing it.
+        self.addCleanup(wait_for_process_exit, "Victoria Launcher.exe")
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name) / "Victoria checkout"
         self.root.mkdir()
