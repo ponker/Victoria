@@ -1,4 +1,4 @@
-# Group related open PRs
+﻿# Group related open PRs
 
 Finds open PRs that should be reviewed together (`AGENTS.md` section 4: review
 related PRs together, merge them one at a time). Needs Python 3.9 or newer and
@@ -15,7 +15,7 @@ Two open PRs on the same base branch are related when they:
 - name the same issue or PR after a keyword such as `Fixes`, `Closes`,
   `Supersedes`, `Replaces`, `Duplicate of`, `Follow-up to` or `Depends on`,
   also when the number is written as code or as a link (`` `#12` ``,
-  `[#12](...)`). A bare `#376` does not count, because the PR template
+  `[#12](https://github.com/larpcity/larp/pull/12)`). A bare `#376` does not count, because the PR template
   mentions it. An issue named by more than 8 open PRs is an umbrella and is
   ignored;
 - change the same source file. Docs, locales, `Cargo.toml`, `Cargo.lock` and
@@ -52,3 +52,4 @@ GitHub's textual diff does not include binary payloads. A PR with binary assets 
 It is deliberately read-only and requires at least two explicit PR numbers; it never closes PRs or assumes that different patch IDs mean changes are unrelated. Matches are candidates only: inspect the complete diffs before deciding.
 
 Exit codes: `0` no matching patch IDs; `1` Git/GitHub/runtime error; `2` invalid arguments; `3` one or more matching patch IDs found.
+
