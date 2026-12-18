@@ -48,20 +48,27 @@ fn flavor(build: &str) -> &'static str {
     }
 }
 
+/// What this program is called in its log's first column, its window's caption and its help.
+pub const PROGRAM: &str = "Victoria";
+
 /// `larp ...`: the build's name, its release line and its commit.
 fn larp_line(build: &str, commit: &str) -> String {
-    format!("larp           build {build} ({}), commit {commit}", flavor(build))
+    format!("{PROGRAM:<14} build {build} ({}), commit {commit}", flavor(build))
 }
 
 /// `exe ...`: the program's size and SHA-256, to compare with a release's
 /// published file.
 fn exe_line(exe: Option<(u64, [u8; 32])>) -> String {
+    let name = match option_env!("CARGO_PKG_NAME") {
+        Some(name) if !name.trim().is_empty() => name.trim(),
+        _ => "victoria",
+    };
     match exe {
         Some((bytes, hash)) => {
             let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
-            format!("exe            larp.exe {bytes} bytes, SHA-256 {hex}")
+            format!("exe            {name}.exe {bytes} bytes, SHA-256 {hex}")
         }
-        None => "exe            larp.exe could not be read for its SHA-256".to_owned(),
+        None => format!("exe            {name}.exe could not be read for its SHA-256"),
     }
 }
 
@@ -400,8 +407,8 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "larp           build v1.3.0-amd (AMD build), commit 0123456789ab",
-                "exe            larp.exe 3 bytes, SHA-256 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                "Victoria       build v1.3.0-amd (AMD build), commit 0123456789ab",
+                "exe            victoria.exe 3 bytes, SHA-256 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
                 "os             Windows 10.0 build 26100",
                 "cpu            AMD Ryzen 7 7800X3D 8-Core Processor, 16 logical processors",
                 "memory         32768 MB of RAM; commit limit 40960 MB (RAM and page file)",
@@ -441,8 +448,8 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "larp           build dev (a development build, not a release), commit unknown",
-                "exe            larp.exe could not be read for its SHA-256",
+                "Victoria       build dev (a development build, not a release), commit unknown",
+                "exe            victoria.exe could not be read for its SHA-256",
                 "os             version unknown",
                 "cpu            model unknown",
                 "memory         unknown",

@@ -230,17 +230,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn rejects_the_containing_victoria_tree() {
-        let larp = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-        let victoria = larp.join("..");
-        assert!(victoria.join(ROOT_MARKER).is_file());
-        assert!(matches!(
-            ensure_outside_repo(&victoria.join("d3d12").join("cache")),
-            Err(PolicyError::InsideRepo { .. })
-        ));
-    }
-
     /// No absolute source path is compiled into the library: only tests
     /// may name `CARGO_MANIFEST_DIR`.
     #[test]

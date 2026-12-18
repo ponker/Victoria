@@ -1,4 +1,4 @@
-# ---- never commit the game or anything made from it ----
+﻿# ---- never commit the game or anything made from it ----
 # (archives, executables, carved files, shaders, textures, models, audio, reports that quote game data)
 reports/
 work/
@@ -14,6 +14,10 @@ work/
 # Miami Sunset by Joe deSousa, CC0 (Wikimedia Commons).
 !/assets/miami-sunset.png
 !/assets/victoria-wordmark.png
+# Victoria's own mark: the launcher's window image and the icon the executables carry (scripts\build-ico.ps1).
+!/assets/victoria-icon.png
+!/assets/victoria-icon.ico
+!/assets/victoria-icon-256.png
 carve/
 # rpf9-explorer's index cache (archive paths and entry names); see "Full-scan indexes" in docs/design.md
 RpfPreview/
@@ -74,3 +78,4 @@ __pycache__/
 !/optiscaler/Licenses/OptiScaler_LICENSE.txt
 !/optiscaler/Licenses/fakenvapi_LICENSE.txt
 /Victoria Launcher.exe
+

@@ -26,8 +26,8 @@ extern "system" fn create_device(
 /// then the process ends as the console ends a title.
 fn host_gpu_failed(what: &str) -> ! {
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
-    super::gameinput::shutdown();
-    larp_loader::log_crash(&format!("larp: host GPU failure: {what}"));
+    super::gameinput::shutdown_on_crash();
+    larp_loader::log_crash(&format!("victoria: host GPU failure: {what}"));
     const DXGI_ERROR_DEVICE_REMOVED: u32 = 0x887A_0005;
     // SAFETY: ends our own process.
     unsafe { TerminateProcess(GetCurrentProcess(), DXGI_ERROR_DEVICE_REMOVED) };

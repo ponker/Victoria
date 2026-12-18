@@ -70,7 +70,7 @@ mod tests {
     fn a_line_that_cannot_be_written_is_dropped() {
         assert!(std::panic::catch_unwind(|| writeln!(Closed, "settings menu: {}", 1).unwrap()).is_err());
         line(&mut Closed, format_args!("settings menu: {}", 1));
-        text(&mut Closed, format_args!("larp: unhandled exception {:#x}", 0xc000_0005u32));
+        text(&mut Closed, format_args!("victoria: unhandled exception {:#x}", 0xc000_0005u32));
     }
 
     /// A line goes out whole with its line end; text as it is.
@@ -79,7 +79,7 @@ mod tests {
         let mut to = Vec::new();
         line(&mut to, format_args!("console        {}", "Series S"));
         line(&mut to, format_args!(""));
-        text(&mut to, format_args!("  #{:<2} {}", 0, "larp.exe+0x10"));
-        assert_eq!(String::from_utf8(to).unwrap(), "console        Series S\n\n  #0  larp.exe+0x10");
+        text(&mut to, format_args!("  #{:<2} {}", 0, "victoria.exe+0x10"));
+        assert_eq!(String::from_utf8(to).unwrap(), "console        Series S\n\n  #0  victoria.exe+0x10");
     }
 }

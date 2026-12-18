@@ -7,16 +7,23 @@
 //! (`crate::hostmem`), and the host pipelines made and being made. F9 (`larp_hle`'s gameinput)
 //! goes through its sizes: small (one line painted by [`super::painted`]: the rate, the frame time
 //! and the 1 % low), medium (this panel, as text) and off. Shown from the start with
-//! `LARP_PERF_OVERLAY` (`mini`, or `1` or `medium`). F3 switches directly to stats or back
-//! to the FPS counter. The settings menu, in the middle, shows
+//! `LARP_PERF_OVERLAY` (`mini`, or `1` or `medium`). The settings menu, in the middle, shows
 //! beside it.
 //!
 //! Hidden, a present reads one atomic here (and, at most every 50 ms, F9: [`poll_key`]). Shown, each of the title's frames at the host's present
-//! notes its time ([`frame`]), and four times a second the panel is made anew from counts kept
+//! notes its time ([`frame`]), and twice a second the panel is made anew from counts kept
 //! elsewhere: atomics, the frame line's per-second figures ([`second`]) and the system's memory
 //! queries; no lock of the submission path is taken.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+// Cadence adapted from sousanamain/larp (f1febe15), GPL-3.0-or-later.
+// Both F9 modes sample every frame and refresh the picture twice a second.
+const REFRESH: std::time::Duration = std::time::Duration::from_millis(500);
+
+pub(super) fn refresh_due(last: Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    last.is_none_or(|at| now.duration_since(at) >= REFRESH)
+}
 
 /// The panel's size: off, small or medium.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -34,10 +41,6 @@ impl Size {
             _ => Size::Off,
         }
     }
-
-    fn stats_toggle(self) -> Self {
-        if self == Self::Medium { Self::Small } else { Self::Medium }
-    }
 }
 
 /// Presses of F9 so far (the size is this modulo 3, [`Size::of`]), with the environment's start
@@ -52,8 +55,8 @@ fn toggles() -> u32 {
         return t;
     }
     let start = match std::env::var("LARP_PERF_OVERLAY").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
-        "0" | "off" => Size::Off,
-        "" | "mini" | "small" => Size::Small,
+        "" | "0" | "off" => Size::Off,
+        "mini" | "small" => Size::Small,
         _ => Size::Medium,
     };
     let _ = TOGGLES.compare_exchange(UNREAD, start as u32, Ordering::AcqRel, Ordering::Acquire);
@@ -88,23 +91,20 @@ fn poll_key() {
     }
     LAST.store(now, Ordering::Relaxed);
     use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    if in_front() {
+        // SAFETY: a plain query of the key's state.
+        key(unsafe { GetAsyncKeyState(0x78) } as u16 & 0x8000 != 0);
+    }
+}
+
+/// Whether the foreground window is one of ours.
+pub(crate) fn in_front() -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
     let mut pid = 0u32;
-    // SAFETY: plain queries of the foreground window and the key's state.
-    let ours = unsafe {
+    // SAFETY: plain queries of the foreground window.
+    unsafe {
         let window = GetForegroundWindow();
         !window.is_invalid() && GetWindowThreadProcessId(window, Some(&mut pid)) != 0 && pid == std::process::id()
-    };
-    if ours {
-        // SAFETY: as above.
-        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_F3, VK_F9};
-        key(unsafe { GetAsyncKeyState(i32::from(VK_F9.0)) } < 0);
-        static STATS_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        // SAFETY: the foreground belongs to this process; this only reads the key state.
-        let stats = unsafe { GetAsyncKeyState(i32::from(VK_F3.0)) } < 0;
-        if !STATS_HELD.swap(stats, Ordering::AcqRel) && stats {
-            update_size(Size::stats_toggle);
-        }
     }
 }
 
@@ -118,29 +118,18 @@ pub fn toggle() {
     // is not shown after.
     let _sampler = sampler::lock();
     let now = Size::of(TOGGLES.fetch_add(1, Ordering::AcqRel).wrapping_add(1));
-    if now == Size::Off {
-        super::hide_corner();
-    }
     super::painted::sized(now);
 }
 
 /// Shows the panel at `size` from now on (the settings menu): as F9 would after enough presses.
 pub fn set_size(size: Size) {
-    update_size(|_| size);
-}
-
-fn update_size(select: impl FnOnce(Size) -> Size) {
     let _sampler = sampler::lock();
     let t = toggles();
-    let size = select(Size::of(t));
     let ahead = (size as u32 + 3 - t % 3) % 3;
     if ahead == 0 {
         return;
     }
     TOGGLES.store(t + ahead, Ordering::Release);
-    if size == Size::Off {
-        super::hide_corner();
-    }
     super::painted::sized(size);
 }
 
@@ -249,11 +238,11 @@ fn frame_lows_match_the_sorted_tail_across_cutoffs_and_ties() {
 mod sampler {
     use std::collections::VecDeque;
     use std::sync::{Mutex, MutexGuard};
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     use super::super::{Band, Panel, Row, Span, Tone};
     use crate::hostmem::{Place, Pool};
-    use super::{BUSY, COPIED, Ordering, PRESENTS, Size, TOGGLES, session, toggles};
+    use super::{BUSY, COPIED, Ordering, PRESENTS, Size, TOGGLES, refresh_due, session, toggles};
     use windows::Win32::Graphics::Dxgi::IDXGISwapChain3;
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -297,15 +286,13 @@ mod sampler {
     fn graph(columns: u16) -> usize {
         usize::from(columns) * 4
     }
-    /// How often the panel is made anew.
-    const REFRESH: Duration = Duration::from_millis(250);
     /// The frames the rate and the time are of: the last second's.
     const RATE_OVER_MS: f32 = 1000.0;
     /// The frames the lows and the longest frame are of: the last minute's.
     const LOWS_OVER_MS: f32 = 60_000.0;
     /// The samples of the presents' count the presented rate is over (the
-    /// last second's, at [`REFRESH`]).
-    const PRESENT_SAMPLES: usize = 5;
+    /// last second's, at [`super::REFRESH`]).
+    const PRESENT_SAMPLES: usize = 3;
 
     /// What the panel is made from, kept while it shows.
     pub(super) struct Sampler {
@@ -378,7 +365,7 @@ mod sampler {
             }
         }
         s.last = now;
-        if s.refreshed.is_some_and(|at| now.duration_since(at) < REFRESH) {
+        if !refresh_due(s.refreshed, now) {
             return;
         }
         s.refreshed = Some(now);
@@ -437,10 +424,10 @@ mod sampler {
     }
 
     /// A pool's colour, distinct from the others' on the panel's dark
-    /// ground.
+    /// ground; the streams' is Victoria's accent.
     fn colour(pool: Pool) -> [u8; 3] {
         match pool {
-            Pool::Streamed => [86, 156, 255],
+            Pool::Streamed => crate::overlay::accent_colour(),
             Pool::Textures => [255, 146, 72],
             Pool::Copies => [96, 206, 124],
             Pool::FedHeap => [236, 206, 76],
@@ -449,6 +436,7 @@ mod sampler {
             Pool::Bind => [80, 214, 214],
             Pool::FrameGen => [244, 124, 206],
             Pool::Sharpen => [140, 232, 176],
+            Pool::RayReconstruction => [255, 200, 255],
             Pool::Upload => [168, 196, 92],
             Pool::ReadBack => [204, 164, 126],
             Pool::Diagnostics => [164, 164, 196],
@@ -460,8 +448,9 @@ mod sampler {
     const GENERATED: [u8; 3] = [132, 204, 148];
 
     /// The free space of the layer's heaps, what is under [`ROW_LEAST`]
-    /// together, and the card's memory no pool names.
-    const FREE: [u8; 3] = [112, 132, 162];
+    /// together, and the card's memory no pool names (Victoria's violet, the
+    /// accent's neighbour: what nothing in the panel has taken).
+    const FREE: [u8; 3] = [150, 128, 172];
     const OTHER: [u8; 3] = [136, 140, 150];
     const UNNAMED: [u8; 3] = [84, 92, 110];
 
@@ -561,18 +550,6 @@ mod sampler {
         format!("{:.1} / {:.1} GB", gb(used), gb(total))
     }
 
-    /// Available and total physical RAM, sampled only when the F9 panel refreshes.
-    fn physical_memory() -> Option<(u64, u64)> {
-        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-
-        // SAFETY: MEMORYSTATUSEX is plain data filled by the Win32 call.
-        let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
-        status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
-        // SAFETY: dwLength is initialized to the exact structure size.
-        let ok = unsafe { GlobalMemoryStatusEx(&mut status) } != 0;
-        ok.then_some((status.ullAvailPhys, status.ullTotalPhys))
-    }
-
     impl Sampler {
         fn panel(&self) -> Panel {
             // The title's frames: the last second's rate, large, and its
@@ -610,10 +587,7 @@ mod sampler {
                 head.push(span(0, "-", Tone::Dim));
                 head.push(span(3, "fps", Tone::Dim));
             }
-            let mut rows = vec![
-                Row { band: Band::Title, spans: vec![span(0, "VICTORIA / STATS", Tone::Heading)] },
-                Row { band: Band::Head, spans: head },
-            ];
+            let mut rows = vec![Row { band: Band::Head, spans: head }];
             // The frames' times, a bar each, the top of the graph the
             // longest (at least 33.3 ms, a frame at 30 fps); one more than
             // half again as long as the median is a hitch.
@@ -662,11 +636,11 @@ mod sampler {
             }
             // System physical RAM (used / installed), separate from the
             // process's committed private memory below.
-            if let Some((available, total)) = physical_memory() {
-                let used = total.saturating_sub(available);
+            if let Some(mem) = crate::host::physical_memory() {
+                let used = mem.total_bytes.saturating_sub(mem.available_bytes);
                 rows.push(line(
                     "RAM",
-                    memory_usage_text(used, total),
+                    memory_usage_text(used, mem.total_bytes),
                     Tone::Value,
                 ));
             }
@@ -711,7 +685,21 @@ mod sampler {
 
     #[cfg(test)]
     mod tests {
-        use super::{PresentCount, memory_usage_text, physical_memory};
+        use super::{PresentCount, memory_usage_text};
+
+        #[test]
+        fn two_refreshes_span_one_second_of_present_counts() {
+            let start = std::time::Instant::now();
+            let at = |ms| start + std::time::Duration::from_millis(ms);
+            assert!(super::refresh_due(None, start));
+            for ms in [0, 250, 499] {
+                assert!(!super::refresh_due(Some(start), at(ms)));
+            }
+            assert!(super::refresh_due(Some(start), at(500)));
+            assert!(!super::refresh_due(Some(at(500)), at(999)));
+            assert!(super::refresh_due(Some(at(500)), at(1000)));
+            assert_eq!(super::PRESENT_SAMPLES, 3);
+        }
 
         #[test]
         fn memory_usage_text_shows_used_and_total_in_gib() {
@@ -721,10 +709,10 @@ mod sampler {
 
         #[test]
         fn physical_memory_reports_sane_totals() {
-            let (available, total) =
-                physical_memory().expect("GlobalMemoryStatusEx should report physical memory");
-            assert!(total > 0);
-            assert!(available <= total);
+            let mem = crate::host::physical_memory()
+                .expect("GlobalMemoryStatusEx should report physical memory");
+            assert!(mem.total_bytes > 0);
+            assert!(mem.available_bytes <= mem.total_bytes);
         }
 
         #[test]
@@ -750,17 +738,5 @@ mod tests {
         assert_eq!(counter.load(Ordering::Relaxed), 1);
         add_generated(&counter, 2);
         assert_eq!(counter.load(Ordering::Relaxed), 1 + 2);
-    }
-}
-
-#[cfg(test)]
-mod victoria_tests {
-    use super::Size;
-
-    #[test]
-    fn stats_shortcut_switches_between_stats_and_fps() {
-        assert_eq!(Size::Small.stats_toggle(), Size::Medium);
-        assert_eq!(Size::Medium.stats_toggle(), Size::Small);
-        assert_eq!(Size::Off.stats_toggle(), Size::Medium);
     }
 }

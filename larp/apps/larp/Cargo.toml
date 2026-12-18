@@ -1,5 +1,5 @@
-[package]
-name = "larp"
+﻿[package]
+name = "victoria"
 description = "Command-line front end: inspect, census, convert, run."
 version.workspace = true
 edition.workspace = true
@@ -25,15 +25,13 @@ clap.workspace = true
 walkdir.workspace = true
 larp-tracy.workspace = true
 tracing.workspace = true
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_SystemInformation"] }
-
-[build-dependencies]
-winresource = "0.1.34"
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_System_SystemInformation"] }
 
 [features]
 # Debug-level logs and the debugging switches (frame capture, stack dumps,
 # the host debug layer, scripted keys). Off in a plain release build.
 diagnostics = [
+    "larp-tracy/diagnostics",
     "larp-core/diagnostics",
     "larp-gpu/diagnostics",
     "larp-hle/diagnostics",
@@ -50,3 +48,4 @@ aftermath = ["larp-hle/aftermath"]
 
 [lints]
 workspace = true
+

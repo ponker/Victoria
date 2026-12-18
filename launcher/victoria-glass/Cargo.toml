@@ -1,0 +1,51 @@
+[package]
+name = "victoria-glass"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+description = "Victoria's launcher on rust-glass: play, settings, controls, mods, saves, tools and about"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "victoria-glass"
+path = "src/main.rs"
+
+[dependencies]
+# Patched below: our copy of rust-glass hands the window to `Context::window`, so the launcher can
+# move, resize and minimise its own window instead of drawing round Windows' title bar.
+rust-glass = "0.4.0"
+log = "0.4"
+env_logger = "0.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+dirs = "6"
+rfd = "0.18"
+image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "webp"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+chrono = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[profile.dev.package."*"]
+# Loading fonts and shaping text is slow without this.
+opt-level = 3
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+# The launcher built for the PC it runs on: AVX2, BMI2, FMA and the rest of the x86-64-v3 baseline
+# (every Intel Core from 2013 and every AMD core from 2015), which is what VODKA ships as it makes its
+# image work, text shaping and reading cost less. `scripts\build-shipping.ps1` uses it for the EXE that
+# goes into the install; `cargo build --release` stays universal for development.
+#   cargo build --profile shipping
+[profile.shipping]
+inherits = "release"
+
+[patch.crates-io]
+# launcher/rust-glass: 0.4.0 with Context::window.
+rust-glass = { path = "../rust-glass" }

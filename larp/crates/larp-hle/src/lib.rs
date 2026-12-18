@@ -48,6 +48,7 @@ macro_rules! eprintln {
     };
 }
 
+mod achievements;
 pub mod firstperson;
 pub mod fov;
 mod host;
@@ -66,6 +67,7 @@ pub mod scriptevents;
 pub mod settings;
 pub mod inputrules;
 pub mod weather;
+pub mod water_order;
 pub mod spatial_fallback;
 pub mod vehicle;
 pub mod actionnames;
@@ -163,7 +165,7 @@ pub(crate) fn hook_return_lost(hook: &str) -> ! {
 
 fn hook_return_lost_text(hook: &str, thread: Option<&str>) -> String {
     format!(
-        "larp: {hook} returned on thread {} with no call of it pending (its return address is lost); ending",
+        "victoria: {hook} returned on thread {} with no call of it pending (its return address is lost); ending",
         thread.unwrap_or("?")
     )
 }
@@ -174,7 +176,7 @@ mod hook_return_lost_tests {
     fn the_crash_log_names_the_hook_and_the_thread() {
         let text = super::hook_return_lost_text("the map camera hook", Some("title 7"));
         assert!(
-            text.starts_with("larp: the map camera hook returned on thread title 7 "),
+            text.starts_with("victoria: the map camera hook returned on thread title 7 "),
             "{text}"
         );
         assert!(super::hook_return_lost_text("x", None).contains("thread ?"));
