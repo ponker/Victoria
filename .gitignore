@@ -1,4 +1,4 @@
-﻿# ---- never commit the game or anything made from it ----
+# ---- never commit the game or anything made from it ----
 # (archives, executables, carved files, shaders, textures, models, audio, reports that quote game data)
 reports/
 work/
@@ -18,6 +18,7 @@ work/
 !/assets/victoria-icon.png
 !/assets/victoria-icon.ico
 !/assets/victoria-icon-256.png
+!/assets/victoria-fin-transparent.png
 carve/
 # rpf9-explorer's index cache (archive paths and entry names); see "Full-scan indexes" in docs/design.md
 RpfPreview/

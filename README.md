@@ -1,6 +1,6 @@
-<!-- coderabbit-ai-generated:v1 -->
+<div align="center">
 
-<!-- coderabbit-ai-generated-section:v1:b37a2273a7dfc948a238b77f114056d4bbae3c7f1225fdf950e0fac778003cf9 -->
+<img src="assets/victoria-fin-transparent.png" alt="Victoria" width="320" />
 
 # Victoria
 
@@ -172,3 +172,5 @@ Victoria is built on LarpCity, its contributors, and the [projects credited by L
 
 
 <!-- /coderabbit-ai-generated:v1 -->
+
+</div>
