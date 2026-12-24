@@ -205,6 +205,7 @@ See **[CONTRIBUTING.md](CONTRIBUTING.md)** for PR rules, CI checks, and how to j
 - **VIctory** by Marvisak and contributors (`GPL-3.0-or-later`); the upstream repository currently answers with a DMCA takedown notice (HTTP 451).
 - **[Darner](https://github.com/tyr0nsur/Darner)** and contributors (`GPL-3.0-or-later`) for DualSense HID, button prompts, `nv-profile`, HDR10, exposure, AMD `amdxc64` fixes, phone audio, direct mouse camera, and Z-ROX controller hold.
 - **XCL** by ivall and contributors (`GPL-2.0-only`) as behavioral reference; the upstream repository currently answers with a DMCA takedown notice (HTTP 451).
+- **Vodka** by skuza and contributors (`GPL-3.0-or-later`) for the four faster lighting replacement shaders (`2dc364df5d3278b8`, `34fb51b8a0312e82`, `940c2635dc1312f4`, `f0c91b4d2578f5bf`) from Vodka 0.7.2, with nerofrizzy/Whiskey's bindings; adapted here from [Darner](https://github.com/tyr0nsur/Darner)'s descriptor-heap form. Also the idea for tables' constant views as root constant buffers (`LARP_ROOT_CONSTANTS`), with Vodka 0.7.2's promoted bindings and nerofrizzy/Whiskey's ranking.
 
 ### Community Contributors & Maintainers
 Huge thanks to everyone whose PRs, debugging, DRED/RGD captures, and hardware testing made LarpCity possible:

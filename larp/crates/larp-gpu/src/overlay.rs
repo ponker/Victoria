@@ -16,8 +16,124 @@
 
 mod font;
 pub mod perf;
-mod painted;
 pub mod panels;
+
+/// The runtime's version, shown on the performance HUD's header
+/// ([`set_version`]).
+static VERSION: OnceLock<String> = OnceLock::new();
+
+/// Sets the version the performance HUD shows beside the Victoria brand.
+pub fn set_version(version: &str) {
+    let _ = VERSION.set(version.to_owned());
+}
+
+/// The version the performance HUD shows (empty until [`set_version`]).
+pub fn version() -> &'static str {
+    VERSION.get().map_or("", String::as_str)
+}
+
+/// The performance HUD's theme, read once from `LARP_OVERLAY_THEME` (a
+/// preset name or `key=#rrggbb` overrides; Victoria's when unset).
+fn perf_theme() -> &'static larp_overlay::Theme {
+    static THEME: OnceLock<larp_overlay::Theme> = OnceLock::new();
+    THEME.get_or_init(|| {
+        larp_overlay::Theme::parse(&std::env::var("LARP_OVERLAY_THEME").unwrap_or_default())
+    })
+}
+
+/// Shows the performance HUD's `view`: the sampler thread hands it over
+/// every 250 ms while a panel is open.
+pub(crate) fn show_perf(view: larp_overlay::PerfView) {
+    put_content(Place::Corner, Content::Perf(Arc::new(view)));
+}
+
+/// How the performance HUD is drawn for an output `height` tall: the
+/// monitor's scale for text (its DPI over 96) times how much the picture is
+/// stretched into the window, times the menu's panel scale; in eighths, so
+/// that the panel's edges fall the same from one drawing to the next.
+fn perf_scale(back_height: u32) -> f32 {
+    let (dpi, client_height) = crate::host::shown_dpi().unwrap_or((96, back_height));
+    let stretch = if client_height > 0 { back_height as f32 / client_height as f32 } else { 1.0 };
+    ((dpi as f32 / 96.0 * panels::scale() * stretch * 8.0).round() / 8.0).clamp(0.5, 4.0)
+}
+
+/// How far in from the output's edges the performance HUD stands, in
+/// pixels: the output's height against 720, so it keeps its distance as a
+/// share of the picture (16 at 1080).
+fn perf_margin(height: u32) -> u32 {
+    (16 * height).div_ceil(1080)
+}
+
+/// How solid the performance HUD's panel is, in percent: the menu's shade
+/// opacity, held at 40 % or more so the HUD stays readable (the overlay's
+/// panels never go below that).
+fn perf_opacity() -> u32 {
+    ((panels::opacity() * 100.0).round() as u32).clamp(40, 100)
+}
+
+/// Paints the performance HUD's `view` for an output `width` x `height`
+/// (the overlay worker's thread): the picture's premultiplied pixels as the
+/// straight alpha the blend pass reads, at the saved corner and margins, or
+/// `None` if it does not fit.
+fn paint_perf(view: &larp_overlay::PerfView, width: u32, height: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
+    let scale = perf_scale(height);
+    let opacity = perf_opacity();
+    let size = view.size();
+    let margin = perf_margin(height);
+    let fits = (size.width * scale).round() <= width.saturating_sub(2 * margin) as f32
+        && (size.height * scale).round() <= height.saturating_sub(2 * margin) as f32;
+    if !fits {
+        return None;
+    }
+    let theme = &perf_theme().for_opacity(opacity);
+    let picture = view.draw_with_opacity(theme, scale, opacity);
+    if picture.width == 0 || picture.height == 0 {
+        return None;
+    }
+    Some((picture.width, picture.height, straight(&picture)))
+}
+
+/// Paints the pipelines' progress card for an output `width` x `height`, in
+/// the performance HUD's theme: straight-alpha pixels, or `None` if it does
+/// not fit.
+fn paint_progress(view: &larp_overlay::ProgressView, width: u32, height: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
+    let scale = perf_scale(height);
+    let opacity = perf_opacity();
+    let size = view.size();
+    let margin = perf_margin(height);
+    let fits = (size.width * scale).round() <= width.saturating_sub(2 * margin) as f32
+        && (size.height * scale).round() <= height.saturating_sub(2 * margin) as f32;
+    if !fits {
+        return None;
+    }
+    let theme = &perf_theme().for_opacity(opacity);
+    let picture = view.draw(theme, scale, opacity);
+    if picture.width == 0 || picture.height == 0 {
+        return None;
+    }
+    Some((picture.width, picture.height, straight(&picture)))
+}
+
+/// A premultiplied `larp_overlay` picture as straight-alpha RGBA pixels (the
+/// blend pass's `SrcBlend = SRC_ALPHA` expects straight colour). The blend
+/// of a straight colour and alpha is then (within rounding) the premultiplied
+/// one the canvas composed over the panel, so translucent panels and glyph
+/// edges stay as they were drawn.
+fn straight(picture: &larp_overlay::Picture) -> Vec<[u8; 4]> {
+    picture
+        .pixels
+        .iter()
+        .zip(&picture.alpha)
+        .map(|(&[r, g, b], &a)| {
+            if a == 0 {
+                [0, 0, 0, 0]
+            } else {
+                let un = |c: u8| ((u32::from(c) * 255 + u32::from(a) / 2) / u32::from(a)).min(255) as u8;
+                [un(r), un(g), un(b), a]
+            }
+        })
+        .collect()
+}
 
 use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -182,11 +298,22 @@ struct Shown {
 /// solid each pixel is over the frame), or none if it does not fit.
 pub type Painter = std::sync::Arc<dyn Fn(u32, u32) -> Option<(u32, u32, Vec<[u8; 4]>)> + Send + Sync>;
 
-/// What a place shows: a panel of text, or a picture painted by its owner.
+/// What a place shows: a panel of text, a picture painted by its owner, or
+/// the performance HUD's view (`larp_overlay`, drawn by the worker and
+/// blended over the frame).
 enum Content {
     Panel(Panel),
     Painted(Painter),
-    Small(painted::Small),
+    Perf(Arc<larp_overlay::PerfView>),
+    Progress(Arc<larp_overlay::ProgressView>),
+}
+
+impl Content {
+    /// Whether a picture is drawn premultiplied and blended over the frame
+    /// (the performance HUD), rather than straight-alpha RGBA.
+    fn premultiplied(&self) -> bool {
+        matches!(self, Content::Perf(_) | Content::Progress(_))
+    }
 }
 
 static SLOTS: [Slot; 3] = [const { Slot::empty() }; 3];
@@ -248,19 +375,15 @@ pub fn hide() {
     take_away(Place::Middle);
 }
 
-/// Schedules the corner panel for the next present with a completed picture.
-pub(crate) fn show_in_corner(panel: Panel) {
-    put(Place::Corner, panel);
-}
-
 /// Shows no panel in the corner from the next present on.
 pub(crate) fn hide_corner() {
     take_away(Place::Corner);
 }
 
-/// Schedules the top panel for the next present with a completed picture.
-pub(crate) fn show_at_top(panel: Panel) {
-    put(Place::Top, panel);
+/// Shows the pipelines' progress card in the middle of the top from the next
+/// present on.
+pub(crate) fn show_at_top(view: larp_overlay::ProgressView) {
+    put_content(Place::Top, Content::Progress(Arc::new(view)));
 }
 
 /// Shows no panel at the top from the next present on.
@@ -346,11 +469,6 @@ fn accent() -> [u8; 3] {
         ACCENTS.iter().position(|c| c.0 == wanted.trim().to_ascii_lowercase()).unwrap_or(0)
     });
     ACCENTS[i].1
-}
-
-/// The accent [`ACCENTS`] names, for the drawing code outside this file (the progress panel's bar).
-pub fn accent_colour() -> [u8; 3] {
-    accent()
 }
 
 /// A start variable's value, unset or empty read as none (`LARP_ACCENT` for `accent`).
@@ -1106,13 +1224,82 @@ mod copy {
             Content::Panel(panel) => {
                 draw_place(job.place, panel, (o.width, o.height), scale, use_system_font(o.language))?
             }
-            Content::Small(small) => painted(small.paint(o.height, scale))?,
+            Content::Perf(view) => {
+                let (width, height, pixels) = super::paint_perf(view, o.width, o.height)?;
+                if o.mode == Mode::Blend {
+                    // Straight alpha; the blend pass applies it.
+                    painted((width, height, pixels))?
+                } else {
+                    // No blend pass for this output: the picture is laid over
+                    // the frame solid, so it is drawn at full opacity and the
+                    // rounded corners cut out as the panel's background colour
+                    // (the canvas' transparent pixels are black there).
+                    let scale = super::perf_scale(o.height);
+                    let theme = super::perf_theme().for_opacity(100);
+                    let picture = view.draw_with_opacity(&theme, scale, 100);
+                    if picture.width != width || picture.height != height {
+                        return None;
+                    }
+                    let corner: [u8; 3] =
+                        super::panels::background()[2].map(|v| v.round().clamp(0.0, 255.0) as u8);
+                    let solid = picture
+                        .pixels
+                        .iter()
+                        .zip(&picture.alpha)
+                        .map(|(&[r, g, b], &a)| if a == 0 { corner } else { [r, g, b] })
+                        .collect();
+                    (Picture { width, height, pixels: solid, rgba: None }, 0)
+                }
+            }
+            Content::Progress(view) => {
+                let (width, height, pixels) = super::paint_progress(view, o.width, o.height)?;
+                if o.mode == Mode::Blend {
+                    painted((width, height, pixels))?
+                } else {
+                    let scale = super::perf_scale(o.height);
+                    let theme = super::perf_theme().for_opacity(100);
+                    let picture = view.draw(&theme, scale, 100);
+                    if picture.width != width || picture.height != height {
+                        return None;
+                    }
+                    let corner: [u8; 3] =
+                        super::panels::background()[2].map(|v| v.round().clamp(0.0, 255.0) as u8);
+                    let solid = picture
+                        .pixels
+                        .iter()
+                        .zip(&picture.alpha)
+                        .map(|(&[r, g, b], &a)| if a == 0 { corner } else { [r, g, b] })
+                        .collect();
+                    (Picture { width, height, pixels: solid, rgba: None }, super::perf_margin(o.height))
+                }
+            }
             Content::Painted(paint) => painted(paint(o.width, o.height)?)?,
         };
         let picture = squeeze(picture, o.squeeze.0 as f32 / 4096.0, o.squeeze.1 as f32 / 4096.0);
         let (width, height) = (picture.width, picture.height);
         let (bytes, pitch) = if o.mode == Mode::Blend {
             (picture.rgba?.into_flattened(), width.checked_mul(4)?)
+        } else if job.content.premultiplied() && job.place == Place::Corner && o.mode == Mode::Solid {
+            // The performance HUD on an output without the blend pass:
+            // squeezed by the same factor as the blended picture.
+            let fx = o.squeeze.0 as f32 / 4096.0;
+            let fy = o.squeeze.1 as f32 / 4096.0;
+            let nw = ((width as f32 * fx).round() as u32).clamp(1, width.max(1)).max(1);
+            let nh = ((height as f32 * fy).round() as u32).clamp(1, height.max(1)).max(1);
+            let texel = texel(o.format)?;
+            let pitch = nw.checked_mul(texel.bytes() as u32)?.checked_next_multiple_of(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT)?;
+            let mut bytes = vec![0; (pitch as usize).checked_mul(nh as usize)?];
+            let squeezed = squeeze(Picture { width, height, pixels: picture.pixels, rgba: None }, fx, fy);
+            // SAFETY: pitch covers a row of texels and bytes holds all rows.
+            unsafe { encode(&squeezed, texel, bytes.as_mut_ptr(), pitch as usize) };
+            return Some(Encoded {
+                number: job.number,
+                bytes,
+                width: squeezed.width,
+                height: squeezed.height,
+                pitch,
+                inset,
+            });
         } else {
             let texel = texel(o.format)?;
             let pitch = width.checked_mul(texel.bytes() as u32)?
@@ -2117,7 +2304,8 @@ mod copy {
                 Some((raster(panel, Look::menu(s), system_font), 0))
             }
             Place::Corner | Place::Top => {
-                let look = Look::corner(corner);
+                let _ = corner;
+                let look = Look::corner(1.0);
                 let (w, h) = size(panel, &look);
                 (look.px(w + 2 * CORNER_INSET) <= width && look.px(h + 2 * CORNER_INSET) <= height).then_some(())?;
                 Some((raster(panel, look, system_font), look.px(CORNER_INSET)))
@@ -2253,7 +2441,8 @@ mod copy {
                     _ => Mode::Solid,
                 };
                 let scale = match content {
-                    Content::Small(_) => super::panels::scale(),
+                    // The HUD and the progress card scale themselves from the output.
+                    Content::Perf(_) | Content::Progress(_) => 1.0,
                     _ if place == Place::Middle => 1.0,
                     _ => corner_scale(height),
                 };
@@ -2332,7 +2521,8 @@ mod copy {
         }
         let at = match place {
             Place::Corner => super::panels::place((f.Width, f.Height), (width, height), (14 * height).div_ceil(941)),
-            _ => ((width - f.Width) / 2, (height - f.Height) / 2),
+            Place::Top => ((width - f.Width) / 2, super::perf_margin(height)),
+            Place::Middle => ((width - f.Width) / 2, (height - f.Height) / 2),
         };
         super::blend::draw(host, list, back, format, (width, height), &snap.slot.resource, f.RowPitch, at, (f.Width, f.Height))
             .then(|| Held(snap.slot))
@@ -2458,20 +2648,94 @@ mod tests {
         assert_eq!(panel.columns, 29);
     }
 
+    fn sample_perf_view() -> larp_overlay::PerfView {
+        larp_overlay::PerfView {
+            version: "0.1.0".into(),
+            fps: Some(144.0),
+            frame_ms: Some(6.9),
+            frames_ms: vec![6.9; 600],
+            frame_generation: Some(larp_overlay::perf::FrameGeneration {
+                backend: "DLSS".into(),
+                ratio: 2.0,
+                fps: 288.0,
+            }),
+            lows: Some(larp_overlay::perf::Lows { one_percent_ms: 8.1, tenth_percent_ms: 12.0, longest_ms: 20.0 }),
+            full: Some(Box::default()),
+            ..larp_overlay::PerfView::default()
+        }
+    }
+
     #[test]
-    fn enlarged_bitmap_text_keeps_every_column_of_each_glyph() {
-        let panel = Panel { columns: 5, rows: vec![row(&[(0, "W8Q@M")])] };
-        let draw = |scale| super::raster(&panel, super::Look::corner(scale), false);
-        let small = draw(1.0);
-        assert!(small.pixels.iter().any(|&p| p != super::BACKGROUND));
-        // At 3x a ten-column glyph crosses a strip boundary and ends partway through the next.
-        let large = draw(3.0);
-        assert_eq!((large.width, large.height), (3 * small.width, 3 * small.height));
-        for (y, line) in large.pixels.chunks_exact(large.width as usize).enumerate() {
-            for (x, pixel) in line.iter().enumerate() {
-                assert_eq!(*pixel, small.pixels[y / 3 * small.width as usize + x / 3], "at {x}, {y}");
+    fn performance_hud_draws_both_panels_within_the_output_and_leaves_the_corners_clear() {
+        super::set_version("0.1.0");
+        let compact = larp_overlay::PerfView { full: None, ..sample_perf_view() };
+        let full = sample_perf_view();
+        for view in [&compact, &full] {
+            for (w, h) in [(1280u32, 720u32), (1920, 1080), (2560, 1440), (3840, 2160), (2560, 1600)] {
+                let (width, height, pixels) = super::paint_perf(view, w, h).expect("HUD fits");
+                assert_eq!(pixels.len(), (width * height) as usize);
+                let expected = view.size();
+                let scale = super::perf_scale(h);
+                assert_eq!(width, (expected.width * scale).round() as u32);
+                assert_eq!(height, (expected.height * scale).round() as u32);
+                // Inside the output, at least the margin from every edge.
+                let margin = super::perf_margin(h);
+                assert!(width + 2 * margin <= w && height + 2 * margin <= h);
+                // The corners are cut out (alpha 0, colour 0) and the middle is the translucent ground.
+                assert_eq!(pixels[0], [0, 0, 0, 0]);
+                let opacity = super::perf_opacity();
+                let alpha = ((opacity * 255 + 50) / 100) as u8;
+                let middle = pixels[(height / 2 * width + width / 2) as usize];
+                assert!(middle[3] >= alpha.min(254) || (opacity == 100 && middle[3] == 255), "{middle:?} at {w}x{h}");
+                // Fully transparent pixels are cut out to zero colour, and the
+                // panels actually contain translucency (not just opaque pixels).
+                assert!(pixels.iter().filter(|p| p[3] == 0).all(|p| p[..3] == [0, 0, 0]));
+                assert!(pixels.iter().any(|p| p[3] > 0 && p[3] < 255));
             }
         }
+    }
+
+    #[test]
+    fn performance_hud_stays_translucent_with_straight_alpha() {
+        let view = larp_overlay::PerfView { full: None, ..sample_perf_view() };
+        let (width, height, pixels) = super::paint_perf(&view, 1920, 1080).expect("fits");
+        let opacity = super::perf_opacity();
+        assert!((40..=100).contains(&opacity));
+        let alpha = ((opacity * 255 + 50) / 100) as u8;
+        // A pixel of the panel's ground: the theme's background premultiplied
+        // by the panel's alpha, as the canvas drew it, back in straight form.
+        let ground = larp_overlay::Theme::VICTORIA.bg.0;
+        let centre = pixels[(height / 2 * width + width / 2) as usize];
+        for n in 0..3 {
+            let premultiplied =
+                (u16::from(ground[n]) * u16::from(alpha) + 127) / 255;
+            let a = u16::from(alpha).max(1);
+            let expected = ((u16::from(premultiplied) * 255 + a / 2) / a).min(255) as u8;
+            assert_eq!(centre[n], expected, "channel {n}");
+        }
+        assert_eq!(centre[3], alpha);
+    }
+
+    #[test]
+    fn performance_hud_does_not_fit_a_tiny_output() {
+        let view = larp_overlay::PerfView { full: None, ..sample_perf_view() };
+        assert!(super::paint_perf(&view, 64, 36).is_none());
+    }
+
+    #[test]
+    fn straight_alpha_reverses_the_canvas_premultiplication() {
+        // What the canvas stores: a straight colour premultiplied by its alpha.
+        let picture = larp_overlay::Picture {
+            width: 3,
+            height: 1,
+            pixels: vec![[51, 25, 0], [255, 87, 184], [0, 0, 0]],
+            alpha: vec![51, 255, 0],
+            corner: 0,
+        };
+        let straight = super::straight(&picture);
+        assert_eq!(straight[0], [255, 125, 0, 51]);
+        assert_eq!(straight[1], [255, 87, 184, 255]);
+        assert_eq!(straight[2], [0, 0, 0, 0]);
     }
 
     /// `cargo test --release -p larp-gpu --lib bench_overlay_text -- --ignored --nocapture`
@@ -2479,18 +2743,15 @@ mod tests {
     #[ignore = "benchmark"]
     fn bench_overlay_text() {
         use std::hint::black_box;
-        let panel = Panel {
-            columns: 24,
-            rows: (0..12).map(|_| row(&[(0, "Frame time"), (16, "16.67 ms")])).collect(),
-        };
-        for scale in [0.75, 1.125, 2.25, 3.0] {
-            let draw = || black_box(super::raster(black_box(&panel), super::Look::corner(scale), false));
+        let view = larp_overlay::PerfView { full: None, ..sample_perf_view() };
+        for scale in [0.75, 1.125, 1.5, 2.25] {
+            let draw = || black_box(view.draw(&larp_overlay::Theme::VICTORIA, scale));
             drop(draw());
             let start = std::time::Instant::now();
             for _ in 0..24 {
                 drop(draw());
             }
-            println!("Overlay text at {scale}x in {:?} per panel", start.elapsed() / 24);
+            println!("Performance HUD at {scale}x in {:?} per panel", start.elapsed() / 24);
         }
     }
 
@@ -2777,8 +3038,8 @@ mod tests {
         assert_eq!(corner_pic, top_pic, "Corner and Top should share identical raster styling");
 
         let ascii_only = Panel { columns: 16, rows: vec![row(&[(0, "VRAM 144 FPS")])] };
-        let ru_ascii = super::raster(&ascii_only, super::Look::corner(0.75), true);
-        let bmp_ascii = super::raster(&ascii_only, super::Look::corner(0.75), false);
+        let ru_ascii = super::raster(&ascii_only, super::Look::menu(1), true);
+        let bmp_ascii = super::raster(&ascii_only, super::Look::menu(1), false);
         assert!(bmp_ascii.pixels.iter().any(|&p| p != super::BACKGROUND));
         if cfg!(windows) {
             assert_ne!(ru_ascii.pixels, bmp_ascii.pixels);

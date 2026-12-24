@@ -2865,6 +2865,7 @@ fn progress() {
         let mut shown = None;
         let started = Instant::now();
         let mut warm_at: Option<Instant> = None;
+        let mut last_preload_print: Option<Instant> = None;
         let mut last_commit_sample = Instant::now();
         let mut last_pressure_sample = Instant::now();
         let mut commit_warning_active = false;
@@ -2997,6 +2998,7 @@ fn progress() {
                         );
                     }
                     if preload_asked(std::env::var("LARP_PRELOAD").ok().as_deref()) {
+                        println!("preload        {made} of {of} pipelines (100%)");
                         preload_done(made);
                     }
                     // The warmup's translations' code is read again only by a
@@ -3020,6 +3022,14 @@ fn progress() {
             if (hold || of >= SHOWN_FROM) && shown != Some((made, of, counts, filled)) {
                 shown = Some((made, of, counts, filled));
                 crate::overlay::show_at_top(progress_panel(made, of, counts, filled));
+                // The launcher shows the preload's progress itself, so a run that asked
+                // for a hidden window says the same counts on standard output.
+                let preload = preload_asked(std::env::var("LARP_PRELOAD").ok().as_deref());
+                if preload && last_preload_print.is_none_or(|at| at.elapsed() >= Duration::from_millis(500)) {
+                    last_preload_print = Some(Instant::now());
+                    let percent = u32::from(filled) * 100 / u32::from(u16::MAX);
+                    println!("preload        {made} of {of} pipelines ({percent}%)");
+                }
             }
         }
     });
@@ -3176,45 +3186,22 @@ impl CacheCounts {
     }
 }
 
-/// The progress panel: the count, the cache outcomes and a bar filled by
-/// [`progress_filled`].
-fn progress_panel(made: u64, of: u64, counts: CacheCounts, filled: u16) -> crate::overlay::Panel {
-    use crate::overlay::{Band, Panel, Row, Span, Tone};
-    use larp_core::i18n::{display_width, text};
-    let title = text("overlay.preparing_pipelines");
-    let count = format!("{made} / {of}");
-    let detail = format!(
-        "{} {}  {} {}  {} {}",
-        text("overlay.pipelines_loaded"), counts.loaded,
-        text("overlay.pipelines_skipped"), counts.skipped,
-        text("overlay.pipelines_new"), counts.new,
-    );
-    let count_w = display_width(&count) as u16;
-    let columns = 40
-        .max(display_width(&detail) as u16)
-        .max(display_width(title) as u16 + 2 + count_w);
-    Panel {
-        columns,
-        rows: vec![
-            Row {
-                band: Band::Plain,
-                spans: vec![
-                    Span { column: 0, text: title.into(), tone: Tone::Text },
-                    Span { column: columns - count_w, text: count, tone: Tone::Value },
-                ],
-            },
-            Row {
-                band: Band::Plain,
-                spans: vec![Span { column: 0, text: detail, tone: Tone::Text }],
-            },
-            // The bar is Victoria's accent: the progress panel is the first thing a start shows.
-            Row {
-                band: Band::Meter { parts: vec![(filled, crate::overlay::accent_colour())], mark: None, thick: 4 },
-                spans: Vec::new(),
-            },
-        ],
+/// The progress card: the title and count, the cache outcomes and the meter
+/// filled by [`progress_filled`], drawn in the performance HUD's theme.
+fn progress_panel(made: u64, of: u64, counts: CacheCounts, filled: u16) -> larp_overlay::ProgressView {
+    use larp_core::i18n::text;
+    larp_overlay::ProgressView {
+        version: crate::overlay::version().to_owned(),
+        title: text("overlay.preparing_pipelines").into(),
+        count: format!("{made} / {of}"),
+        detail: format!(
+            "{} {}  {} {}  {} {}",
+            text("overlay.pipelines_loaded"), counts.loaded,
+            text("overlay.pipelines_skipped"), counts.skipped,
+            text("overlay.pipelines_new"), counts.new,
+        ),
+        filled,
     }
-    .fit(columns)
 }
 
 /// Title pipelines created (with shaders): graphics and mesh, compute.
@@ -5288,6 +5275,9 @@ pub fn preload_done(made: u64) -> ! {
                 exit_code = code,
                 "pipelines: preload done, leaving"
             );
+            if code == 0 {
+                println!("VICTORIA_PRELOAD_COMPLETE");
+            }
             // This exit skips the runner's cleanup after run() returns.
             if let Some(hook) = PRELOAD_EXIT.get() {
                 hook();
@@ -6213,7 +6203,7 @@ mod tests {
 
     #[test]
     fn progress_distinguishes_cache_skips_from_new_creations() {
-        use larp_core::i18n::{display_width, text};
+        use larp_core::i18n::text;
         let warm = CacheCounts { loaded: 2000, skipped: 80000, new: 0 };
         for counts in [
             CacheCounts::default(),
@@ -6222,14 +6212,14 @@ mod tests {
             CacheCounts { loaded: 100, skipped: 1900, new: 58000 },
         ] {
             let filled = progress_filled(51000, 82000, 0, 0, NVIDIA_REFERENCE_WEIGHT, false);
-            let panel = progress_panel(51000, 82000, counts, filled);
-            assert_eq!(panel.rows[0].spans[0].text, text("overlay.preparing_pipelines"));
-            assert_eq!(panel.rows[0].spans[1].text, "51000 / 82000");
-            let detail = &panel.rows[1].spans[0].text;
+            let card = progress_panel(51000, 82000, counts, filled);
+            assert_eq!(card.title, text("overlay.preparing_pipelines"));
+            assert_eq!(card.count, "51000 / 82000");
+            let detail = &card.detail;
             assert!(detail.contains(&format!("{} {}", text("overlay.pipelines_loaded"), counts.loaded)));
             assert!(detail.contains(&format!("{} {}", text("overlay.pipelines_skipped"), counts.skipped)));
             assert!(detail.ends_with(&format!("{} {}", text("overlay.pipelines_new"), counts.new)));
-            assert!(display_width(detail) <= usize::from(panel.columns));
+            assert_eq!(card.filled, filled);
         }
         assert_eq!(warm.since(warm), CacheCounts::default());
         let next = CacheCounts { new: 3, ..warm };
@@ -6305,6 +6295,7 @@ mod tests {
             replace_identity: OnceLock::new(),
             unreplaced: OnceLock::new(),
             unreplaced_quad: OnceLock::new(),
+            plain: Default::default(),
         });
         Arc::new(Pending::new(vec![shader], None))
     }
@@ -6345,6 +6336,7 @@ mod tests {
             replace_identity: OnceLock::new(),
             unreplaced: OnceLock::new(),
             unreplaced_quad: OnceLock::new(),
+            plain: Default::default(),
         })
     }
 

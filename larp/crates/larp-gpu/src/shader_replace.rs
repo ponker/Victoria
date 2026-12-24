@@ -350,6 +350,12 @@ fn entry(hash: &str, stage: &str) -> Option<&'static File> {
     files().get(&(hash, stage)).map(|file| host_build(file, committed_guard()))
 }
 
+/// Whether the folder has a file for the program of `container`.
+pub(crate) fn replaces(container: &[u8]) -> bool {
+    let hash = blake3::hash(container).to_hex();
+    STAGES.iter().any(|s| entry(&hash[..16], s.0).is_some())
+}
+
 /// Whether this host takes the replacements' builds with the ray queries' `Committed*`
 /// getters behind a branch: where the translator's own ray queries have them so
 /// (`larp_shader::emit::intel_forms`: an Intel card under Windows, or as
@@ -1476,6 +1482,7 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
     // shown an unsigned twin for it (`crate::halves`).
     host.half_views.clear();
     host.half_accesses = 0;
+    host.rooted.clear();
     // And it takes every entry of its tables as a view's slot alone: none
     // is named by its bytes' place for it
     // (`larp_shader::emit::BYTES_IN_HEAP`).
@@ -1575,6 +1582,7 @@ pub fn without_translation(hash: &str, stage: &str, native: &NativeProgram) -> O
         lds_meetings: [0; 2],
         constant_reads: Vec::new(),
         slot_views: Vec::new(),
+        rooted: Vec::new(),
     };
     for p in &native.layout {
         match p.root {

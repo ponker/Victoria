@@ -712,6 +712,7 @@ mod tests {
                 half_accesses: l.half_accesses,
                 lds_meetings: l.lds_meetings,
                 constant_reads: l.constant_reads,
+                rooted: l.rooted,
                 slot_views: l.slot_views,
             }
         }
@@ -773,6 +774,7 @@ mod tests {
                 half_accesses: 0,
                 lds_meetings: [0; 2],
                 constant_reads: Vec::new(),
+                rooted: Vec::new(),
                 slot_views: Vec::new(),
             }
         }

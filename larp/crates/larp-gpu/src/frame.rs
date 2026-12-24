@@ -143,10 +143,13 @@ fn clock() -> std::sync::MutexGuard<'static, Option<Clock>> {
 }
 
 /// The title's frame-rate cap as its settings last had it, in frames a
-/// second (0: none seen, or no cap), and the interval the title last asked
-/// for. Both are read and written only with the clock locked, so that a
-/// change of one is never overwritten by what was computed before it.
-static CAP: AtomicU32 = AtomicU32::new(0);
+/// second: `UNLIMITED` (0) runs frames without pacing, `NO_CAP` (nothing seen
+/// yet) keeps the interval the title asked for. Both are read and written
+/// only with the clock locked, so that a change of one is never overwritten
+/// by what was computed before it.
+const UNLIMITED: u32 = 0;
+const NO_CAP: u32 = u32::MAX;
+static CAP: AtomicU32 = AtomicU32::new(NO_CAP);
 static ASKED_NS: AtomicU64 = AtomicU64::new(SIXTIETH.as_nanos() as u64);
 
 /// What the title last asked of [`set_interval`].
@@ -169,7 +172,8 @@ fn asked_anew(last: &mut Option<Asked>, now: Asked) -> bool {
 /// interval it had (#3556).
 fn paced(asked: Duration, cap: u32, margin: impl FnOnce() -> Duration) -> Pacing {
     match cap {
-        0 => Pacing { interval: asked, margin: Duration::ZERO },
+        UNLIMITED => Pacing { interval: Duration::ZERO, margin: Duration::ZERO },
+        NO_CAP => Pacing { interval: asked, margin: Duration::ZERO },
         fps => Pacing {
             interval: Duration::from_nanos(1_000_000_000 / u64::from(fps)),
             margin: margin(),
@@ -191,7 +195,11 @@ pub fn set_cap(fps: u32) {
     }
     if let Some(c) = clock.as_mut() {
         let pacing = current_pacing();
-        tracing::info!(interval = ?pacing.interval, "frame interval: the title's new cap");
+        if fps == UNLIMITED {
+            tracing::info!("frame interval: unlimited (frames run without a cap)");
+        } else {
+            tracing::info!(interval = ?pacing.interval, "frame interval: the title's new cap");
+        }
         restart(c, pacing);
     }
 }
@@ -239,9 +247,11 @@ pub(crate) extern "system" fn set_interval(
     S_OK
 }
 
-/// The clock's interval now (a sixtieth before the title set one).
-fn clock_interval() -> Duration {
-    clock().as_ref().map_or(SIXTIETH, |c| c.pacing.interval)
+// Compute the even-pacing deadline from the same interval snapshot used to
+// choose the next tick; do not reacquire CLOCK and mix two cap versions.
+fn even_deadline(begun: Option<Instant>, now: Instant, interval: Duration) -> (Duration, Instant) {
+    let target = begun.map_or(now, |b| b + interval);
+    (target.saturating_duration_since(now), target)
 }
 
 /// Device method: events are scheduled at every tick.
@@ -264,6 +274,14 @@ pub fn current() -> u64 {
 /// wait for it ended on.
 static LAST: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
+/// Microseconds slept by the frame cap since the last present, for Reflex's
+/// [`crate::reflex::Load`] (`LARP_REFLEX_CPU_SLEEP=auto`).
+static PACED_US: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn take_paced_us() -> u64 {
+    PACED_US.swap(0, Ordering::Relaxed)
+}
+
 fn last(kind: u32) -> &'static AtomicU64 {
     &LAST[(kind as usize).min(LAST.len() - 1)]
 }
@@ -278,6 +296,10 @@ fn next_tick(kind: u32) -> (u64, Duration, Pacing) {
         pacing: current_pacing(),
         first: 0,
     });
+    if c.pacing.interval.is_zero() {
+        let tick = last(kind).load(Ordering::Relaxed) + 1;
+        return (tick, Duration::ZERO, c.pacing);
+    }
     let elapsed = c.start.elapsed().as_nanos();
     let interval_ns = c.pacing.interval.as_nanos().max(1);
     let tick =
@@ -316,7 +338,7 @@ pub(crate) extern "system" fn wait(
     // tick that passed: sleeping on to the next one cost 17 ms of every
     // 730 ms frame (one run: "2.0 frame waits sleeping 16.8 ms"). Polls (a
     // time-out shorter than a tick) answer as before.
-    let even = origin && even_pacing() && limit >= clock_interval();
+    let even = origin && even_pacing() && limit >= pacing.interval;
     if even {
         // Even pacing (`LARP_EVEN_PACING=1`): a frame begins one interval after the last one
         // began, or at once if it is late, but never sooner. On the grid a late frame is
@@ -324,7 +346,8 @@ pub(crate) extern "system" fn wait(
         // 33 ms cap), which frame generation shows as a judder.
         let begun = *LAST_BEGIN.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
-        wait = begun.map_or(Duration::ZERO, |b| (b + clock_interval()).saturating_duration_since(now));
+        let (even_wait, _) = even_deadline(begun, now, pacing.interval);
+        wait = even_wait;
     } else if limit >= wait
         && tick > last(kind).load(Ordering::Relaxed) + 1
     {
@@ -334,7 +357,10 @@ pub(crate) extern "system" fn wait(
     let plan = pacing.split_wait(wait, limit);
     let slept = plan.slept_us();
     crate::framewaits::slept(slept);
-    plan.run();
+    if !pacing.interval.is_zero() {
+        plan.run();
+        PACED_US.fetch_add(slept, Ordering::Relaxed);
+    }
     let hr = if wait > limit {
         TIMEOUT
     } else {
@@ -344,7 +370,7 @@ pub(crate) extern "system" fn wait(
             // microseconds over do not add up), moved to now when late.
             let now = Instant::now();
             let mut begun = LAST_BEGIN.lock().unwrap_or_else(|e| e.into_inner());
-            let target = begun.map_or(now, |b| b + clock_interval());
+            let (_, target) = even_deadline(*begun, now, pacing.interval);
             *begun = Some(if now.saturating_duration_since(target) < Duration::from_millis(2) { target } else { now });
         }
         S_OK
@@ -438,8 +464,9 @@ mod tests {
         let interval = |cap| paced(sixtieth, cap, || Duration::ZERO).interval;
         assert_eq!(interval(30), Duration::from_nanos(33_333_333));
         assert_eq!(interval(40), Duration::from_millis(25));
-        // No cap seen: the title's own.
-        assert_eq!(interval(0), sixtieth);
+        // No cap seen: the title's own. Unlimited: no wait at all.
+        assert_eq!(interval(NO_CAP), sixtieth);
+        assert_eq!(interval(0), Duration::ZERO);
     }
 
     #[test]
@@ -453,9 +480,15 @@ mod tests {
         set_interval(std::ptr::null_mut(), std::ptr::null_mut(), 33_333, 0, 0);
         assert_eq!(interval(), Some(Duration::from_millis(25)));
         // The cap taken away: the title's last interval again.
-        set_cap(0);
+        set_cap(NO_CAP);
         assert_eq!(interval(), Some(Duration::from_micros(33_333)));
         let (_, _, pacing) = next_tick(ORIGIN);
+        assert_eq!(pacing.margin, Duration::ZERO);
+        // Unlimited runs every frame without waiting.
+        set_cap(0);
+        assert_eq!(interval(), Some(Duration::ZERO));
+        let (_, wait, pacing) = next_tick(ORIGIN);
+        assert_eq!(wait, Duration::ZERO);
         assert_eq!(pacing.margin, Duration::ZERO);
         *clock() = None;
     }
@@ -464,7 +497,7 @@ mod tests {
     fn uncapped_and_default_high_cap_waits_keep_plain_sleep() {
         let wait = Duration::from_millis(2);
         let limit = Duration::from_millis(20);
-        let uncapped = paced(SIXTIETH, 0, || panic!("uncapped waits must ignore the switch"));
+        let uncapped = paced(SIXTIETH, NO_CAP, || panic!("uncapped waits must ignore the switch"));
         let high_cap = paced(SIXTIETH, 144, || parse_spin_margin(None).0);
         let disabled = paced(SIXTIETH, 60, || parse_spin_margin(Some("0")).0);
         for pacing in [uncapped, high_cap, disabled] {
@@ -509,5 +542,24 @@ mod tests {
         assert_eq!(parse_spin_margin(Some("750")), (Duration::from_micros(750), false));
         assert_eq!(parse_spin_margin(Some("25000")), (Duration::from_micros(10_000), false));
         assert_eq!(parse_spin_margin(Some("bad")), (default, true));
+    }
+
+    #[test]
+    fn even_deadline_uses_the_tick_interval_snapshot() {
+        let began = Instant::now();
+        let now = began + Duration::from_millis(20);
+        let (wait, target) = even_deadline(Some(began), now, Duration::from_millis(25));
+        assert_eq!(wait, Duration::from_millis(5));
+        assert_eq!(target, began + Duration::from_millis(25));
+
+        let (late_wait, late_target) = even_deadline(Some(began), now, Duration::from_millis(16));
+        assert_eq!(late_wait, Duration::ZERO);
+        assert_eq!(late_target, began + Duration::from_millis(16));
+    }
+
+    #[test]
+    fn even_deadline_without_a_previous_frame_starts_now() {
+        let now = Instant::now();
+        assert_eq!(even_deadline(None, now, SIXTIETH), (Duration::ZERO, now));
     }
 }

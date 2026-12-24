@@ -53,10 +53,21 @@ pub struct Catalog {
 pub enum Support {
     /// Its own text names LARP.
     Larp,
+    /// Its own text names ViceHook, which the Victoria runtime loads natively.
+    ViceHook,
+    /// Its own text names VISE, which the Victoria runtime supports beside the executable.
+    Vise,
     /// Its text names a different runtime, or only builds for a console.
     Elsewhere(String),
     /// It names no runtime at all, so nothing is claimed either way.
     Unknown,
+}
+
+impl Support {
+    /// Whether Victoria can run a mod that names this runtime.
+    pub fn runs_here(&self) -> bool {
+        matches!(self, Support::Larp | Support::ViceHook | Support::Vise)
+    }
 }
 
 impl Entry {
@@ -76,10 +87,15 @@ impl Entry {
         if has_word(text, "larp") {
             return Support::Larp;
         }
-        // The named loaders, in the order a reader would recognise them.
+        // ViceHook and VISE run under Victoria now, so they are compatible rather than "elsewhere".
+        if has_word(text, "vicehook") {
+            return Support::ViceHook;
+        }
+        if has_word(text, "vise") {
+            return Support::Vise;
+        }
+        // The other named loaders, in the order a reader would recognise them.
         for (needle, name) in [
-            ("vicehook", "ViceHook"),
-            ("vise", "VISE"),
             ("scripthook", "ScriptHook VI"),
             ("vodka", "VODKA"),
             ("victory", "VIctory"),
@@ -478,10 +494,29 @@ mod tests {
             platforms: "pc".into(),
             ..Default::default()
         };
-        assert_eq!(vicehook_only.support(), Support::Elsewhere("ViceHook".into()));
+        assert_eq!(vicehook_only.support(), Support::ViceHook);
+        assert!(vicehook_only.support().runs_here());
+
+        let vise_only = Entry {
+            text: "a luau script for vise".into(),
+            platforms: "pc".into(),
+            ..Default::default()
+        };
+        assert_eq!(vise_only.support(), Support::Vise);
+        assert!(vise_only.support().runs_here());
+
+        // Naming both hooks resolves to ViceHook (native DLL/ASI), which Victoria also runs.
+        let both = Entry {
+            text: "works with vise and vicehook".into(),
+            platforms: "pc".into(),
+            ..Default::default()
+        };
+        assert_eq!(both.support(), Support::ViceHook);
 
         let silent = Entry { text: "a save editor".into(), platforms: "pc".into(), ..Default::default() };
         assert_eq!(silent.support(), Support::Unknown);
+        assert!(!silent.support().runs_here());
+        assert!(!Support::Elsewhere("VODKA".into()).runs_here());
     }
 
     #[test]

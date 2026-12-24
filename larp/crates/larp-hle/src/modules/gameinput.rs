@@ -732,15 +732,63 @@ fn mapped_controls_leave_unrelated_pad_inputs_and_release_back_to_physical_value
     assert_eq!(with_keys(physical, &PadState::default()), physical);
 }
 
-/// The performance panel's key, F9 (`larp_gpu::overlay::perf`): each
-/// press shows the next size or hides the panel.
-/// The title is not given the key.
+/// The performance HUD's keys (`larp_gpu::overlay::perf`): F9 cycles the
+/// counter, the stats and hidden (Off -> Compact -> Full -> Off); F3
+/// switches between the stats and the FPS counter (and shows the counter
+/// when hidden).
+/// The title is not given the keys.
 fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
+    const F3: u8 = 0x72;
     const F9: u8 = 0x78;
-    // (The panel also reads the key itself now and then, for when the title does not poll.)
+    // (The panel also reads the keys itself now and then, for when the title does not poll.)
     larp_gpu::overlay::perf::key(keys.iter().any(|k| k.virtual_key == F9));
-    keys.retain(|k| k.virtual_key != F9);
+    larp_gpu::overlay::perf::key_f3(keys.iter().any(|k| k.virtual_key == F3));
+    keys.retain(|k| k.virtual_key != F3 && k.virtual_key != F9);
     keys
+}
+
+#[test]
+fn performance_hud_keys_are_intercepted_and_other_keys_pass() {
+    use larp_gpu::overlay::perf::{Size, set_size};
+    let key = |vk: u8| KeyState { virtual_key: vk, ..Default::default() };
+    let keys_at = |keys: Vec<KeyState>| keys.iter().map(|k| k.virtual_key).collect::<Vec<_>>();
+    set_size(Size::Off);
+    // F9 cycles Off -> Compact -> Full -> Off (release between presses).
+    assert!(perf_key(vec![key(0x78)]).is_empty());
+    assert_eq!(larp_gpu::overlay::perf::size(), Size::Compact);
+    perf_key(vec![]);
+    perf_key(vec![key(0x78)]);
+    assert_eq!(larp_gpu::overlay::perf::size(), Size::Full);
+    perf_key(vec![]);
+    perf_key(vec![key(0x78)]);
+    assert_eq!(larp_gpu::overlay::perf::size(), Size::Off);
+    perf_key(vec![]);
+    // F3 switches between the stats and the FPS counter, and shows the counter when hidden.
+    assert!(perf_key(vec![key(0x72)]).is_empty());
+    assert_eq!(larp_gpu::overlay::perf::size(), Size::Compact);
+    perf_key(vec![]);
+    perf_key(vec![key(0x72)]);
+    assert_eq!(larp_gpu::overlay::perf::size(), Size::Full);
+    perf_key(vec![]);
+    perf_key(vec![key(0x72)]);
+    assert_eq!(larp_gpu::overlay::perf::size(), Size::Compact);
+    perf_key(vec![]);
+    // Both held at once: F9 first (Compact -> Full), then F3 (Full -> Compact).
+    perf_key(vec![key(0x72), key(0x78)]);
+    assert_eq!(larp_gpu::overlay::perf::size(), Size::Compact);
+    perf_key(vec![]);
+    // Presses held across polls change the size once.
+    perf_key(vec![key(0x78)]);
+    assert_eq!(larp_gpu::overlay::perf::size(), Size::Full);
+    assert_eq!(perf_key(vec![key(0x78)]).len(), 0);
+    assert_eq!(larp_gpu::overlay::perf::size(), Size::Full);
+    // Released: nothing changes.
+    perf_key(vec![]);
+    assert_eq!(larp_gpu::overlay::perf::size(), Size::Full);
+    // Other keys, including F1, F2, F4..F8, pass through untouched.
+    let others: Vec<_> = [0x70, 0x71, 0x73, 0x74, 0x75, 0x76, 0x77, 0x0D].into_iter().map(key).collect();
+    assert_eq!(keys_at(perf_key(others.clone())), keys_at(others));
+    set_size(Size::Off);
 }
 
 /// The diagnostics keys: F7 (frame capture), F8 (pass recorder).

@@ -14,7 +14,7 @@ Extract the whole release ZIP, open **Launcher.bat**, and choose the folder cont
 
 <!-- coderabbit-ai-generated-section:v1:497b821e49258e3dea42d983c64c628db105bf2527da382d1f54a8fe527e4b3a -->
 
-- **F10** opens Victoria’s settings menu. **F3** switches between Victoria’s stats panel and FPS counter. **F9** cycles the HUD modes.
+- **F10** opens Victoria’s settings menu. **F9** cycles the Victoria performance HUD between Off, Compact, and Full; **F3** switches between Compact and Full (or opens Compact from hidden).
 - Victoria first runs a separate preload that warms pipelines recorded in earlier runs, then starts play. A temporary game window may appear during preload. New pipelines can still compile when first encountered. Settings can disable preload; after a crash, Victoria starts Safe Mode directly.
 
 <!-- /coderabbit-ai-generated:v1 -->
@@ -37,6 +37,7 @@ Extract the whole release ZIP, open **Launcher.bat**, and choose the folder cont
 <!-- coderabbit-ai-generated-section:v1:b718f563760132e0fc6822a55ccebea8909327f6c04a3779281d6fa61e9560e5 -->
 
 - Victoria's Menyoo preview uses the pink gradient and static Victoria banner. Press **F4** to open the menu. It loads from `bin/mods`; Safe Mode disables mods. Extract into a fresh folder to avoid loading an older trainer or DXGI proxy alongside Menyoo.
+- The launcher's **Mods** tab manages native `.dll`/`.asi` files, VISE plugins and scripts, and Lua mods. ViceHook 0.28.1 ships as `bin/mods/ViceHook.dll` (loader only, without the ViceHook menu or extra trainers), and VISE 0.9.5 ships in `bin/` (without its menu trainer or Kerosene). MenyooDX12 remains the only bundled trainer. Put ViceHook-API `.asi` plugins in `bin/mods`; put VISE-native plugins and `.luau` scripts in `bin/plugins` and `bin/scripts`.
 
 <!-- /coderabbit-ai-generated:v1 -->
 
@@ -152,7 +153,7 @@ To package a release, install 7-Zip (`7z` on PATH) and pass the official archive
 
 <!-- coderabbit-ai-generated-section:v1:4300dabd0a7b269a2902c38638d109cb90fd4d1878b21559b878906a93f00025 -->
 
-For a Menyoo build, pass the separately supplied, pinned Victoria Menyoo bundle with `--menyoo`. Its proprietary core requires the copyright holder’s written permission for redistribution. The packager puts the tested DLL in `bin/mods`, includes the upstream notices, and uses the Victoria theme and banner from this repository. Omit the option to build without a trainer. Older builds can still be reproduced with `--trainer` and the verified Travers DLL.
+For a Menyoo build, pass the official pinned [Menyoo DX12 v4.3.2 Windows x64 release zip](https://github.com/joeplenty/menyoo-dx12/releases/tag/v4.3.2) with `--menyoo`. Its core requires the copyright holder’s written permission for redistribution. The packager checks the archive, applies Victoria’s text replacements to the DLL, puts it in `bin/mods`, includes the upstream notices, and uses the Victoria theme, banner, language file, config and font from this repository. Omit the option to build without a trainer. Older builds can still be reproduced with `--trainer` and the verified Travers DLL.
 
 <!-- /coderabbit-ai-generated:v1 -->
 

@@ -46,6 +46,7 @@ build/
 build-*/
 bin/
 obj/
+target/
 __pycache__/
 .pytest_cache/
 *.pyc
@@ -68,6 +69,12 @@ __pycache__/
 /trainer/menyoo/*
 !/trainer/menyoo/Victoria.ini
 !/trainer/menyoo/Victoria.png
+!/trainer/menyoo/en-VI.json
+!/trainer/menyoo/menyooConfig.ini
+!/trainer/menyoo/Fonts/
+/trainer/menyoo/Fonts/*
+!/trainer/menyoo/Fonts/Metropolis-Black.otf
+!/trainer/menyoo/Fonts/METROPOLIS-UNLICENSE.txt
 !/trainer/README.txt
 # OptiScaler: Victoria's settings and the licence texts; its binaries are fetched from its release (get-optiscaler.ps1).
 /optiscaler/*

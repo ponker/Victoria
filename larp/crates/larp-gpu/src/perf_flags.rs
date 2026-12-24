@@ -36,6 +36,23 @@ pub(crate) fn opt_copy_batch() -> bool {
     env_bool(&ON, "LARP_OPT_COPY_BATCH", "copy-upload batching & coalescing")
 }
 
+/// Enables batching consecutive bottom-level ray-tracing builds on one host
+/// list, adapted from PegasusVI's `PEGASUS_FG_RT_SUPERBATCH`.
+#[inline]
+pub(crate) fn opt_rt_superbatch() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "LARP_OPT_RT_SUPERBATCH", "ray-tracing BLAS super-batching")
+}
+
+/// Enables the barrier-diet and recording fast paths (`LARP_OPT_BARRIER_DIET`,
+/// default on): narrow scoped buffer barriers on card-side copy paths and
+/// inline buffer storage for small legacy barrier batches.
+#[inline]
+pub(crate) fn opt_barrier_diet() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "LARP_OPT_BARRIER_DIET", "barrier diet / fast recording")
+}
+
 #[inline]
 pub(crate) fn opt_view_mirror() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();

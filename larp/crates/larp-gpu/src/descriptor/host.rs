@@ -24,6 +24,68 @@ use crate::host::host;
 mod stripes;
 use stripes::{Stripes, mode_from};
 
+#[cfg(feature = "diagnostics")]
+fn sibling_slots<T>(
+    kept: &[Mutex<Option<T>>],
+    index: u32,
+    mut same: impl FnMut(&T) -> bool,
+) -> crate::host::SiblingSlots {
+    let mut first = [0u32; 8];
+    let mut count = 0;
+    for (i, slot) in kept.iter().enumerate() {
+        if i != index as usize
+            && slot
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .is_some_and(|kept| same(kept))
+        {
+            if count < first.len() {
+                first[count] = i as u32;
+            }
+            count += 1;
+        }
+    }
+    crate::host::SiblingSlots {
+        count,
+        first,
+        first_len: count.min(first.len()),
+    }
+}
+
+#[cfg(all(test, feature = "diagnostics"))]
+mod sibling_slots_tests {
+    use super::sibling_slots;
+    use std::sync::Mutex;
+
+    #[test]
+    fn zero_siblings_reports_zero_matches() {
+        let kept = (0..5).map(|i| Mutex::new(Some(i))).collect::<Vec<_>>();
+        let slots = sibling_slots(&kept, 2, |value| *value == usize::MAX);
+        assert_eq!(slots.count, 0);
+        assert_eq!(slots.first_len, 0);
+        assert_eq!(slots.first, [0; 8]);
+    }
+
+    #[test]
+    fn eight_siblings_are_reported_in_slot_order() {
+        let kept = (0..9).map(|_| Mutex::new(Some(42))).collect::<Vec<_>>();
+        let slots = sibling_slots(&kept, 4, |value| *value == 42);
+        assert_eq!(slots.count, 8);
+        assert_eq!(slots.first_len, 8);
+        assert_eq!(slots.first, [0, 1, 2, 3, 5, 6, 7, 8]);
+    }
+
+    #[test]
+    fn nine_siblings_count_all_but_report_only_the_first_eight() {
+        let kept = (0..10).map(|_| Mutex::new(Some(42))).collect::<Vec<_>>();
+        let slots = sibling_slots(&kept, 4, |value| *value == 42);
+        assert_eq!(slots.count, 9);
+        assert_eq!(slots.first_len, 8);
+        assert_eq!(slots.first, [0, 1, 2, 3, 5, 6, 7, 8]);
+    }
+}
+
 /// Only live buffer slots need a shadow. Store it under the same stripe
 /// as the slot's record key, including slots first mirrored outside a pass.
 #[repr(align(64))]
@@ -2315,8 +2377,9 @@ impl HostHeap {
 
     /// Records what title slot `index` now holds for shaders that pick
     /// buffers from the heap: its element stride in the table, and whether
-    /// it is a buffer view at all.
-    fn note_buffer(&self, index: u32, view: Option<&View>) {
+    /// it is a buffer view at all. A heap-pass pick already handles this
+    /// slot, so it can update the metadata without naming it again.
+    fn note_buffer(&self, index: u32, view: Option<&View>, name_change: bool) {
         if self.sampler {
             return;
         }
@@ -2365,11 +2428,8 @@ impl HostHeap {
             }
             buffers.remove(&index)
         };
-        if was {
-            self.changed
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(index);
+        if was && name_change {
+            self.changed.lock().unwrap_or_else(|e| e.into_inner()).insert(index);
         }
     }
 
@@ -2918,19 +2978,7 @@ impl HostHeap {
                     if let (Some(showed), Some(texture)) = (showed, kept) {
                         crate::host::let_go_at_null(&texture, index, handle, &showed, || {
                             use windows::core::Interface;
-                            let mut first = Vec::new();
-                            let mut n = 0;
-                            for (i, k) in self.kept.iter().enumerate() {
-                                if i != index as usize
-                                    && k.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|k| k.as_raw() == texture.as_raw())
-                                {
-                                    n += 1;
-                                    if first.len() < 8 {
-                                        first.push(i as u32);
-                                    }
-                                }
-                            }
-                            (n, first)
+                            sibling_slots(self.kept.as_slice(), index, |kept| kept.as_raw() == texture.as_raw())
                         });
                     }
                 }
@@ -2941,11 +2989,11 @@ impl HostHeap {
                 );
                 self.make_null(index);
                 self.buffer_users.publish(&mut installed, index, None, fresh, None);
-                self.note_buffer(index, None);
+                self.note_buffer(index, None, pick.is_none());
                 crate::texevents::not_shown(handle);
             } else if for_draw {
                 // Left for later and stale since: out of the sets and the stride table.
-                self.note_buffer(index, None);
+                self.note_buffer(index, None, pick.is_none());
             } else {
                 // (A slot made null meanwhile whose record names no view now:
                 // a hold of it is over; the title's write ends it, not a bind.)
@@ -3002,7 +3050,7 @@ impl HostHeap {
             // A rebind changes neither membership nor stride. Reporting it
             // as a title write would bypass stale-slot deferral next pass.
             if !backing {
-                self.note_buffer(index, Some(&view));
+                self.note_buffer(index, Some(&view), pick.is_none());
             }
             // A view of a texture object that has no host copy yet waits
             // for it, as buffer views wait for a draw: the slot is made
@@ -3336,7 +3384,7 @@ impl HostHeap {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             debug_assert_eq!(self.made[index as usize].load(std::sync::atomic::Ordering::Relaxed), prev_made);
-            self.note_buffer(index, Some(&view));
+            self.note_buffer(index, Some(&view), true);
             match (&kept, making) {
                 (None, _) => {
                     self.made[index as usize].store(0, std::sync::atomic::Ordering::Relaxed);
@@ -3457,19 +3505,7 @@ impl HostHeap {
             if let (Some(showed), Some(texture)) = (showed, kept) {
                 crate::host::let_go_at_null(&texture, index, handle, &showed, || {
                     use windows::core::Interface;
-                    let mut first = Vec::new();
-                    let mut n = 0;
-                    for (i, k) in self.kept.iter().enumerate() {
-                        if i != index as usize
-                            && k.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|k| k.as_raw() == texture.as_raw())
-                        {
-                            n += 1;
-                            if first.len() < 8 {
-                                first.push(i as u32);
-                            }
-                        }
-                    }
-                    (n, first)
+                    sibling_slots(self.kept.as_slice(), index, |kept| kept.as_raw() == texture.as_raw())
                 });
             }
         }
@@ -3507,7 +3543,7 @@ impl HostHeap {
                 self.keep(index, None);
             }
             self.buffer_users.publish(&mut installed, index, None, None, None);
-            self.note_buffer(index, None);
+            self.note_buffer(index, None, true);
             crate::texevents::not_shown(handle);
         }
     }
@@ -8191,6 +8227,23 @@ mod tests {
         View::Placed(false, resource, desc)
     }
 
+    #[test]
+    fn heap_pass_pick_does_not_name_the_slot_it_just_resolved() {
+        let Some(s) = Streamed::new() else { return };
+        for index in [0, 1] {
+            s.write(index, streamed_buffer_view(), true);
+            s.make(index, By::Write);
+            assert_eq!(s.heap.buffer_changes(), [index], "title write must name the slot");
+        }
+
+        assert!(s.make(0, By::Draw));
+        assert_eq!(s.heap.buffer_changes(), [0], "ordinary table bind must still name the slot");
+        let (view, _) = BufferPass(&s.heap).pick_buffer(1, s.slot(1));
+        assert!(view.is_some(), "heap pass must resolve the buffer view");
+        assert!(s.heap.is_buffer_bit(1), "heap pass must preserve buffer metadata");
+        assert!(s.heap.buffer_changes().is_empty(), "the heap pass already handled slot 1");
+    }
+
     /// A buffer view slot the title freed keeps its place among the buffer
     /// slots until it goes back to the pool: the worker makes no texture there
     /// before that, whatever its record names.
@@ -8199,7 +8252,7 @@ mod tests {
         let Some(mut s) = Streamed::new() else { return };
         let (hosted, at) = streamed(true);
         let handle = s.handle(&hosted);
-        s.heap.note_buffer(0, Some(&streamed_buffer_view()));
+        s.heap.note_buffer(0, Some(&streamed_buffer_view()), true);
         s.heap.buffer_slot_freeing(0);
         let key = s.write(0, streamed_view(handle), true);
         assert!(!s.make(0, By::Ahead));
@@ -8241,7 +8294,7 @@ mod tests {
             users.publish(&mut slot, 0, Some(copy.clone()), Some(&mut batch), Some((0x1000, 8)));
             slot.refused.insert(0, (retry_view().key, Arc::downgrade(&copy)));
         }
-        s.heap.note_buffer(0, Some(&streamed_buffer_view()));
+        s.heap.note_buffer(0, Some(&streamed_buffer_view()), true);
         users.queue(0, retry_view(), &AtomicBool::new(false));
         assert_eq!(s.heap.buffer_changes(), [0]);
 

@@ -143,9 +143,10 @@ const SWEEP_FRAMES: u64 = 4;
 /// the thread begins another set within the frame (a title that presents
 /// nothing for a long time has no frames to end one).
 const FRAMED_MOST: usize = 1 << 15;
-/// Changes of host copies kept for those that ask what was told since a
-/// count ([`met_since`], [`changes_in`]).
-const LOG: usize = 4096;
+/// Runs of host copy changes kept for those that ask what was told since a
+/// count ([`met_since`], [`changes_in`]). A run groups consecutive changes
+/// with identical `(range, taken)`.
+const LOG: usize = 1 << 16;
 const BUFFER: u32 = 1;
 
 /// On lines of memory of its own (64 bytes each): what recording threads
@@ -425,11 +426,18 @@ impl Order {
     /// stamp is already below every live list's serial.
     fn retire_batch(&mut self, ended: impl IntoIterator<Item = Ended>) -> Vec<Ended> {
         let stamp = self.serial;
-        for ended in ended {
+        let ended = ended.into_iter().inspect(|ended| {
             count(match ended {
                 Ended::Kept(_) => N::EndedViews,
                 Ended::Set(_) => N::EndedSets,
             });
+        });
+        // Nothing can hold this batch back or precede it. Collecting directly
+        // also lets a sweep hand its Vec through without copying the views.
+        if self.live.is_empty() && self.ended.is_empty() && stamp < u64::MAX {
+            return ended.collect();
+        }
+        for ended in ended {
             self.ended.push_back((stamp, ended));
         }
         self.ready()
@@ -439,13 +447,19 @@ impl Order {
     /// live list's serial (no list that could have found it is live).
     fn ready(&mut self) -> Vec<Ended> {
         let oldest = self.live.first().copied().unwrap_or(u64::MAX);
-        let mut ready = Vec::new();
-        while self.ended.front().is_some_and(|(stamp, _)| *stamp < oldest) {
-            if let Some((_, ended)) = self.ended.pop_front() {
-                ready.push(ended);
-            }
+        if self.ended.front().is_none_or(|(stamp, _)| *stamp >= oldest) {
+            return Vec::new();
         }
-        ready
+        // Stamps are ordered. Drain an exact-sized prefix so even a whole
+        // sweep needs only one allocation while ORDER is held.
+        let n = if self.ended.back().is_some_and(|(stamp, _)| *stamp < oldest) {
+            self.ended.len()
+        } else if self.ended.get(1).is_some_and(|(stamp, _)| *stamp >= oldest) {
+            1
+        } else {
+            self.ended.partition_point(|(stamp, _)| *stamp < oldest)
+        };
+        self.ended.drain(..n).map(|(_, ended)| ended).collect()
     }
 }
 
@@ -588,12 +602,14 @@ impl Drop for Live {
 }
 
 /// Changes of the host copies buffer views find by address: a count, and
-/// the last [`LOG`] of them, including which changed the gaps between taken buffers.
+/// the last [`LOG`] runs, including which changed the gaps between taken buffers.
 static SEQ: AtomicU64 = AtomicU64::new(0);
 static CHANGES: Mutex<VecDeque<Change>> = Mutex::new(VecDeque::new());
 
 struct Change {
-    seq: u64,
+    // Both ends are inclusive: a reader can sample either count mid-run.
+    first: u64,
+    last: u64,
     range: (u64, u64),
     taken: bool,
 }
@@ -629,11 +645,7 @@ fn record_change(start: u64, end: u64, taken: bool) {
         let mut log = CHANGES.lock().unwrap_or_else(|e| e.into_inner());
         // Under the lock: the log's counts are in order. (After the change
         // itself: a making that began after this count saw the change.)
-        let seq = SEQ.fetch_add(1, SeqCst) + 1;
-        if log.len() == LOG {
-            log.pop_front();
-        }
-        log.push_back(Change { seq, range: (start, end), taken });
+        append_change(&mut log, &SEQ, (start, end), taken);
     }
     // The kept views whose range it meets: their entries answer no more.
     // (After the count: a making that does not find this here sees it in
@@ -728,6 +740,19 @@ pub(crate) fn moved() -> u64 {
     MOVED.load(Acquire)
 }
 
+fn append_change(log: &mut VecDeque<Change>, count: &AtomicU64, range: (u64, u64), taken: bool) {
+    // Even a repeat invalidates answers made since the previous event.
+    let seq = count.fetch_add(1, SeqCst) + 1;
+    if let Some(tail) = log.back_mut().filter(|c| c.range == range && c.taken == taken) {
+        tail.last = seq;
+        return;
+    }
+    if log.len() == LOG {
+        log.pop_front();
+    }
+    log.push_back(Change { first: seq, last: seq, range, taken });
+}
+
 /// The count of changes told ([`changed`]): an answer of `crate::shadow`'s
 /// `find` taken while it was this count is what `find` gives while it still
 /// is.
@@ -735,20 +760,24 @@ pub(crate) fn seq() -> u64 {
     SEQ.load(SeqCst)
 }
 
-/// The changes told with counts in `(after, upto]` as (start, end); `None`
+/// One range per run intersecting `(after, upto]` as (start, end); `None`
 /// if the log no longer has them all. With `upto` a count read before a
 /// copy was found ([`seq`]), the changes that copy does not show are those
 /// of later counts.
 pub(crate) fn changes_in(after: u64, upto: u64) -> Option<Changes> {
-    let mut changes = Changes::default();
     if upto <= after {
-        return Some(changes);
+        return Some(Changes::default());
     }
     let log = CHANGES.lock().unwrap_or_else(|e| e.into_inner());
-    if log.front().is_none_or(|c| c.seq > after + 1) {
+    logged_changes(&log, after, upto)
+}
+
+fn logged_changes(log: &VecDeque<Change>, after: u64, upto: u64) -> Option<Changes> {
+    if log.front().is_none_or(|c| c.first > after + 1) {
         return None;
     }
-    for change in log.iter().rev().skip_while(|c| c.seq > upto).take_while(|c| c.seq > after) {
+    let mut changes = Changes::default();
+    for change in log.iter().rev().skip_while(|c| c.first > upto).take_while(|c| c.last > after) {
         changes.ranges.push(change.range);
         if change.taken {
             changes.taken.push(change.range);
@@ -769,10 +798,14 @@ pub(crate) type Answer<'a> = ((&'a Arc<crate::shadow::Shadow>, u64, u64), u64, (
 
 /// Whether a change told after `stamp` met `[start, end)`; true too if the
 /// log no longer has them all.
-pub(crate) fn met_since(stamp: u64, (start, end): (u64, u64)) -> bool {
+pub(crate) fn met_since(stamp: u64, range: (u64, u64)) -> bool {
     let log = CHANGES.lock().unwrap_or_else(|e| e.into_inner());
-    log.front().is_some_and(|c| c.seq > stamp + 1)
-        || log.iter().rev().take_while(|c| c.seq > stamp).any(|c| c.range.0 < end && start < c.range.1)
+    met_in(&log, stamp, range)
+}
+
+fn met_in(log: &VecDeque<Change>, stamp: u64, (start, end): (u64, u64)) -> bool {
+    log.front().is_some_and(|c| c.first > stamp + 1)
+        || log.iter().rev().take_while(|c| c.last > stamp).any(|c| c.range.0 < end && start < c.range.1)
 }
 
 /// Hashes a record's two words; and the keys of the per-list maps
@@ -2743,6 +2776,65 @@ pub(crate) fn line(frames: f64) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn met_since_handles_coalesced_runs_and_eviction() {
+        let mut log = VecDeque::new();
+        let count = AtomicU64::new(0);
+        for _ in 0..3 {
+            append_change(&mut log, &count, (10, 20), false);
+        }
+        assert_eq!(log.len(), 1);
+        assert!(met_in(&log, 0, (19, 21)));
+        assert!(met_in(&log, 2, (10, 20)));
+        assert!(!met_in(&log, 3, (10, 20)));
+        assert!(!met_in(&log, 0, (0, 10)));
+        assert!(!met_in(&log, 2, (20, 30)));
+
+        append_change(&mut log, &count, (30, 40), true);
+        log.pop_front();
+        assert!(met_in(&log, 2, (0, 10)));
+        assert!(!met_in(&log, 3, (0, 10)));
+    }
+
+    #[test]
+    fn change_log_keeps_large_bursts_until_eviction() {
+        let mut log = VecDeque::new();
+        let count = AtomicU64::new(0);
+        for i in 0..10_000 {
+            append_change(&mut log, &count, (i, i + 1), false);
+        }
+        let changes = logged_changes(&log, 0, 10_000).unwrap();
+        assert!(changes.ranges.into_iter().eq((0..10_000).rev().map(|i| (i, i + 1))));
+        for i in 10_000..65_537 {
+            append_change(&mut log, &count, (i, i + 1), false);
+        }
+        assert!(logged_changes(&log, 0, 65_537).is_none());
+        assert_eq!(logged_changes(&log, 1, 2).unwrap().ranges, [(1, 2)]);
+        assert_eq!(logged_changes(&log, 65_536, 65_537).unwrap().ranges, [(65_536, 65_537)]);
+    }
+
+    #[test]
+    fn change_log_repeats_reach_readers_inside_the_run() {
+        let mut log = VecDeque::new();
+        let count = AtomicU64::new(0);
+        let range = (10, 20);
+        for _ in 0..65_537 {
+            append_change(&mut log, &count, range, false);
+        }
+        assert_eq!(count.load(SeqCst), 65_537);
+        assert_eq!(log.len(), 1);
+        append_change(&mut log, &count, range, true);
+        assert_eq!(log.len(), 2);
+        for (after, upto) in [(0, 1), (1, 2), (0, 65_537), (65_536, 65_537)] {
+            let changes = logged_changes(&log, after, upto).unwrap();
+            assert_eq!(changes.ranges, [range]);
+            assert!(changes.taken.is_empty());
+        }
+        let changes = logged_changes(&log, 65_537, 65_538).unwrap();
+        assert_eq!(changes.ranges, [range]);
+        assert_eq!(changes.taken, [range]);
+    }
+
     fn fake_kept(key: u64, range: Option<(u64, u64)>) -> Arc<Kept> {
         Arc::new(Kept {
             staged: Staged {
@@ -2892,6 +2984,83 @@ mod tests {
         assert_eq!(sweep_table_incremental(&table, &ranged, N::LetGo, &cursor, 100, &mut retired), 2);
         assert_eq!(retired.len(), 2);
         assert_eq!(cursor.load(Relaxed), 4);
+    }
+
+    #[test]
+    fn stage_ready_preserves_fifo_and_waits_at_equal_serial() {
+        let name = "stage_ready_preserves_fifo_and_waits_at_equal_serial";
+        crate::host::alone_in_process::alone(module_path!(), name, &[], || {
+            let mut order = Order {
+                serial: 1,
+                live: BTreeSet::new(),
+                ended: VecDeque::with_capacity(4),
+            };
+            let view = |key| Ended::Kept(fake_kept(key, None));
+            let keys = |ready: Vec<Ended>| {
+                ready
+                    .iter()
+                    .map(|e| match e {
+                        Ended::Kept(k) => k.key,
+                        Ended::Set(_) => unreachable!(),
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(keys(order.retire_batch(vec![view(0)])), [0]);
+            order.live.insert(1);
+            assert!(order.retire_batch([view(1), view(2), view(3)]).is_empty());
+            order.serial = 2;
+            order.live.insert(2);
+            assert!(order.retire_batch([view(4)]).is_empty());
+            order.live.remove(&1);
+            assert_eq!(keys(order.ready()), [1, 2, 3]);
+            assert!(order.retire_batch([view(5)]).is_empty());
+            order.serial = 3;
+            order.live.insert(3);
+            assert!(order.retire_batch([view(6)]).is_empty());
+            order.live.remove(&2);
+            assert_eq!(keys(order.ready()), [4, 5]);
+            order.live.remove(&3);
+            assert_eq!(keys(order.ready()), [6]);
+            assert!(order.ended.is_empty());
+        });
+    }
+
+    /// cargo test --release -p larp-gpu --lib stage_ready_cost -- --ignored --nocapture
+    #[test]
+    #[ignore = "manual release benchmark"]
+    fn stage_ready_cost() {
+        for (n, wait) in [(4096, false), (65537, true)] {
+            let mut samples = Vec::new();
+            for _ in 0..16 {
+                let mut order = Order {
+                    serial: 1,
+                    live: BTreeSet::new(),
+                    ended: VecDeque::new(),
+                };
+                let mut batch = (0..n)
+                    .map(|_| Ended::Set(SetInner::default()))
+                    .collect::<Vec<_>>();
+                if wait {
+                    order.live.insert(1);
+                    assert!(order.retire_batch(std::mem::take(&mut batch)).is_empty());
+                    order.live.clear();
+                }
+                let start = std::time::Instant::now();
+                let ready = std::hint::black_box(if wait {
+                    order.ready()
+                } else {
+                    order.retire_batch(batch)
+                });
+                samples.push(start.elapsed());
+                assert_eq!(ready.len(), n);
+            }
+            samples.remove(0);
+            samples.sort_unstable();
+            eprintln!(
+                "{n} waiting={wait} min/median/max {:?} {:?} {:?}",
+                samples[0], samples[7], samples[14]
+            );
+        }
     }
 
     #[test]

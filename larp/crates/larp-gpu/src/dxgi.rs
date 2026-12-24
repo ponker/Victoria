@@ -219,8 +219,34 @@ struct Mode {
 }
 const _: () = assert!(size_of::<Mode>() == 32);
 
-/// Report the native mode selected at startup. Other profiles keep the
-/// console's default 4K display. The title enumerates one mode at 60 Hz.
+/// The refresh rates to report for the title's output mode: the host
+/// display's own rates, at the native resolution when it has modes there
+/// and otherwise the display's rates at the title's native output. The
+/// title's frame-lock table keys off the output refresh, so a 120 Hz+ mode
+/// must be present for high frame caps to be accepted. Highest first.
+fn output_refresh_rates(native: (u32, u32)) -> Vec<u32> {
+    let host = crate::hwinfo::display_modes();
+    let mut rates: Vec<u32> = host
+        .iter()
+        .filter(|&&(w, h, _)| (w, h) == native)
+        .map(|&(_, _, hz)| hz)
+        .collect();
+    if rates.is_empty() {
+        rates.extend(host.iter().map(|&(_, _, hz)| hz));
+    }
+    rates.push(60);
+    if !rates.iter().any(|&hz| hz >= 120) {
+        rates.push(120);
+    }
+    rates.retain(|&hz| hz > 1);
+    rates.sort_unstable_by(|a, b| b.cmp(a));
+    rates.dedup();
+    rates
+}
+
+/// Report the native resolution selected at startup with the host display's
+/// refresh rates (including 120 Hz and above). Other profiles keep the
+/// console's default 4K display.
 extern "system" fn modes(
     _: This,
     _format: u32,
@@ -232,26 +258,35 @@ extern "system" fn modes(
     let Some(count) = (unsafe { count.as_mut() }) else {
         return E_INVALIDARG;
     };
+    let (width, height) = larp_core::NATIVE_OUTPUT.get().copied().unwrap_or((3840, 2160));
+    let rates = output_refresh_rates((width, height));
+    static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        tracing::info!(width, height, ?rates, "dxgi: display modes reported to the title");
+    }
+    let need = rates.len() as u32;
     if out.is_null() {
-        *count = 1;
+        *count = need;
         return S_OK;
     }
-    if *count < 1 {
+    if *count < need {
+        *count = need;
         return MORE_DATA;
     }
-    *count = 1;
-    let (width, height) = larp_core::NATIVE_OUTPUT.get().copied().unwrap_or((3840, 2160));
-    let mode = Mode {
-        width,
-        height,
-        refresh: [60, 1],
-        format: 0,
-        scanlines: 1, // progressive
-        scaling: 0,
-        flags: 0,
-    };
-    // SAFETY: checked non-null; room for `count` >= 1 modes.
-    unsafe { out.write(mode) };
+    for (i, &hz) in rates.iter().enumerate() {
+        let mode = Mode {
+            width,
+            height,
+            refresh: [hz, 1],
+            format: 0,
+            scanlines: 1, // progressive
+            scaling: 0,
+            flags: 0,
+        };
+        // SAFETY: room for `need` modes; `i < need` and checked non-null.
+        unsafe { out.add(i).write(mode) };
+    }
+    *count = need;
     S_OK
 }
 
@@ -263,3 +298,17 @@ static OUTPUT_FUNCTIONS: Table<32> = {
     f[21] = modes as *const (); // 0xa8
     Table(f)
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_modes_offer_high_refresh_rates_highest_first() {
+        let rates = output_refresh_rates((3840, 2160));
+        assert!(rates.contains(&60), "{rates:?}");
+        assert!(rates.iter().any(|&hz| hz >= 120), "{rates:?}");
+        assert!(rates.windows(2).all(|pair| pair[0] >= pair[1]), "{rates:?}");
+        assert!(rates.iter().all(|&hz| hz > 1), "{rates:?}");
+    }
+}

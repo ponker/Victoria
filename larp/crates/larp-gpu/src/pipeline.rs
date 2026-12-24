@@ -78,6 +78,9 @@ pub(crate) struct Shader {
     translated: OnceLock<Option<Translated>>,
     /// A pixel program's quad mask variant ([`Shader::quad_translated`]).
     quad: OnceLock<Option<Translated>>,
+    /// The same two without root constant buffers for its tables' constants
+    /// ([`Shader::form`]).
+    plain: [OnceLock<Option<Translated>>; 2],
     /// Cached per-program rule & subsystem digest (`larp_shader::emit::rules_for`).
     rules_digest: OnceLock<[u8; 32]>,
     /// Cached per-shader replacement content digest (`crate::shader_replace::entry_identity`).
@@ -143,6 +146,7 @@ fn shader_hashed(stage: &'static str, bytes: &[u8], full: blake3::Hash) -> Arc<S
                     replace_identity: OnceLock::new(),
                     unreplaced: OnceLock::new(),
                     unreplaced_quad: OnceLock::new(),
+                    plain: Default::default(),
                 })
             })
             .clone()
@@ -325,7 +329,7 @@ pub(crate) fn evict_dxil() -> (usize, usize) {
 fn evict_from(shaders: &[Arc<Shader>]) -> (usize, usize) {
     let (mut slots, mut bytes) = (0, 0);
     for shader in shaders {
-        for cell in [&shader.translated, &shader.quad, &shader.unreplaced, &shader.unreplaced_quad] {
+        for cell in [&shader.translated, &shader.quad, &shader.plain[0], &shader.plain[1], &shader.unreplaced, &shader.unreplaced_quad] {
             let Some(Some(t)) = cell.get() else { continue };
             if t.replaced {
                 continue;
@@ -386,6 +390,18 @@ impl Shader {
     /// Cached per-shader replacement identity for warm-manifest scoping.
     pub(crate) fn replace_identity(&self) -> &[u8; 32] {
         self.replace_identity.get_or_init(|| crate::shader_replace::entry_identity(self.stage, &self.hash))
+    }
+
+    /// Its translation, or with `quad` its quad mask variant; with `plain`, one that reads its
+    /// tables' constants through the tables' lists, never through root constant buffers
+    /// (`HostShader::rooted`): for a pipeline whose root signature has no room for them.
+    pub(crate) fn form(&self, quad: bool, plain: bool) -> Option<&Translated> {
+        let t = if quad { self.quad_translated() } else { self.translated() }?;
+        if !plain || t.host.rooted.is_empty() || self.container.is_empty() {
+            return Some(t);
+        }
+        let make = || crate::shader_cache::unrooted(|| translate(&self.container, Some(&self.blake3), quad)).ok();
+        self.plain[usize::from(quad)].get_or_init(make).as_ref()
     }
 
     /// The translation, made on first use; a shader that does not
@@ -627,6 +643,7 @@ impl Shader {
             replace_identity: OnceLock::new(),
             unreplaced: fallback,
             unreplaced_quad: OnceLock::new(),
+                    plain: Default::default(),
         })
     }
 
@@ -772,6 +789,7 @@ pub(crate) fn quad_mask_stage(first: &Shader, fallback: bool) -> Option<Arc<Shad
         replace_identity: OnceLock::new(),
         unreplaced: OnceLock::new(),
         unreplaced_quad: OnceLock::new(),
+                    plain: Default::default(),
     }))
 }
 
@@ -1038,6 +1056,7 @@ mod cullfirst_tests {
             replace_identity: OnceLock::new(),
             unreplaced: OnceLock::new(),
             unreplaced_quad: OnceLock::new(),
+                    plain: Default::default(),
         })
     }
 
@@ -1645,6 +1664,7 @@ mod dxil_eviction_tests {
             lds_meetings: [0; 2],
             constant_reads: Vec::new(),
             slot_views: Vec::new(),
+            rooted: Vec::new(),
         };
         Translated {
             code: Code::take(&mut host),

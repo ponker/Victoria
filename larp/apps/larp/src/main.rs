@@ -390,9 +390,34 @@ fn prepare_relaunch(
     }
 }
 
+/// The explicit shell identity shared with Victoria Launcher's glass shell. The launcher sets the
+/// same AppUserModelID before creating its window; the game sets it here before any runtime window
+/// exists, so Windows groups the game and launcher under one task bar button.
+#[cfg(windows)]
+fn claim_taskbar_identity() {
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SetCurrentProcessExplicitAppUserModelID(app_id: *const u16) -> i32;
+    }
+    let id: Vec<u16> = "Victoria.Launcher.Glass"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: a UTF-16 literal with a terminator, valid for the call.
+    unsafe {
+        SetCurrentProcessExplicitAppUserModelID(id.as_ptr());
+    }
+}
+
+#[cfg(not(windows))]
+fn claim_taskbar_identity() {}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let is_run = matches!(cli.command, Command::Run { .. });
+    if is_run {
+        claim_taskbar_identity();
+    }
     // Wait for any relaunched predecessor before `own_log::keep()` or trace/log
     // startup so the child cannot race on `logs\play.log` or truncate a shared
     // `LARP_ZONE_TRACE` file; if exit is not confirmed, drop `LARP_ZONE_TRACE`.
@@ -438,6 +463,8 @@ fn main() -> Result<()> {
     larp_tracy::thread_name("larp-main");
     larp_tracy::wait_for_profiler();
     larp_core::i18n::initialize(cli.lang.as_deref());
+    // The version the performance HUD's header shows beside the Victoria brand.
+    larp_gpu::overlay::set_version(env!("CARGO_PKG_VERSION"));
     match cli.command {
         Command::Inspect {
             file,

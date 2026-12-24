@@ -720,19 +720,18 @@ fn take_units(free: &mut BTreeMap<u32, u32>, n: u32) -> Option<u32> {
 }
 
 /// Units `[first, first + n)` free again, joined with their neighbours.
-fn give(free: &mut BTreeMap<u32, u32>, mut first: u32, mut n: u32) {
-    if let Some((&a, &len)) = free.range(..first).next_back()
-        && a + len == first
+fn give(free: &mut BTreeMap<u32, u32>, first: u32, mut n: u32) {
+    // Remove the right neighbour once, then extend the left one in place.
+    if let Some(right) = free.remove(&(first + n)) {
+        n += right;
+    }
+    if let Some((&left, width)) = free.range_mut(..first).next_back()
+        && left + *width == first
     {
-        free.remove(&a);
-        first = a;
-        n += len;
+        *width += n;
+    } else {
+        free.insert(first, n);
     }
-    if let Some(&len) = free.get(&(first + n)) {
-        free.remove(&(first + n));
-        n += len;
-    }
-    free.insert(first, n);
 }
 
 static SAID_SLOTS: std::sync::Once = std::sync::Once::new();
@@ -1876,6 +1875,25 @@ mod tests {
     use super::test_support::{ADDRESS, PieceRange, counted_resource};
     use super::*;
     use crate::staging::{PinnedCut, PinnedMade, PinnedStaging};
+
+    #[test]
+    fn run_edges_and_bridges_preserve_free_units() {
+        let mut free = BTreeMap::from([(2, 6), (14, 4)]);
+        assert_eq!(take_units(&mut free, 3), Some(2));
+        assert_eq!(free, BTreeMap::from([(5, 3), (14, 4)]));
+        // The first run is too short: first-fit skips it and takes the next one.
+        assert_eq!(take_units(&mut free, 4), Some(14));
+        assert_eq!(free, BTreeMap::from([(5, 3)]));
+        assert_eq!(take_units(&mut free, 2), Some(5));
+        assert_eq!(free, BTreeMap::from([(7, 1)]));
+        // Give back right-only, then a bridge joining both sides, then left-only.
+        give(&mut free, 14, 4);
+        assert_eq!(free, BTreeMap::from([(7, 1), (14, 4)]));
+        give(&mut free, 8, 6);
+        assert_eq!(free, BTreeMap::from([(7, 11)]));
+        give(&mut free, 2, 5);
+        assert_eq!(free, BTreeMap::from([(2, 16)]));
+    }
 
     fn resource() -> ID3D12Resource {
         counted_resource().0

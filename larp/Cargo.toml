@@ -21,6 +21,7 @@ larp-formats = { path = "crates/larp-formats" }
 larp-pipeline = { path = "crates/larp-pipeline" }
 larp-game = { path = "crates/larp-game" }
 larp-tracy = { path = "crates/larp-tracy" }
+larp-overlay = { path = "crates/larp-overlay" }
 
 # External crates
 anyhow = "1.0.104"
@@ -32,6 +33,7 @@ object = { version = "0.41.0", default-features = false, features = ["read_core"
 windows-sys = "0.61.2"
 windows = "0.62.2"
 blake3 = "1.8.7"
+smallvec = "1.16.6"
 memchr = "2.8.3"
 # x86-64 instruction decoding, for the loader's search of title code (MIT).
 iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "decoder", "instr_info"] }

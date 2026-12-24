@@ -624,8 +624,40 @@ mod tests {
     }
 }
 
+/// Environment variable that tells the runtime to keep the preload's windows hidden.
+pub const PRELOAD_HIDE_ENV: &str = "LARP_PRELOAD_HIDE_WINDOW";
+
+/// What one runtime preload progress line says: `preload        made of total pipelines (percent%)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PreloadProgress {
+    pub made: u64,
+    pub total: u64,
+    pub percent: u32,
+}
+
+/// Reads a runtime preload progress line; other lines give `None`.
+pub fn preload_progress(line: &str) -> Option<PreloadProgress> {
+    let rest = line.trim_start().strip_prefix("preload")?;
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    if words.len() < 4 || words[1] != "of" {
+        return None;
+    }
+    let made: u64 = words[0].parse().ok()?;
+    let total: u64 = words[2].parse().ok()?;
+    let percent = words
+        .iter()
+        .skip(3)
+        .find_map(|w| w.strip_prefix('(').and_then(|w| w.strip_suffix("%)")))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| if total > 0 { (made * 100 / total) as u32 } else { 0 });
+    Some(PreloadProgress { made, total, percent })
+}
+
 /// Starts the common LARP wrapper with separately quoted arguments.
-pub fn larp_play_command(settings: &Settings, repo: &Path, diagnostic: bool) -> Vec<String> {
+fn larp_command(settings: &Settings, repo: &Path, diagnostic: bool, preload: bool) -> Vec<String> {
     let mut args = vec![
         "powershell".into(), "-NoProfile".into(), "-ExecutionPolicy".into(), "Bypass".into(), "-File".into(),
         repo.join("scripts").join("play-larp.ps1").to_string_lossy().into_owned(),
@@ -633,11 +665,55 @@ pub fn larp_play_command(settings: &Settings, repo: &Path, diagnostic: bool) -> 
         "-Data".into(), crate::settings::larp_data_root().to_string_lossy().into_owned(),
     ];
     if settings.series_s { args.push("-SeriesS".into()); }
-    if !settings.precompile { args.push("-SkipPreload".into()); }
-    if settings.skip_intro { args.push("-SkipIntro".into()); }
+    // The launcher runs the preload itself first, so the playable launch never preloads again.
+    if preload { args.push("-PreloadOnly".into()); } else { args.push("-SkipPreload".into()); }
+    if !preload && settings.skip_intro { args.push("-SkipIntro".into()); }
     if settings.use_eight_pipeline_workers { args.extend(["-PipelineWorkers".into(), "8".into()]); }
+    // Launch flags are only for the old switches. Frame rate, frame generation, MFG unlocker and
+    // every other F10 option live in the runtime's own settings.ini/menu_style.ini instead so the
+    // in-game F10 menu can still change them while playing.
     if diagnostic { args.push("-Diagnostic".into()); }
+    // F10 options are written to the runtime's settings.ini/menu_style.ini by Settings::save.
+    // Passing them as -More environment variables would make the in-game F10 menu show them as
+    // fixed by environment and stop the player changing them live, so the launcher leaves F10
+    // editable and only the old command-line flags remain here.
     args
+}
+
+/// The playable game launch: the launcher already warmed pipelines in its own preload job.
+pub fn larp_play_command(settings: &Settings, repo: &Path, diagnostic: bool) -> Vec<String> {
+    larp_command(settings, repo, diagnostic, false)
+}
+
+/// The hidden preload job that warms shaders and pipelines inside the launcher before PLAY.
+pub fn larp_preload_command(settings: &Settings, repo: &Path, diagnostic: bool) -> Vec<String> {
+    larp_command(settings, repo, diagnostic, true)
+}
+
+/// Mip cache size the temporary A/B switch asks for. It is lower than the runtime's default.
+pub const AB_KEPT_MIPS_MB: &str = "256";
+
+/// Environment for the temporary A/B switches. They go to the playable launch (PowerShell
+/// inherits them into the runtime) so in-game settings and F10 stay untouched. All are on by
+/// default; turn one off in Settings and relaunch to compare with F9.
+pub fn runtime_ab_env(settings: &Settings) -> Vec<(String, String)> {
+    let mut env = Vec::new();
+    if settings.ab_alias_share {
+        env.push(("LARP_ALIAS_SHARE".into(), "1".into()));
+    }
+    if settings.ab_pack_copies {
+        env.push(("LARP_PACK_COPIES".into(), "1".into()));
+    }
+    if settings.ab_kept_mips {
+        env.push(("LARP_KEPT_MIPS_MB".into(), AB_KEPT_MIPS_MB.into()));
+    }
+    if settings.ab_driver_cache_trim {
+        env.push(("LARP_DRIVER_CACHE_TRIM".into(), "1".into()));
+    }
+    if settings.ab_record_priority {
+        env.push(("LARP_OPT_RECORD_PRIORITY".into(), "ab".into()));
+    }
+    env
 }
 
 #[cfg(test)]
@@ -655,11 +731,29 @@ mod larp_launcher_tests {
     }
 
     #[test]
-    fn turning_off_preload_passes_the_skip_switch() {
+    fn the_playable_launch_always_skips_the_wrappers_preload() {
         let on = Settings::default();
-        assert!(!larp_play_command(&on, Path::new("Victoria"), false).iter().any(|s| s == "-SkipPreload"));
+        assert!(larp_play_command(&on, Path::new("Victoria"), false).iter().any(|s| s == "-SkipPreload"));
         let off = Settings { precompile: false, ..on };
         assert!(larp_play_command(&off, Path::new("Victoria"), false).iter().any(|s| s == "-SkipPreload"));
+    }
+
+    #[test]
+    fn preload_command_only_runs_the_preload() {
+        let settings = Settings { game_dir: "C:\\game".into(), ..Default::default() };
+        let args = larp_preload_command(&settings, Path::new("Victoria"), false);
+        assert!(args.iter().any(|a| a == "-PreloadOnly"));
+        assert!(!args.iter().any(|a| a == "-SkipPreload"));
+        assert!(!args.iter().any(|a| a == "-SkipIntro"));
+    }
+
+    #[test]
+    fn preload_progress_reads_the_runtime_lines() {
+        let p = preload_progress("preload        12345 of 89000 pipelines (13%)").unwrap();
+        assert_eq!(p, PreloadProgress { made: 12345, total: 89000, percent: 13 });
+        assert!(preload_progress("title          7952987A").is_none());
+        assert!(preload_progress("pipelines: preload done, leaving").is_none());
+        assert!(preload_progress("preloaded").is_none());
     }
 
     #[test]
@@ -670,14 +764,41 @@ mod larp_launcher_tests {
         let args = larp_play_command(&settings, repo, true);
         assert_eq!(args[5], repo.join("scripts").join("play-larp.ps1").to_string_lossy());
         assert_eq!(&args[6..8], &["-Game", game]);
-        assert_eq!(&args[10..], &["-SeriesS", "-SkipIntro", "-Diagnostic"]);
+        assert_eq!(&args[10..], &["-SeriesS", "-SkipPreload", "-SkipIntro", "-Diagnostic"]);
         assert!(!args.iter().any(|arg| arg.contains("leonida")));
+    }
+
+    #[test]
+    fn runtime_ab_switches_are_all_on_by_default() {
+        let env = runtime_ab_env(&Settings::default());
+        let expected = vec![
+            ("LARP_ALIAS_SHARE".to_string(), "1".to_string()),
+            ("LARP_PACK_COPIES".to_string(), "1".to_string()),
+            ("LARP_KEPT_MIPS_MB".to_string(), AB_KEPT_MIPS_MB.to_string()),
+            ("LARP_DRIVER_CACHE_TRIM".to_string(), "1".to_string()),
+            ("LARP_OPT_RECORD_PRIORITY".to_string(), "ab".to_string()),
+        ];
+        assert_eq!(env, expected);
+    }
+
+    #[test]
+    fn turning_an_ab_switch_off_drops_only_its_variable() {
+        let settings = Settings {
+            ab_alias_share: false,
+            ab_kept_mips: false,
+            ab_record_priority: false,
+            ..Default::default()
+        };
+        let env = runtime_ab_env(&settings);
+        assert_eq!(env.len(), 2);
+        assert!(env.iter().any(|(k, v)| k == "LARP_PACK_COPIES" && v == "1"));
+        assert!(env.iter().any(|(k, v)| k == "LARP_DRIVER_CACHE_TRIM" && v == "1"));
     }
 
     #[test]
     fn startup_preferences_can_keep_the_intro_and_limit_workers() {
         let settings = Settings { skip_intro: false, use_eight_pipeline_workers: true, ..Default::default() };
         let args = larp_play_command(&settings, Path::new("Victoria"), false);
-        assert_eq!(&args[10..], &["-PipelineWorkers", "8"]);
+        assert_eq!(&args[10..], &["-SkipPreload", "-PipelineWorkers", "8"]);
     }
 }

@@ -84,9 +84,10 @@
 //! the frame dump's ops file, and the diagnostics report counts them.
 
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_BARRIER_GROUP, D3D12_BARRIER_GROUP_0, D3D12_BARRIER_TYPE_GLOBAL, D3D12_BARRIER_TYPE_TEXTURE,
-    D3D12_GLOBAL_BARRIER, D3D12_RENDER_TARGET_VIEW_DESC, D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION,
-    D3D12_TEXTURE_BARRIER, ID3D12DescriptorHeap, ID3D12GraphicsCommandList, ID3D12GraphicsCommandList7, ID3D12Resource,
+    D3D12_BARRIER_GROUP, D3D12_BARRIER_GROUP_0, D3D12_BARRIER_TYPE_BUFFER, D3D12_BARRIER_TYPE_GLOBAL,
+    D3D12_BARRIER_TYPE_TEXTURE, D3D12_BUFFER_BARRIER, D3D12_GLOBAL_BARRIER, D3D12_RENDER_TARGET_VIEW_DESC,
+    D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION, D3D12_TEXTURE_BARRIER, ID3D12DescriptorHeap,
+    ID3D12GraphicsCommandList, ID3D12GraphicsCommandList7, ID3D12Resource,
 };
 use windows::core::Interface;
 
@@ -95,11 +96,20 @@ use crate::host::HostList;
 // D3D12_BARRIER_SYNC bits.
 pub(crate) const SYNC_NONE: u32 = 0;
 pub(crate) const SYNC_ALL: u32 = 0x1;
+const SYNC_DRAW: u32 = 0x2;
+const SYNC_INDEX_INPUT: u32 = 0x4;
+const SYNC_VERTEX_SHADING: u32 = 0x8;
+const SYNC_PIXEL_SHADING: u32 = 0x10;
 const SYNC_DEPTH_STENCIL: u32 = 0x20;
 const SYNC_COMPUTE_SHADING: u32 = 0x80;
+const SYNC_RAYTRACING: u32 = 0x100;
 pub(crate) const SYNC_COPY: u32 = 0x200;
+const SYNC_RESOLVE: u32 = 0x400;
 pub(crate) const SYNC_EXECUTE_INDIRECT: u32 = 0x800;
 pub(crate) const SYNC_ALL_SHADING: u32 = 0x1000;
+const SYNC_NON_PIXEL_SHADING: u32 = 0x2000;
+const SYNC_RTAS_POSTBUILD: u32 = 0x4000;
+const SYNC_CLEAR_UAV: u32 = 0x8000;
 const SYNC_BUILD_RTAS: u32 = 0x80_0000;
 const SYNC_COPY_RTAS: u32 = 0x100_0000;
 // D3D12_BARRIER_ACCESS bits.
@@ -115,6 +125,7 @@ const ACCESS_RTAS_WRITE: u32 = 0x8000;
 const ACCESS_RESOLVE_DEST: u32 = 0x1000;
 const ACCESS_RESOLVE_SOURCE: u32 = 0x2000;
 const ACCESS_NO_ACCESS: u32 = 0x8000_0000;
+const ACCESS_CONSTANT_BUFFER: u32 = 0x2;
 
 // Buffer reads in the title mapping: vertex, constant, index, shader,
 // indirect, copy and resolve source. Texture-only bits are not evidence
@@ -645,12 +656,18 @@ pub(crate) fn read_first(texture: &ID3D12Resource, last: u32, depth: bool) -> Op
 
 /// One `Barrier` call of the texture barriers `barriers` into `list`, a
 /// list of the layer's own (nothing for none).
+pub(crate) fn record_textures_v7(list7: &ID3D12GraphicsCommandList7, barriers: &[Texture]) {
+    if !barriers.is_empty() {
+        record(list7, &[], barriers);
+    }
+}
+
 pub(crate) fn record_textures(list: &ID3D12GraphicsCommandList, barriers: &[Texture]) {
     if barriers.is_empty() {
         return;
     }
     match list.cast::<ID3D12GraphicsCommandList7>() {
-        Ok(list7) => record(&list7, &[], barriers),
+        Ok(list7) => record_textures_v7(&list7, barriers),
         Err(e) => crate::host::fail(format_args!("a host list is no ID3D12GraphicsCommandList7 ({e})")),
     }
 }
@@ -695,6 +712,113 @@ pub(crate) struct Global {
 /// What a group of an unknown type or an entry with a value outside the
 /// title's mappings becomes: everything before, everything after.
 pub(crate) const FULL: Global = Global { sync: [SYNC_ALL, SYNC_ALL], access: [ACCESS_COMMON, ACCESS_COMMON] };
+
+/// A buffer barrier on one host buffer, laid out as `D3D12_BUFFER_BARRIER`.
+/// D3D12 Enhanced Barriers specify whole-buffer barriers via `offset = 0`,
+/// `size = u64::MAX`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct BufferBarrier {
+    pub(crate) sync_before: u32,
+    pub(crate) sync_after: u32,
+    pub(crate) access_before: u32,
+    pub(crate) access_after: u32,
+    resource: *mut core::ffi::c_void,
+    offset: u64,
+    size: u64,
+}
+
+/// The sync bits a compute list may name
+/// (`D3D12_BARRIER_SYNC` values from the D3D12 headers).
+const COMPUTE_STAGES: u32 = SYNC_ALL
+    | SYNC_COMPUTE_SHADING
+    | SYNC_RAYTRACING
+    | SYNC_COPY
+    | SYNC_EXECUTE_INDIRECT
+    | SYNC_RTAS_POSTBUILD
+    | SYNC_CLEAR_UAV
+    | SYNC_BUILD_RTAS
+    | SYNC_COPY_RTAS
+    | 0x8000_0000; // SYNC_SPLIT
+/// Graphics-only stages, replaced by compute shading on a compute list.
+const GRAPHICS_STAGES: u32 = SYNC_DRAW | SYNC_VERTEX_SHADING | SYNC_PIXEL_SHADING | SYNC_DEPTH_STENCIL | SYNC_RENDER_TARGET;
+
+/// The sync bits of `stages` a hardware compute list may name: graphics
+/// stages become compute shading, and nothing legal left becomes ALL (except
+/// index-input or resolve alone with no access, which becomes NONE).
+fn compute_sync(stages: u32, accesses: u32) -> u32 {
+    if stages == SYNC_NONE {
+        return SYNC_NONE;
+    }
+    if stages & SYNC_ALL != 0 {
+        return SYNC_ALL;
+    }
+    let shading = if stages & SYNC_ALL_SHADING != 0 {
+        SYNC_COMPUTE_SHADING | SYNC_RAYTRACING
+    } else if stages & SYNC_NON_PIXEL_SHADING != 0 {
+        SYNC_COMPUTE_SHADING
+    } else {
+        0
+    };
+    let legal = stages & COMPUTE_STAGES | shading;
+    if legal != 0 {
+        legal
+    } else if stages & GRAPHICS_STAGES != 0 {
+        SYNC_COMPUTE_SHADING
+    } else if accesses == ACCESS_NO_ACCESS && stages & (SYNC_INDEX_INPUT | SYNC_RESOLVE) != 0 {
+        SYNC_NONE
+    } else {
+        SYNC_ALL
+    }
+}
+
+/// The access bits of `accesses` a compute list may name for a buffer: no
+/// access with sync NONE or NO_ACCESS, otherwise only buffer-legal accesses
+/// (COMMON or nothing legal left becomes COMMON).
+fn compute_access(stages: u32, accesses: u32) -> u32 {
+    const BUFFER: u32 = ACCESS_UNORDERED_ACCESS
+        | ACCESS_SHADER_RESOURCE
+        | ACCESS_COPY_DEST
+        | ACCESS_COPY_SOURCE
+        | ACCESS_CONSTANT_BUFFER
+        | ACCESS_INDIRECT_ARGUMENT
+        | ACCESS_RTAS_READ
+        | ACCESS_RTAS_WRITE;
+    if stages == SYNC_NONE || accesses == ACCESS_NO_ACCESS { ACCESS_NO_ACCESS } else { accesses & BUFFER }
+}
+
+impl BufferBarrier {
+    /// Whole-buffer enhanced barrier on `resource` with `[before, after]` syncs
+    /// and accesses, sanitized for hardware compute command lists when `compute`.
+    pub(crate) fn whole(
+        resource: &ID3D12Resource,
+        stages: [u32; 2],
+        accesses: [u32; 2],
+        compute: bool,
+    ) -> Self {
+        let (stages, accesses) = if compute {
+            let before = compute_sync(stages[0], accesses[0]);
+            let after = compute_sync(stages[1], accesses[1]);
+            (
+                [before, after],
+                [compute_access(before, accesses[0]), compute_access(after, accesses[1])],
+            )
+        } else {
+            (stages, accesses)
+        };
+        Self {
+            sync_before: stages[0],
+            sync_after: stages[1],
+            access_before: accesses[0],
+            access_after: accesses[1],
+            resource: resource.as_raw(),
+            offset: 0,
+            size: u64::MAX,
+        }
+    }
+}
+
+const _: () = assert!(size_of::<BufferBarrier>() == size_of::<D3D12_BUFFER_BARRIER>());
 
 impl Global {
     /// DirectX-Specs, Enhanced Barriers, "Single-Queue Simultaneous Access":
@@ -1585,6 +1709,207 @@ pub(crate) fn wait(list: &HostList, wait: Wait) {
     record(&list.list7, &[wait.global()], &[]);
 }
 
+/// Stack-inline capacity for scoped copy buffer barriers (covers typical 1–8
+/// buffer copies with zero heap allocations; spills cleanly to `Vec` when larger).
+const INLINE_SCOPED_BARRIERS: usize = 8;
+
+#[inline]
+fn merge_barrier_masks(
+    prev_s: &mut [u32; 2],
+    prev_a: &mut [u32; 2],
+    stages: [u32; 2],
+    accesses: [u32; 2],
+) {
+    prev_s[0] = if prev_s[0] == SYNC_ALL || stages[0] == SYNC_ALL { SYNC_ALL } else { prev_s[0] | stages[0] };
+    prev_s[1] = if prev_s[1] == SYNC_ALL || stages[1] == SYNC_ALL { SYNC_ALL } else { prev_s[1] | stages[1] };
+    prev_a[0] = if prev_a[0] == ACCESS_COMMON || accesses[0] == ACCESS_COMMON {
+        ACCESS_COMMON
+    } else {
+        prev_a[0] | accesses[0]
+    };
+    prev_a[1] = if prev_a[1] == ACCESS_COMMON || accesses[1] == ACCESS_COMMON {
+        ACCESS_COMMON
+    } else {
+        prev_a[1] | accesses[1]
+    };
+}
+
+/// Deduplicates `(resource, stages, accesses)` entries into `out` in-place while
+/// merging masks for duplicate raw pointers, then sanitizes each entry for
+/// `compute`. Returns the deduped count.
+fn dedup_and_sanitize_inline<'a>(
+    entries: &[(&'a ID3D12Resource, [u32; 2], [u32; 2])],
+    out: &mut [(&'a ID3D12Resource, [u32; 2], [u32; 2])],
+    compute: bool,
+) -> usize {
+    let mut len = 0usize;
+    for &(res, stages, accesses) in entries {
+        let raw = res.as_raw();
+        if let Some(existing) = out[..len].iter_mut().find(|e| e.0.as_raw() == raw) {
+            merge_barrier_masks(&mut existing.1, &mut existing.2, stages, accesses);
+        } else {
+            out[len] = (res, stages, accesses);
+            len += 1;
+        }
+    }
+    for entry in &mut out[..len] {
+        let b = BufferBarrier::whole(entry.0, entry.1, entry.2, compute);
+        entry.1 = [b.sync_before, b.sync_after];
+        entry.2 = [b.access_before, b.access_after];
+    }
+    len
+}
+
+/// Emits scoped whole-buffer enhanced barriers (`D3D12_BARRIER_TYPE_BUFFER`)
+/// for one or more exact host buffers, avoiding a GPU-wide global barrier
+/// stall across unrelated render targets and textures. Deduplicates identical
+/// `ID3D12Resource` pointers with zero heap allocations for `<= 8` buffers.
+fn emit_scoped_buffers(
+    list: &HostList,
+    kind: Wait,
+    entries: &[(&ID3D12Resource, [u32; 2], [u32; 2])],
+) {
+    if entries.is_empty() {
+        return;
+    }
+    flush(list);
+    let compute = list.compute_list;
+    list.noted_barrier();
+    #[cfg(feature = "diagnostics")]
+    {
+        let name = kind.name();
+        list.note_op(|| format!("wait (ours, {name}): scoped buffer barrier ({} buffers)", entries.len()));
+        recorded(list, kind.site());
+        crate::passes::by(kind.site());
+    }
+    #[cfg(not(feature = "diagnostics"))]
+    let _ = kind;
+
+    if entries.len() <= INLINE_SCOPED_BARRIERS {
+        let mut sanitized = [entries[0]; INLINE_SCOPED_BARRIERS];
+        let dedup_len = dedup_and_sanitize_inline(entries, &mut sanitized, compute);
+        let slice = &sanitized[..dedup_len];
+        let first = BufferBarrier::whole(slice[0].0, slice[0].1, slice[0].2, compute);
+        let mut raw_barriers = [first; INLINE_SCOPED_BARRIERS];
+        for (dst, &(res, stages, accesses)) in raw_barriers[1..dedup_len].iter_mut().zip(&slice[1..]) {
+            *dst = BufferBarrier::whole(res, stages, accesses, compute);
+        }
+        record_all(&list.list7, &[], &raw_barriers[..dedup_len], &[]);
+        return;
+    }
+
+    // Spillover path for unusually wide (>8 buffer) copy barrier batches.
+    let mut sanitized: Vec<(&ID3D12Resource, [u32; 2], [u32; 2])> = Vec::with_capacity(entries.len());
+    for &(res, stages, accesses) in entries {
+        let raw = res.as_raw();
+        if let Some(existing) = sanitized.iter_mut().find(|e| e.0.as_raw() == raw) {
+            merge_barrier_masks(&mut existing.1, &mut existing.2, stages, accesses);
+        } else {
+            sanitized.push((res, stages, accesses));
+        }
+    }
+    for entry in &mut sanitized {
+        let b = BufferBarrier::whole(entry.0, entry.1, entry.2, compute);
+        entry.1 = [b.sync_before, b.sync_after];
+        entry.2 = [b.access_before, b.access_after];
+    }
+    let raw_barriers: Vec<BufferBarrier> = sanitized
+        .iter()
+        .map(|&(res, stages, accesses)| BufferBarrier::whole(res, stages, accesses, compute))
+        .collect();
+    record_all(&list.list7, &[], &raw_barriers, &[]);
+}
+
+/// A copy-side wait, narrowed to scoped buffer barriers for the exact host
+/// buffers when `LARP_OPT_BARRIER_DIET` is enabled. Other fields keep the
+/// conservative global wait.
+#[inline]
+pub(crate) fn copy_wait(list: &HostList, kind: Wait, buffers: &[&ID3D12Resource]) {
+    if buffers.is_empty() || !crate::perf_flags::opt_barrier_diet() {
+        wait(list, kind);
+        return;
+    }
+    let (stages, accesses) = match kind {
+        Wait::CopyBefore => ([SYNC_ALL, SYNC_COPY], [ACCESS_COMMON, ACCESS_COMMON]),
+        Wait::CopyAfter => ([SYNC_COPY, SYNC_ALL], [ACCESS_COPY_DEST, ACCESS_COMMON]),
+        Wait::CopyBetween => ([SYNC_COPY, SYNC_COPY], [ACCESS_COPY_SOURCE, ACCESS_COPY_DEST]),
+        _ => {
+            wait(list, kind);
+            return;
+        }
+    };
+    let first = buffers[0];
+    let mut entries = [(first, stages, accesses); INLINE_SCOPED_BARRIERS];
+    for (dst, &res) in entries.iter_mut().zip(buffers) {
+        dst.0 = res;
+    }
+    if buffers.len() <= INLINE_SCOPED_BARRIERS {
+        emit_scoped_buffers(list, kind, &entries[..buffers.len()]);
+        return;
+    }
+    let entries: Vec<_> = buffers.iter().map(|&res| (res, stages, accesses)).collect();
+    emit_scoped_buffers(list, kind, &entries);
+}
+
+/// Scoped enhanced buffer barrier before a card-side copy touching `buffers`.
+pub(crate) fn copy_buffers_before(list: &HostList, buffers: &[&ID3D12Resource]) {
+    copy_wait(list, Wait::CopyBefore, buffers);
+}
+
+/// Scoped enhanced buffer barrier between two card-side copies on the same `buffer`.
+pub(crate) fn copy_buffer_between(list: &HostList, buffer: &ID3D12Resource) {
+    copy_wait(list, Wait::CopyBetween, &[buffer]);
+}
+
+/// Scoped enhanced buffer barrier after a card-side copy: synchronizes
+/// `dst_buffers` (`COPY_DEST -> ALL/COMMON`, ensuring shader SRV/UAV/indirect
+/// reads see the copy) and `src_buffers` (`COPY_SOURCE -> ALL/COMMON`).
+pub(crate) fn copy_buffers_after(
+    list: &HostList,
+    dst_buffers: &[&ID3D12Resource],
+    src_buffers: &[&ID3D12Resource],
+) {
+    let total = dst_buffers.len() + src_buffers.len();
+    if total == 0 {
+        return;
+    }
+    if !crate::perf_flags::opt_barrier_diet() {
+        wait(list, Wait::CopyAfter);
+        return;
+    }
+    if dst_buffers.is_empty() {
+        copy_wait(list, Wait::CopyAfter, src_buffers);
+        return;
+    }
+    if src_buffers.is_empty() {
+        copy_wait(list, Wait::CopyAfter, dst_buffers);
+        return;
+    }
+    if total <= INLINE_SCOPED_BARRIERS {
+        let first = dst_buffers[0];
+        let mut entries = [(first, [SYNC_COPY, SYNC_ALL], [0u32, ACCESS_COMMON]); INLINE_SCOPED_BARRIERS];
+        let mut idx = 0usize;
+        for &dst in dst_buffers {
+            entries[idx] = (dst, [SYNC_COPY, SYNC_ALL], [ACCESS_COPY_DEST, ACCESS_COMMON]);
+            idx += 1;
+        }
+        for &src in src_buffers {
+            entries[idx] = (src, [SYNC_COPY, SYNC_ALL], [ACCESS_COPY_SOURCE, ACCESS_COMMON]);
+            idx += 1;
+        }
+        emit_scoped_buffers(list, Wait::CopyAfter, &entries[..total]);
+        return;
+    }
+    let mut entries = Vec::with_capacity(total);
+    for &dst in dst_buffers {
+        entries.push((dst, [SYNC_COPY, SYNC_ALL], [ACCESS_COPY_DEST, ACCESS_COMMON]));
+    }
+    for &src in src_buffers {
+        entries.push((src, [SYNC_COPY, SYNC_ALL], [ACCESS_COPY_SOURCE, ACCESS_COMMON]));
+    }
+    emit_scoped_buffers(list, Wait::CopyAfter, &entries);
+}
+
 /// The title's compute program that sums the auto-exposure histograms: 15 groups adding
 /// with atomics into two 1024-byte buffers (256 bins each).
 pub(crate) const EXPOSURE_SUMS: &str = "214cae4f6e1ef745";
@@ -1688,16 +2013,30 @@ pub(crate) fn exposure_wait(list: &HostList, hash: &str) {
     record(&list.list7, &[EXPOSURE_WAIT], &[]);
 }
 
-/// One `Barrier` call of the global barriers `globals` and the texture
-/// barriers `textures`, a group of each kind there is. No call for none.
-fn record(list7: &ID3D12GraphicsCommandList7, globals: &[Global], textures: &[Texture]) {
-    let mut groups = [D3D12_BARRIER_GROUP::default(), D3D12_BARRIER_GROUP::default()];
+/// One `Barrier` call of the global barriers `globals`, buffer barriers
+/// `buffers` and texture barriers `textures`, a group of each kind there is.
+/// No call for none.
+fn record_all(
+    list7: &ID3D12GraphicsCommandList7,
+    globals: &[Global],
+    buffers: &[BufferBarrier],
+    textures: &[Texture],
+) {
+    let mut groups = [D3D12_BARRIER_GROUP::default(), D3D12_BARRIER_GROUP::default(), D3D12_BARRIER_GROUP::default()];
     let mut count = 0;
     if !globals.is_empty() {
         groups[count] = D3D12_BARRIER_GROUP {
             Type: D3D12_BARRIER_TYPE_GLOBAL,
             NumBarriers: globals.len() as u32,
             Anonymous: D3D12_BARRIER_GROUP_0 { pGlobalBarriers: globals.as_ptr().cast() },
+        };
+        count += 1;
+    }
+    if !buffers.is_empty() {
+        groups[count] = D3D12_BARRIER_GROUP {
+            Type: D3D12_BARRIER_TYPE_BUFFER,
+            NumBarriers: buffers.len() as u32,
+            Anonymous: D3D12_BARRIER_GROUP_0 { pBufferBarriers: buffers.as_ptr().cast() },
         };
         count += 1;
     }
@@ -1712,10 +2051,15 @@ fn record(list7: &ID3D12GraphicsCommandList7, globals: &[Global], textures: &[Te
     if count == 0 {
         return;
     }
-    // SAFETY: an open list; `Global` has `D3D12_GLOBAL_BARRIER`'s layout
-    // and `Texture` `D3D12_TEXTURE_BARRIER`'s, the barriers outlive the
-    // call, and the textures they borrow are held by the caller.
+    // SAFETY: an open list; `Global` has `D3D12_GLOBAL_BARRIER`'s layout,
+    // `BufferBarrier` `D3D12_BUFFER_BARRIER`'s and `Texture`
+    // `D3D12_TEXTURE_BARRIER`'s, the barriers outlive the call, and the
+    // resources they borrow are held by the caller.
     unsafe { list7.Barrier(&groups[..count]) };
+}
+
+fn record(list7: &ID3D12GraphicsCommandList7, globals: &[Global], textures: &[Texture]) {
+    record_all(list7, globals, &[], textures);
 }
 
 /// Whether the host command list ends [`title_groups`] immediately after a
@@ -2108,8 +2452,15 @@ fn chain_end(textures: &[Texture], i: usize) -> Option<usize> {
 /// is, so its discard has made the texture's metadata valid before copies
 /// that each write a part of it ([`zero_boxes`]). The first waits for
 /// everything: what used the memory last may be any member of the pool.
-fn copied_batch(textures: &[Texture], copied: &[usize]) -> (Vec<Texture>, Vec<Texture>) {
-    let (mut there, mut back) = (Vec::<Texture>::new(), Vec::new());
+/// The before-copy vector is cleared and the restore vector is appended to, so
+/// the caller can reuse its per-thread scratch buffers.
+fn copied_batch(
+    textures: &[Texture],
+    copied: &[usize],
+    there: &mut Vec<Texture>,
+    back: &mut Vec<Texture>,
+) {
+    there.clear();
     for &i in copied {
         let Some(last) = chain_end(textures, i) else { continue };
         let t = textures[last];
@@ -2131,7 +2482,6 @@ fn copied_batch(textures: &[Texture], copied: &[usize]) -> (Vec<Texture>, Vec<Te
             ..t
         });
     }
-    (there, back)
 }
 
 /// A picked entry that waits for nothing (the title waits for the memory's
@@ -2204,10 +2554,9 @@ fn zero_textures(list: &HostList, read: &mut Read) {
         let desc = unsafe { texture.GetDesc() };
         Some(clear_view_ranges(&desc, t.sub))
     }));
-    // The batches live in this thread's scratch across calls: no call
-    // allocates for its clears, the largest a call has needed is kept
-    // ([`BatchScratch`]). A call that copies zeros makes those two batches
-    // anew ([`copied_batch`]).
+    // The batches live in this thread's scratch across calls. After the
+    // largest call has warmed it, clears and copied-zero barriers reuse
+    // their capacity.
     SCRATCH.with(|scratch| {
         let mut scratch = scratch.borrow_mut();
         let scratch = scratch.get_or_insert_with(BatchScratch::new);
@@ -2233,15 +2582,14 @@ fn zero_textures(list: &HostList, read: &mut Read) {
         if !read.copied.is_empty()
             && let Some(zeros) = zero_texels()
         {
-            let (there, back) = copied_batch(&read.textures, &read.copied);
-            if !there.is_empty() {
-                record(&list.list7, &[], &there);
-                for t in &there {
+            copied_batch(&read.textures, &read.copied, &mut scratch.first, &mut scratch.then);
+            if !scratch.first.is_empty() {
+                record(&list.list7, &[], &scratch.first);
+                for t in &scratch.first {
                     // SAFETY: as above.
                     let Some(texture) = (unsafe { ID3D12Resource::from_raw_borrowed(&t.resource) }) else { continue };
                     copy_zeros(&list.list7, texture, t.sub, zeros);
                 }
-                scratch.then.extend(back);
             }
         }
         if !scratch.then.is_empty() {
@@ -2261,9 +2609,9 @@ fn zero_textures(list: &HostList, read: &mut Read) {
     });
 }
 
-// This thread's scratch for [`zeroed_batch`], kept across calls and grown
-// to the largest a call has needed: the batches are cleared and reused, so
-// a call on the recording thread's barrier path allocates nothing.
+// This thread's scratch for zeroed and copied barrier batches, kept across
+// calls and grown to the largest call; after warm-up, the recording path
+// reuses those capacities.
 thread_local! {
     static SCRATCH: std::cell::RefCell<Option<BatchScratch>> = const { std::cell::RefCell::new(None) };
 }
@@ -4756,7 +5104,8 @@ mod tests {
             [LAYOUT_UNDEFINED, LAYOUT_RENDER_TARGET],
         ]);
         assert_eq!(then.iter().map(|t| t.resource as usize).collect::<Vec<_>>(), [0x2000]);
-        let (there, back) = copied_batch(&textures, &[0, 2]);
+        let (mut there, mut back) = (Vec::new(), Vec::new());
+        copied_batch(&textures, &[0, 2], &mut there, &mut back);
         assert_eq!(there.iter().map(|t| t.resource as usize).collect::<Vec<_>>(), [0x2000]);
         assert_eq!(back.len(), 1);
     }
@@ -4773,7 +5122,8 @@ mod tests {
             ranged(0x2000, WHOLE, LAYOUT_UNORDERED_ACCESS, LAYOUT_GENERIC_READ, 0),
             tex(0x1000, 0, LAYOUT_UNDEFINED, LAYOUT_GENERIC_READ, 1),
         ];
-        let (there, back) = copied_batch(&textures, &[0, 2, 4]);
+        let (mut there, mut back) = (Vec::new(), Vec::new());
+        copied_batch(&textures, &[0, 2, 4], &mut there, &mut back);
         assert_eq!((there.len(), back.len()), (1, 1));
         let (there, back) = (there[0], back[0]);
         assert_eq!((there.resource as usize, back.resource as usize), (0x1000, 0x1000));
@@ -4783,6 +5133,42 @@ mod tests {
         assert_eq!((there.flags, back.flags), (0, 0), "the zeros are not discarded");
     }
 
+    /// The copied barriers use the per-thread buffers already warmed by the
+    /// zeroed batch: the before-copy vector is cleared, while restore barriers
+    /// append after the zeroed entries already in the second batch.
+    #[test]
+    fn copied_batches_reuse_scratch_after_warmup() {
+        let textures = [
+            tex(0x1000, 0, LAYOUT_UNDEFINED, LAYOUT_UNORDERED_ACCESS, 1),
+            tex(0x2000, 0, LAYOUT_UNDEFINED, LAYOUT_UNORDERED_ACCESS, 1),
+        ];
+        let restore = tex(0x3000, 0, LAYOUT_UNDEFINED, LAYOUT_SHADER_RESOURCE, 0);
+        let mut scratch = BatchScratch::new();
+
+        scratch.split(textures.len(), 1);
+        scratch.then.push(restore);
+        scratch.first.push(restore);
+        copied_batch(&textures, &[0, 1], &mut scratch.first, &mut scratch.then);
+        assert_eq!(scratch.first.len(), 2);
+        assert_ne!(scratch.first[0].resource as usize, 0x3000);
+        assert_eq!(scratch.then.len(), 3);
+        assert_eq!(scratch.then[0].resource as usize, 0x3000);
+        let first_ptr = scratch.first.as_ptr();
+        let then_ptr = scratch.then.as_ptr();
+        let first_capacity = scratch.first.capacity();
+        let then_capacity = scratch.then.capacity();
+
+        scratch.split(textures.len(), 1);
+        scratch.then.push(restore);
+        scratch.first.push(restore);
+        copied_batch(&textures, &[0, 1], &mut scratch.first, &mut scratch.then);
+        assert_eq!(scratch.then.len(), 3);
+        assert_eq!(scratch.then[0].resource as usize, 0x3000);
+        assert_eq!(scratch.first.as_ptr(), first_ptr);
+        assert_eq!(scratch.then.as_ptr(), then_ptr);
+        assert_eq!(scratch.first.capacity(), first_capacity);
+        assert_eq!(scratch.then.capacity(), then_capacity);
+    }
     /// Zeros wait for the memory's last use where the title's entry waits
     /// for nothing; a wait the title states stays as it is.
     #[test]

@@ -49,6 +49,8 @@ fn forward_lines(mut reader: impl BufRead, tx: Sender<String>) {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Game,
+    /// The hidden shader and pipeline preload the launcher runs before PLAY.
+    Preload,
     Tool,
     Update,
 }
@@ -68,6 +70,16 @@ pub struct Job {
 
 impl Job {
     pub fn spawn(label: String, kind: Kind, command: &[String], cwd: &Path) -> Result<Self, String> {
+        Self::spawn_with_env(label, kind, command, cwd, &[])
+    }
+
+    pub fn spawn_with_env(
+        label: String,
+        kind: Kind,
+        command: &[String],
+        cwd: &Path,
+        envs: &[(String, String)],
+    ) -> Result<Self, String> {
         let Some((program, args)) = command.split_first() else {
             return Err("empty command".into());
         };
@@ -77,6 +89,9 @@ impl Job {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        for (name, value) in envs {
+            cmd.env(name, value);
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -87,7 +102,7 @@ impl Job {
         // shortcut: the child is put in the job just after it starts, not suspended; PowerShell takes far longer
         // than that before it starts the game, so the game is always inside.
         #[cfg(windows)]
-        let tree = (kind == Kind::Game).then(|| tree::Tree::hold(&child)).flatten();
+        let tree = matches!(kind, Kind::Game | Kind::Preload).then(|| tree::Tree::hold(&child)).flatten();
         let (tx, rx) = channel();
         if let Some(out) = child.stdout.take() {
             let tx = tx.clone();

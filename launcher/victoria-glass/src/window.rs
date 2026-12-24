@@ -4,7 +4,7 @@
 //!
 //! Our launcher draws its own: no title bar, thin lines in the corner to minimise and close, and a
 //! margin along the edges that resizes it. That needs winit's handle, which rust-glass does not
-//! expose — so we build against the copy in `launcher/rust-glass`, patched for `Context::window`.
+//! expose â€” so we build against the copy in `launcher/rust-glass`, patched for `Context::window`.
 //! Everything here takes the handle from the context on the frame that asks for it; nothing is kept
 //! between frames beyond the parts of the frame being dragged.
 
@@ -16,6 +16,28 @@ pub const EDGE: f32 = 6.0;
 /// The corner Windows would give away to a resize; kept narrow, so the launcher's rounded corner
 /// stays clickable.
 const CORNER: f32 = 12.0;
+
+/// The shell identity shared by the launcher and the game it opens, so Windows puts both windows
+/// under one task bar button instead of two.
+pub const TASKBAR_APP_ID: &str = "Victoria.Launcher.Glass";
+
+/// Gives this process the shared explicit shell identity. Must run before the launcher's first
+/// window is created. The game runtime sets the same identity at startup.
+#[cfg(windows)]
+pub fn claim_taskbar_identity() {
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SetCurrentProcessExplicitAppUserModelID(app_id: *const u16) -> i32;
+    }
+    let id: Vec<u16> = TASKBAR_APP_ID.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: a UTF-16 literal with a terminator, valid for the call.
+    unsafe {
+        SetCurrentProcessExplicitAppUserModelID(id.as_ptr());
+    }
+}
+
+#[cfg(not(windows))]
+pub fn claim_taskbar_identity() {}
 
 /// Removes the frame Windows would draw. Runs before the first frame, so none is ever shown.
 pub fn claim(window: &Window) {

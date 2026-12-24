@@ -35,6 +35,13 @@ macro_rules! eprintln {
     };
 }
 
+/// `LARP_PRELOAD_HIDE_WINDOW=1`: keep every top-level window hidden during a
+/// preload run, so the launcher can show the progress without a game window.
+pub fn preload_hidden() -> bool {
+    static HIDDEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HIDDEN.get_or_init(|| larp_core::switch::on("LARP_PRELOAD_HIDE_WINDOW"))
+}
+
 mod submitzones;
 mod ahead;
 pub mod framewaits;
@@ -145,6 +152,7 @@ pub mod root;
 pub mod rootsize;
 pub mod rr;
 mod rt;
+mod rt_superbatch;
 mod sampler;
 mod sessionwatch;
 pub mod shader_cache;

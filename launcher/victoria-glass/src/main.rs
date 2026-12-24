@@ -11,13 +11,16 @@ mod assets;
 mod cards;
 mod catalog;
 mod commands;
+mod fx;
 mod game;
 mod i18n;
 mod install;
+mod intro;
 mod mods;
 mod pages;
 mod runner;
 mod saves;
+mod scene;
 mod settings;
 mod shell;
 mod sunset;
@@ -47,6 +50,9 @@ fn repo_root() -> PathBuf {
 fn main() -> Result<(), String> {
     use rust_glass::prelude::*;
 
+    // Before any window exists: share the Victoria shell identity with the game runtime, so the
+    // task bar shows one grouped button instead of separate launcher and game buttons.
+    window::claim_taskbar_identity();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     // A launcher that dies instantly should say why, not vanish.
     std::panic::set_hook(Box::new(|info| log::error!("panic: {info}")));
@@ -59,6 +65,7 @@ fn main() -> Result<(), String> {
         let dest = std::env::var_os("VICTORIA_INSTALL_DEST").map(PathBuf::from);
         return check_installs(&repo, &list, dest.as_deref());
     }
+
     let options = Options {
         title: "Victoria".into(),
         size: (1360.0, 860.0),
@@ -180,7 +187,16 @@ fn check_installs(repo: &std::path::Path, list: &str, dest: Option<&std::path::P
         let entry = catalog.entries.iter().find(|e| e.slug == slug).cloned().ok_or("not listed")?;
         let say = |line: &str, _done: bool| println!("  {line}");
         let repo_of = (!entry.repo.is_empty()).then_some(entry.repo.as_str());
-        match app::run_install(repo_of, &dest, &say) {
+        let result = if entry.support() == catalog::Support::Vise {
+            match mods::vise_install_dirs(repo) {
+                Ok(Some(dirs)) => app::run_install_vise(repo_of, &dirs.plugins_dir, &dirs.scripts_dir, &say),
+                Ok(None) => Err("VISE is not installed in bin.".into()),
+                Err(why) => Err(format!("VISE: {why}")),
+            }
+        } else {
+            app::run_install(repo_of, &dest, &say)
+        };
+        match result {
             Ok(done) => println!("{slug}: OK {done}"),
             Err(why) => println!("{slug}: FAILED {why}"),
         }

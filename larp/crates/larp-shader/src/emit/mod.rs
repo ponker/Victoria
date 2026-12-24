@@ -159,7 +159,7 @@ use larp_core::wine::on_wine;
 
 pub use sampler::StaticSampler;
 pub use bary_gs::{barycentric_gs, reads_emulated_barycentrics};
-pub use lower::{
+pub use lower::{with_rooted,
     EMULATED_BARYCENTRICS, INTEL_COMMITTED_GUARD, INTEL_TABLE_ATOMICS, INTEL_LDS_WAVE_FENCE, EMULATED_CORNER, barycentrics_emulated, bvh_fences_enabled,
     coherent_views_enabled, heap_first_lane_enabled, host_float_bits, host_nvidia,
     host_is_intel, host_uses_wave32, intel_forms, ps_keep_waterfall_enabled, set_emulate_barycentrics, set_host_amd, set_host_intel,
@@ -168,7 +168,7 @@ pub use lower::{
 };
 pub use rect::rect_list_gs;
 pub use shader::{
-    BYTES_IN_HEAP, BYTES_PLACE, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SHIFT_STRUCTURE, SLOT_SHIFTS, SLOT_STRIDES,
+    BYTES_IN_HEAP, BYTES_PLACE, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES, ROOTED_CBV, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SHIFT_STRUCTURE, SLOT_SHIFTS, SLOT_STRIDES,
     SLOT_STRIDES_COUNT, SLOT_TABLES, USER_DATA_SPACE, USER_GROUP_BASE, USER_MEMORY_BASE, USER_QUAD_MASK, USER_ZERO,
     USER_VIEW_ADDRESS, USER_VIEW_BIAS, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS, heap_view_slot, set_single_return, set_view_heap_limit, set_view_title_limit, single_return, view_heap_limit, view_title_limit,
 };
@@ -505,6 +505,22 @@ pub fn container_digest(container: &[u8]) -> [u8; 16] {
     container::hash(container.get(20..).unwrap_or_default())
 }
 
+/// `LARP_ROOT_CONSTANTS` (on with an NVIDIA card; `1` with any, `0` with none): the constant
+/// views a program reads most, of those it loads from fixed places in its tables, are read
+/// through root constant buffers of the host's ([`HostShader::rooted`]) instead of raw loads
+/// from the bytes the table's list names. The card then has them as constants, not as memory
+/// reads through a descriptor. Part of the translation: the shader cache keys on it
+/// ([`crate::SWITCHES`]).
+pub fn rooted_constants() -> bool {
+    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    let asked = *ASKED.get_or_init(|| match std::env::var("LARP_ROOT_CONSTANTS").ok()?.trim() {
+        "0" => Some(false),
+        "1" => Some(true),
+        _ => None,
+    });
+    asked.unwrap_or_else(host_nvidia)
+}
+
 /// A translated shader and what the host binds for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostShader {
@@ -568,6 +584,11 @@ pub struct HostShader {
     /// lie in place of a view ([`BYTES_IN_HEAP`]): the program makes only
     /// raw handles of it, which take the dword either way, or none.
     pub slot_views: Vec<(u8, u32)>,
+    /// The tables' constant views (root parameter, entry) the program reads through a root
+    /// constant buffer of the host's: the one at position k through `b<`[`ROOTED_CBV`]` + k>` in
+    /// [`ROOT_CBV_SPACE`] ([`rooted_constants`]). The host binds the bytes the table's list
+    /// names there.
+    pub rooted: Vec<(u8, u32)>,
 }
 
 /// The entry of [`HostShader::slot_views`] that stands for every entry of
@@ -575,6 +596,12 @@ pub struct HostShader {
 pub const EVERY_ENTRY: u32 = u32::MAX;
 
 impl HostShader {
+    /// The dwords of the host's root signature its parameters take at most.
+    pub fn root_dwords(&self) -> u32 {
+        let views = self.root_cbvs.len() + self.root_srvs.len() + self.root_uavs.len();
+        self.user_data_dwords() + 2 * views as u32
+    }
+
     /// Size of the user-data buffer the shader declares, in dwords (a
     /// multiple of 4; 0 when it reads none). Root constants must cover it.
     pub fn user_data_dwords(&self) -> u32 {
@@ -710,6 +737,7 @@ pub fn quad_mask_ps(first: &[u8]) -> Result<HostShader, ShaderError> {
         half_accesses: 0,
         constant_reads: Vec::new(),
         slot_views: Vec::new(),
+        rooted: Vec::new(),
         lds_meetings: [0; 2],
     })
 }
@@ -1040,7 +1068,8 @@ fn emit_hashed(
     res: &resource::Resources,
 ) -> Result<HostShader, ShaderError> {
     let _zone = larp_tracy::zone!("shader: emit");
-    ir::with_gone(by_hash::stripped_gone_of(hash), || {
+    let emitted = || {
+        ir::with_gone(by_hash::stripped_gone_of(hash), || {
         let rewritten = (native.stage == HwStage::Cs)
             .then(|| ir::reconverge_entry_barrier(p))
             .flatten()
@@ -1070,7 +1099,21 @@ fn emit_hashed(
             }
             r => r,
         }
-    })
+        })
+    };
+    // (the sun's tile classifiers keep their lists: bound so, their tiles went dark in Vodka)
+    let rooted = lower::rooting() && !by_hash::reads_lists(hash);
+    let unrooted = emitted;
+    let emitted = || lower::with_rooted(rooted, unrooted);
+    match emitted() {
+        // Constant views as root constant buffers that leave no room for the rest of the
+        // root signature, or in a program that does not translate so: without them.
+        Ok(shader) if !shader.rooted.is_empty() && shader.root_dwords() > lower::root_room(native.stage) => {
+            lower::with_rooted(false, unrooted)
+        }
+        Err(_) if rooted => lower::with_rooted(false, unrooted),
+        r => r,
+    }
 }
 
 /// [`emit`]: the forms tried.
@@ -2119,6 +2162,7 @@ fn emit_program(
         lds_meetings: l.lds_meetings,
         constant_reads: l.constant_reads,
         slot_views: l.slot_views,
+        rooted: l.rooted,
     };
     Ok((shader, wave_size))
 }
@@ -2691,6 +2735,7 @@ mod tests {
             lds_meetings: [0; 2],
             constant_reads: Vec::new(),
             slot_views: Vec::new(),
+            rooted: Vec::new(),
         }
     }
 

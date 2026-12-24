@@ -430,7 +430,34 @@ pub(crate) fn host_shader(
     container: &[u8],
     full_hash: Option<&[u8; 32]>,
 ) -> Result<(HostShader, NativeMeta), String> {
-    translation(container, full_hash, "shader.dxil", false)
+    let rooted = rooted(container);
+    translation(
+        container,
+        full_hash,
+        if rooted { "shader-rooted.dxil" } else { "shader.dxil" },
+        false,
+        rooted,
+    )
+}
+
+thread_local! {
+    /// See [`unrooted`].
+    static UNROOTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with this thread's translations reading every table's constants through its list,
+/// none through root constant buffers.
+pub(crate) fn unrooted<R>(f: impl FnOnce() -> R) -> R {
+    let before = UNROOTED.replace(true);
+    let out = f();
+    UNROOTED.set(before);
+    out
+}
+
+/// Whether the translation of `container` binds its tables' constants as root constant buffers:
+/// not a program our own code replaces, which reads them through its tables' lists.
+fn rooted(container: &[u8]) -> bool {
+    emit::rooted_constants() && !UNROOTED.get() && !crate::shader_replace::replaces(container)
 }
 
 /// The quad mask variant of a pixel program's translation
@@ -440,7 +467,14 @@ pub(crate) fn host_shader_quad_masked(
     container: &[u8],
     full_hash: Option<&[u8; 32]>,
 ) -> Result<(HostShader, NativeMeta), String> {
-    translation(container, full_hash, "shader-quad-mask.dxil", true)
+    let rooted = rooted(container);
+    translation(
+        container,
+        full_hash,
+        if rooted { "shader-quad-mask-rooted.dxil" } else { "shader-quad-mask.dxil" },
+        true,
+        rooted,
+    )
 }
 
 fn translate_cold(
@@ -475,6 +509,16 @@ fn translate_cold(
 }
 
 fn translation(
+    container: &[u8],
+    full_hash: Option<&[u8; 32]>,
+    id: &'static str,
+    quad_masked: bool,
+    rooted: bool,
+) -> Result<(HostShader, NativeMeta), String> {
+    emit::with_rooted(rooted, || translation_inner(container, full_hash, id, quad_masked))
+}
+
+fn translation_inner(
     container: &[u8],
     full_hash: Option<&[u8; 32]>,
     id: &'static str,
@@ -520,7 +564,8 @@ impl Converter for KeyConverter {
         // Version 2 was VSH1 (HostShader only; required XBCH inflate + ISA decode on hits).
         // Version 3 was VSH2 (HostShader + compact NativeMeta + code rule verification).
         // Version 4 keeps the program's `ProgramFacts` with it, for the scoped rule tags.
-        4
+        // Version 5 adds `HostShader::rooted` (tables' constants as root constant buffers).
+        5
     }
     fn convert(&self, _input: &[u8]) -> anyhow::Result<Vec<u8>> {
         unreachable!("shader cache streams inputs via get_or_insert_with")
@@ -736,6 +781,11 @@ fn encode_entry(
         word(&mut out, u32::from(slot));
         word(&mut out, entry);
     }
+    word(&mut out, s.rooted.len() as u32);
+    for &(slot, entry) in &s.rooted {
+        word(&mut out, u32::from(slot));
+        word(&mut out, entry);
+    }
 
     let flags = u32::from(meta.stores)
         | (u32::from(meta.stores_by_address) << 1)
@@ -861,6 +911,11 @@ fn decode_entry(bytes: &[u8]) -> Option<CachedEntry> {
     for _ in 0..n {
         slot_views.push((u8::try_from(r.word()?).ok()?, r.word()?));
     }
+    let n = r.word()? as usize;
+    let mut rooted = Vec::with_capacity(n.min(256));
+    for _ in 0..n {
+        rooted.push((u8::try_from(r.word()?).ok()?, r.word()?));
+    }
 
     let flags = r.word()?;
     if flags & !0xFF7F != 0 {
@@ -923,6 +978,7 @@ fn decode_entry(bytes: &[u8]) -> Option<CachedEntry> {
             lds_meetings,
             constant_reads,
             slot_views,
+            rooted,
         },
         meta: NativeMeta {
             used,

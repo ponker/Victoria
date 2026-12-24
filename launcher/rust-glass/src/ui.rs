@@ -336,6 +336,15 @@ impl<'a> Ui<'a> {
     pub fn horizontal_centered<R>(&mut self, f: impl FnOnce(&mut Ui) -> R) -> R {
         self.row(Align::Center, f)
     }
+    /// Like [`Self::horizontal`], with an explicit gap between items instead of
+    /// the inherited spacing.
+    pub fn horizontal_with_gap<R>(&mut self, gap: f32, f: impl FnOnce(&mut Ui) -> R) -> R {
+        let old = self.spacing;
+        self.spacing = gap;
+        let out = self.row(Align::Start, f);
+        self.spacing = old;
+        out
+    }
     /// Like [`Self::horizontal`], pushed to the right edge.
     pub fn horizontal_right<R>(&mut self, f: impl FnOnce(&mut Ui) -> R) -> R {
         self.row(Align::End, f)

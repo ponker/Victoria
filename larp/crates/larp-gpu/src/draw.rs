@@ -33,10 +33,132 @@ enum Root {
     None,
     /// A descriptor table's first descriptor (an address in a heap).
     Table(u64),
+    Short { len: u32, words: [u32; 3] },
+    Four([u32; 4]),
     Constants(Vec<u32>),
     /// A root view's GPU address, and the size the engine's setter stored
     /// for it right before the bind (`crate::rootsize`; 0: none).
     View(u64, u64),
+}
+
+// The Vec niche leaves sixteen payload bytes in the other variants on x64.
+// Store a full four-word write without a separate length field.
+impl Root {
+    fn words(&self) -> &[u32] {
+        match self {
+            Self::Short { len, words } => &words[..*len as usize],
+            Self::Four(words) => words,
+            Self::Constants(words) => words,
+            _ => &[],
+        }
+    }
+
+    #[inline]
+    fn write_words(&mut self, values: &[u32], offset: usize) {
+        let end = offset + values.len();
+        if let Self::Constants(words) = self {
+            if words.len() < end {
+                words.resize(end, 0);
+            }
+            words[offset..end].copy_from_slice(values);
+            return;
+        }
+        if offset == 0 {
+            if let [a, b, c, d] = values {
+                *self = Self::Four([*a, *b, *c, *d]);
+                return;
+            }
+            if let ([value], Self::Short { len, words }) = (values, &mut *self) {
+                words[0] = *value;
+                *len = (*len).max(1);
+                return;
+            }
+        }
+        match self {
+            Self::Four(words) if end <= words.len() => words[offset..end].copy_from_slice(values),
+            Self::Short { len, words } if end <= words.len() => {
+                words[offset..end].copy_from_slice(values);
+                *len = (*len).max(end as u32);
+            }
+            _ if end < 4 => {
+                let mut words = [0; 3];
+                words[offset..end].copy_from_slice(values);
+                *self = Self::Short { len: end as u32, words };
+            }
+            _ if end == 4 => {
+                let mut words = [0; 4];
+                let prior = self.words();
+                words[..prior.len()].copy_from_slice(prior);
+                words[offset..end].copy_from_slice(values);
+                *self = Self::Four(words);
+            }
+            _ => {
+                let mut words = Vec::with_capacity(end);
+                words.extend_from_slice(self.words());
+                words.resize(end, 0);
+                words[offset..end].copy_from_slice(values);
+                *self = Self::Constants(words);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn root_words_keep_gaps_and_prior_values_when_growing() {
+    assert_eq!(size_of::<Root>(), size_of::<Vec<u32>>());
+    let mut root = Root::Table(42);
+    root.write_words(&[5], 1);
+    assert_eq!(root.words(), [0, 5]);
+    root.write_words(&[7], 3);
+    root.write_words(&[8], 0);
+    assert!(matches!(root, Root::Four(_)));
+    assert_eq!(root.words(), [8, 5, 0, 7]);
+    root.write_words(&[9], 6);
+    root.write_words(&[1, 2], 2);
+    assert_eq!(root.words(), [8, 5, 1, 2, 0, 0, 9]);
+    root = Root::View(12, 4);
+    root.write_words(&[], 3);
+    assert_eq!(root.words(), [0, 0, 0]);
+}
+
+/// cargo test --release -p larp-gpu --lib root_words_throughput -- --ignored --nocapture
+#[cfg(test)]
+#[test]
+#[ignore]
+fn root_words_throughput() {
+    use std::hint::black_box;
+    for width in [1, 4, 8] {
+        for reuse in [false, true] {
+            for inline in [false, true, true, false] {
+                let mut root = Root::None;
+                let start = std::time::Instant::now();
+                for i in 0..500_000u32 {
+                    if !reuse {
+                        root = Root::Table(u64::from(i));
+                    }
+                    let data = [i; 8];
+                    let values = black_box(&data[..width]);
+                    if inline {
+                        root.write_words(values, 0);
+                    } else {
+                        if !matches!(root, Root::Constants(_)) {
+                            root = Root::Constants(Vec::new());
+                        }
+                        if let Root::Constants(c) = &mut root {
+                            if c.len() < values.len() {
+                                c.resize(values.len(), 0);
+                            }
+                            c[..values.len()].copy_from_slice(values);
+                        }
+                    }
+                    black_box(&root);
+                }
+                println!("{width} words reuse={reuse} inline={inline} {:?}", start.elapsed());
+                assert_eq!(root.words(), vec![499_999; width]);
+            }
+        }
+    }
 }
 
 #[repr(C)]
@@ -499,6 +621,10 @@ pub(crate) struct State {
     /// slot that reads zeros for null constant views
     /// ([`State::null_constants`]).
     list_views: crate::host::FastMap<(usize, usize), u32>,
+    /// The GPU address of the constants each of the list's own slots shows, by the title heap
+    /// and the slot ([`State::rooted`]); under heap 0, that of the copy made of constants of the
+    /// fed heap that do not lie on 256 bytes, by their place there and the view's size.
+    constants_at: crate::host::FastMap<(usize, u32), (u64, u32)>,
     /// The list ran and its dynamic slots were given back.
     tables_gone: bool,
     /// The blocks the list handed out to the title (`list.rs`,
@@ -798,6 +924,9 @@ struct Scratch {
     words: Vec<u32>,
     starts: Vec<Placed>,
     selected: Vec<u32>,
+    /// [`State::rooted`]: where the constants of each of the stage's root constant buffers
+    /// (`HostShader::rooted`) lie.
+    rooted: Vec<u64>,
     /// [`State::stage_lists`]: byte-view entries that need a host view for
     /// this stage, half-view twins, and layout classes of half-view twins.
     viewed: Vec<(u32, ResourceType)>,
@@ -819,7 +948,7 @@ struct StageListsScratch<'a> {
 impl Scratch {
     fn clear(&mut self) {
         use crate::host::Reuse;
-        let Scratch { values, made, addresses, constants, rtvs, words, starts, selected, viewed, twins, kinds } = self;
+        let Scratch { values, made, addresses, constants, rtvs, words, starts, selected, rooted, viewed, twins, kinds } = self;
         values.reuse();
         made.reuse();
         addresses.reuse();
@@ -828,6 +957,7 @@ impl Scratch {
         words.reuse();
         starts.reuse();
         selected.reuse();
+        rooted.reuse();
         viewed.reuse();
         twins.reuse();
         kinds.reuse();
@@ -1996,6 +2126,10 @@ pub(crate) static HEAP_PASS_VIEWS: [AtomicU64; 2] = [const { AtomicU64::new(0) }
 /// their logs keep); in a diagnostics build, the sweep's share
 /// (`SWEEP_PASSES`).
 pub(crate) static HEAP_PASS_WHY: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+/// Full passes since the last report: first pass, then overflows of the
+/// copy and release logs on subsequent passes (both can overflow together).
+#[cfg(feature = "diagnostics")]
+pub(crate) static HEAP_FULL_PASSES: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 /// What the sweep's looks found that none of the events had named
 /// ([`Picks::unheard`]): a view that had ended; a view whose memory has no
 /// copy any more; a copy where there was none; another copy; another range
@@ -2236,13 +2370,22 @@ impl<T> Default for Picks<T> {
     }
 }
 
+/// Until a second distinct view arrives the cached bounds are the only
+/// endpoints. Keep their multiplicity without allocating two trees.
+enum SpanCounts {
+    Same(u32),
+    Distinct {
+        starts: std::collections::BTreeMap<u64, u32>,
+        ends: std::collections::BTreeMap<u64, u32>,
+    },
+}
+
 /// The views of [`Picks`]' slots that read one host copy: where they begin
 /// and end in title memory, each with the number of views there. The span
 /// they cover is from the lowest beginning to the highest end.
 struct Span<T = crate::shadow::Shadow> {
     shadow: std::sync::Arc<T>,
-    from: std::collections::BTreeMap<u64, u32>,
-    to: std::collections::BTreeMap<u64, u32>,
+    counts: SpanCounts,
     min_from: u64,
     max_to: u64,
 }
@@ -2253,26 +2396,49 @@ impl<T> Span<T> {
     }
 
     fn add(&mut self, from: u64, to: u64) {
-        *self.from.entry(from).or_default() += 1;
-        *self.to.entry(to).or_default() += 1;
+        let same = (from, to) == self.covers();
+        if let SpanCounts::Same(n) = &mut self.counts {
+            if same {
+                *n += 1;
+                return;
+            }
+            self.counts = SpanCounts::Distinct {
+                starts: [(self.min_from, *n)].into(),
+                ends: [(self.max_to, *n)].into(),
+            };
+        }
+        if let SpanCounts::Distinct { starts, ends } = &mut self.counts {
+            *starts.entry(from).or_default() += 1;
+            *ends.entry(to).or_default() += 1;
+        }
         self.min_from = self.min_from.min(from);
         self.max_to = self.max_to.max(to);
     }
 
-    /// The other ends are looked up only when the outermost goes.
-    fn remove(&mut self, from: u64, to: u64) {
-        if Self::uncount(&mut self.from, from)
+    /// Whether the last view left. Only look up a new bound when the
+    /// outermost goes. Keep promoted trees until the span leaves the map.
+    fn remove(&mut self, from: u64, to: u64) -> bool {
+        let (starts, ends) = match &mut self.counts {
+            SpanCounts::Same(n) => {
+                debug_assert_eq!((self.min_from, self.max_to), (from, to));
+                *n -= 1;
+                return *n == 0;
+            }
+            SpanCounts::Distinct { starts, ends } => (starts, ends),
+        };
+        if Self::uncount(starts, from)
             && from == self.min_from
-            && let Some((&next, _)) = self.from.first_key_value()
+            && let Some((&next, _)) = starts.first_key_value()
         {
             self.min_from = next;
         }
-        if Self::uncount(&mut self.to, to)
+        if Self::uncount(ends, to)
             && to == self.max_to
-            && let Some((&next, _)) = self.to.last_key_value()
+            && let Some((&next, _)) = ends.last_key_value()
         {
             self.max_to = next;
         }
+        starts.is_empty()
     }
 
     /// One view fewer has an end at `at`; whether none has now.
@@ -2304,8 +2470,7 @@ fn join_span<T>(spans: &mut Spans<T>, (shadow, from, to): &(std::sync::Arc<T>, u
         Entry::Vacant(none) => {
             none.insert(Span {
                 shadow: shadow.clone(),
-                from: [(*from, 1)].into(),
-                to: [(*to, 1)].into(),
+                counts: SpanCounts::Same(1),
                 min_from: *from,
                 max_to: *to,
             });
@@ -2319,8 +2484,7 @@ fn leave_span<T>(spans: &mut Spans<T>, (shadow, from, to): &(std::sync::Arc<T>, 
     let key = std::sync::Arc::as_ptr(shadow) as usize;
     let Some(span) = spans.get_mut(&key) else { return false };
     let before = span.covers();
-    span.remove(*from, *to);
-    if span.from.is_empty() {
+    if span.remove(*from, *to) {
         spans.remove(&key);
         return true;
     }
@@ -3420,9 +3584,16 @@ impl<T> Picks<T> {
     /// changed its outer endpoints.
     fn published_spans(&mut self) -> std::sync::Arc<[(std::sync::Arc<T>, u64, u64)]> {
         let snapshot = self.published.get_or_insert_with(|| {
-            let built: Vec<_> =
-                self.spans.values().map(|span| (span.shadow.clone(), span.min_from, span.max_to)).collect();
-            std::sync::Arc::from(built)
+            // A range gives Arc's collector a trusted length, so it can fill
+            // the slice directly under HEAP_PICKS. Collecting map values
+            // directly still stages through a Vec on the pinned toolchain.
+            let mut spans = self.spans.values();
+            (0..spans.len())
+                .map(|_| {
+                    let span = spans.next().expect("exact number of spans in the borrowed map");
+                    (span.shadow.clone(), span.min_from, span.max_to)
+                })
+                .collect()
         });
         snapshot.clone()
     }
@@ -4164,6 +4335,7 @@ impl State {
             lent,
             singles,
             list_views,
+            constants_at,
             tables_gone,
             upload_blocks,
             part,
@@ -4236,6 +4408,7 @@ impl State {
         singles.0 = 0;
         singles.1.reuse();
         list_views.reuse();
+        constants_at.reuse();
         *tables_gone = false;
         upload_blocks.reuse();
         *part = 0;
@@ -4489,16 +4662,10 @@ impl State {
     pub(crate) fn set_constants(&mut self, compute: bool, slot: u32, values: &[u32], offset: u32) {
         let roots = self.roots(compute);
         let s = slot as usize;
-        if !matches!(roots.get(s), Some(Root::Constants(_))) {
-            set(roots, slot, Root::Constants(Vec::new()));
+        if roots.len() <= s {
+            roots.resize(s + 1, Root::None);
         }
-        if let Root::Constants(c) = &mut roots[s] {
-            let end = offset as usize + values.len();
-            if c.len() < end {
-                c.resize(end, 0);
-            }
-            c[offset as usize..end].copy_from_slice(values);
-        }
+        roots[s].write_words(values, offset as usize);
     }
 
     pub(crate) fn set_vertex_buffers(&mut self, start: u32, views: &[VertexView]) {
@@ -4761,6 +4928,8 @@ impl State {
         self.mark_used();
         crate::cardzones::own(list, crate::cardzones::START);
         self.part += 1;
+        // Copies made for root constant buffers lie in the host list before the cut.
+        self.constants_at.retain(|&(heap, _), _| heap != 0);
         for block in &mut self.upload_blocks {
             block.copy = None;
         }
@@ -4824,8 +4993,8 @@ impl State {
                     0
                 }
             },
-            (Some(Root::Constants(c)), RootType::Constants) => {
-                c.get(dword as usize).copied().unwrap_or(0)
+            (Some(c @ (Root::Constants(_) | Root::Short { .. } | Root::Four(_))), RootType::Constants) => {
+                c.words().get(dword as usize).copied().unwrap_or(0)
             }
             // The host's own ([`Self::host_word`]): no root argument.
             (_, RootType::Other(_)) => 0,
@@ -4939,7 +5108,7 @@ impl State {
         for root in self.roots_ref(compute) {
             match root {
                 Root::View(address, _) => addresses.push(*address),
-                Root::Constants(values) => constants.extend_from_slice(values),
+                Root::Constants(_) | Root::Short { .. } | Root::Four(_) => constants.extend_from_slice(root.words()),
                 _ => {}
             }
         }
@@ -5408,6 +5577,15 @@ impl State {
             let mut arrays = [None; larp_shader::emit::sites::RTAS_VIEWS as usize];
             for (views, srv) in [(&stage.root_cbvs, false), (&stage.root_srvs, true)] {
                 for &(slot, param) in views {
+                    if !srv && slot >= larp_shader::emit::ROOTED_CBV {
+                        // Ours: the constants a table's view shows ([`State::rooted`]).
+                        let k = usize::from(slot - larp_shader::emit::ROOTED_CBV);
+                        if let Some(&gpu) = self.scratch.rooted.get(k) {
+                            // SAFETY: an open list; the address is in live memory.
+                            unsafe { self.sent.set(list, compute, param, Arg::Cbv, gpu) };
+                        }
+                        continue;
+                    }
                     if srv && slot == larp_shader::emit::SLOT_MEMORY {
                         // Ours: the directory of title memory by address.
                         if let Some(m) = &memory {
@@ -5878,7 +6056,22 @@ impl State {
                 why[2] = (slots.len() - released) as u64;
                 false
             }
-            _ => {
+            // Only diagnostics distinguish the reasons for a full pass.
+            #[cfg_attr(not(feature = "diagnostics"), allow(unused_variables))]
+            (passes, changes, entries) => {
+                #[cfg(feature = "diagnostics")]
+                {
+                    if passes == 0 {
+                        HEAP_FULL_PASSES[0].fetch_add(1, Ordering::Relaxed);
+                    } else {
+                        if changes.is_none() {
+                            HEAP_FULL_PASSES[1].fetch_add(1, Ordering::Relaxed);
+                        }
+                        if entries.is_none() {
+                            HEAP_FULL_PASSES[2].fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                }
                 slots.extend(host.buffer_slots());
                 slots.extend(picks.slots.keys().copied());
                 true
@@ -6083,7 +6276,8 @@ impl State {
                     Root::Table(a) => {
                         let _ = write!(text, " {slot}=table {a:#x}");
                     }
-                    Root::Constants(v) => {
+                    Root::Constants(_) | Root::Short { .. } | Root::Four(_) => {
+                        let v = root.words();
                         let _ = write!(text, " {slot}=constants {:x?}", &v[..v.len().min(48)]);
                     }
                     Root::View(a, size) => {
@@ -7260,7 +7454,13 @@ impl State {
             twins: &mut twins,
             kinds: &mut kinds,
         };
-        let handle = self.stage_lists(list, t, plan, compute, made, &mut lists);
+        let mut handle = self.stage_lists(list, t, plan, compute, made, &mut lists);
+        if handle.is_some()
+            && !t.host.rooted.is_empty()
+            && self.rooted(list, t, compute, &words, &starts).is_none()
+        {
+            handle = None;
+        }
         self.scratch.words = words;
         self.scratch.starts = starts;
         self.scratch.selected = selected;
@@ -7272,6 +7472,93 @@ impl State {
             drawstat::add(drawstat::LIST_DROPPED, 1);
         }
         handle
+    }
+
+    /// Where the constants of each of the stage's root constant buffers lie
+    /// (`HostShader::rooted`), in [`Scratch::rooted`]: what the entry's word in the table's list
+    /// the stage has names. Zeros for one that names no constants, as through the list. None
+    /// without memory for a copy.
+    fn rooted(
+        &mut self,
+        list: &HostList,
+        t: &crate::pipeline::Translated,
+        compute: bool,
+        words: &[u32],
+        starts: &[Placed],
+    ) -> Option<()> {
+        use larp_shader::emit::CONSTANTS_IN_HEAP;
+        let mut out = std::mem::take(&mut self.scratch.rooted);
+        out.clear();
+        let heap_key = match self.heaps[0] {
+            0 => 0,
+            h => std::ptr::from_ref(crate::descriptor::heap(h as This)) as usize,
+        };
+        let mut done = Some(());
+        for &(slot, entry) in &t.host.rooted {
+            let word = starts.iter().find(|p| p.slot == slot).and_then(|p| match p.source {
+                Source::Table(at) => self.built_ref(compute, at).words.get(entry as usize).copied(),
+                Source::Own(start) => words[start..start + p.len].get(entry as usize).copied(),
+            });
+            let gpu = match word {
+                Some(w) if w & CONSTANTS_IN_HEAP != 0 => {
+                    let units = w & !CONSTANTS_IN_HEAP;
+                    match crate::heapfeed::card_start() {
+                        None => None,
+                        Some((card, title)) => {
+                            let gpu = card + u64::from(units) * 16;
+                            if gpu.is_multiple_of(256) {
+                                Some(gpu)
+                            } else {
+                                let size = match self.roots_ref(compute).get(usize::from(slot)) {
+                                    Some(&Root::Table(table)) => {
+                                        match crate::descriptor::view(table + u64::from(entry) * 32) {
+                                            Some(View::Constant(_, size)) => size,
+                                            _ => 0,
+                                        }
+                                    }
+                                    _ => 0,
+                                };
+                                let had = self
+                                    .constants_at
+                                    .get(&(0, units))
+                                    .filter(|&&(_, holds)| holds >= size);
+                                if let Some(&(copy, _)) = had {
+                                    Some(copy)
+                                } else if size == 0 {
+                                    crate::shadow::zeros()
+                                } else {
+                                    list.scratch(u64::from(size).next_multiple_of(256)).map(|(copy, to)| {
+                                        let from = (title + u64::from(units) * 16) as *const u8;
+                                        list.defer_fill(
+                                            to,
+                                            from,
+                                            size as usize,
+                                            crate::host::StepFrom::FillTable,
+                                        );
+                                        self.constants_at.insert((0, units), (copy, size));
+                                        copy
+                                    })
+                                }
+                            }
+                        }
+                    }
+                }
+                Some(w) => match self.constants_at.get(&(heap_key, w & PACKED_SLOT_MASK)) {
+                    Some(&(gpu, _)) => Some(gpu),
+                    None => crate::shadow::zeros(),
+                },
+                None => crate::shadow::zeros(),
+            };
+            match gpu {
+                Some(gpu) => out.push(gpu),
+                None => {
+                    done = None;
+                    break;
+                }
+            }
+        }
+        self.scratch.rooted = out;
+        done
     }
 
     /// [`State::table_lists`], with the bind's vectors: the words of the
@@ -8415,6 +8702,13 @@ impl State {
             self.singles.1.push(index);
             return self.null_constants(heap_key, host);
         }
+        if larp_shader::emit::rooted_constants() {
+            // SAFETY: a live buffer.
+            self.constants_at.insert(
+                (heap_key, index),
+                (unsafe { buffer.GetGPUVirtualAddress() } + offset, 0),
+            );
+        }
         #[cfg(feature = "diagnostics")]
         crate::descriptor::host::drawstat::add(crate::descriptor::host::drawstat::CONSTANTS_MADE, 1);
         Some(index)
@@ -8436,13 +8730,20 @@ impl State {
         Some(index)
     }
 
+    #[inline]
+    fn reset_singles(&mut self, heap_key: usize) {
+        if self.singles.0 != heap_key {
+            self.singles.0 = heap_key;
+            // The indices belong to the old heap; the Vec storage does not.
+            self.singles.1.clear();
+        }
+    }
+
     /// A single dynamic slot of the view heap `heap_key`
     /// for this list, taken [`SINGLES_AT_ONCE`] at a time and held with the
     /// list's other dynamic slots until its submission has run.
     fn single(&mut self, heap_key: usize, host: &crate::descriptor::host::HostHeap) -> Option<u32> {
-        if self.singles.0 != heap_key {
-            self.singles = (heap_key, Vec::new());
-        }
+        self.reset_singles(heap_key);
         if let Some(index) = self.singles.1.pop() {
             return Some(index);
         }
@@ -10449,6 +10750,29 @@ mod tests {
     }
 
     #[test]
+    fn changing_single_heap_clears_indices_and_reuses_capacity() {
+        let mut state = State::default();
+        let free = usize::try_from(SINGLES_AT_ONCE - 1).unwrap();
+        state.singles.1.reserve_exact(free);
+        state.singles.1.extend(0..SINGLES_AT_ONCE - 1);
+        let capacity = state.singles.1.capacity();
+
+        state.reset_singles(1);
+        assert_eq!(state.singles.0, 1);
+        assert!(state.singles.1.is_empty());
+        assert_eq!(state.singles.1.capacity(), capacity);
+
+        state.singles.1.extend(0..SINGLES_AT_ONCE - 1);
+        assert_eq!(state.singles.1.capacity(), capacity);
+        state.reset_singles(1);
+        assert_eq!(state.singles.1.len(), free, "the same heap keeps its free slots");
+
+        state.reset_singles(2);
+        assert!(state.singles.1.is_empty(), "a different heap must not reuse old indices");
+        assert_eq!(state.singles.1.capacity(), capacity);
+    }
+
+    #[test]
     #[ignore = "requires native D3D12, LARP_BYTE_VIEWS=0 and its own process"]
     fn refused_constants_keep_the_draw_and_reuse_the_null_slot() {
         let Some(host) = crate::host::host() else {
@@ -11232,6 +11556,51 @@ mod picks_tests {
     }
 
     #[test]
+    fn published_spans_rebuild_keeps_map_order_after_removals() {
+        let mut picks = Picks::<u32>::default();
+        assert!(picks.published_spans().is_empty());
+        for i in 0..128 {
+            picks.update(i, Some(Picked {
+                window: false, copy: Some((Arc::new(i), 4, 12)), watch: (4, 12), entry: None,
+            }));
+        }
+        let before = picks.published_spans();
+        for i in (0..128).step_by(2) {
+            picks.update(i, None);
+        }
+        let after = picks.published_spans();
+        assert_eq!(before.len(), 128);
+        assert_eq!(after.len(), 64);
+        for ((copy, from, to), span) in after.iter().zip(picks.spans.values()) {
+            assert!(Arc::ptr_eq(copy, &span.shadow));
+            assert_eq!((*from, *to), (span.min_from, span.max_to));
+        }
+    }
+
+    /// cargo test --release -p larp-gpu --lib published_spans_rebuild_cost -- --ignored --nocapture
+    #[test]
+    #[ignore = "manual release benchmark"]
+    fn published_spans_rebuild_cost() {
+        let mut picks = Picks::<u32>::default();
+        for i in 0..6400 {
+            super::join_span(&mut picks.spans, &(Arc::new(i), 4, 12));
+        }
+        let mut times = Vec::new();
+        for _ in 0..16 {
+            let start = std::time::Instant::now();
+            for _ in 0..16 {
+                picks.published = None;
+                std::hint::black_box(picks.published_spans());
+            }
+            times.push(start.elapsed().as_nanos() / 16);
+        }
+        assert_eq!(picks.published_spans().len(), 6400);
+        times.remove(0);
+        times.sort_unstable();
+        eprintln!("6400 spans ns min/median/max {} {} {}", times[0], times[7], times[14]);
+    }
+
+    #[test]
     fn picks_cached_spans_skip_rebuild_on_unchanged_and_interior_updates() {
         let mut picks = Picks::<u32>::default();
         let a = Arc::new(1u32);
@@ -11717,7 +12086,13 @@ mod picks_tests {
         let spans = picks
             .spans
             .values()
-            .map(|span| (*span.shadow, (ends(&span.from), ends(&span.to), span.min_from, span.max_to)))
+            .map(|span| {
+                let (from, to) = match &span.counts {
+                    super::SpanCounts::Same(n) => (vec![(span.min_from, *n)], vec![(span.max_to, *n)]),
+                    super::SpanCounts::Distinct { starts, ends: last } => (ends(starts), ends(last)),
+                };
+                (*span.shadow, (from, to, span.min_from, span.max_to))
+            })
             .collect();
         (picks.by_entry.iter().copied().collect(), watches, spans, picks.views)
     }
@@ -11752,6 +12127,55 @@ mod picks_tests {
             })
             .collect();
         (by_entry, watches, spans, views)
+    }
+
+    #[test]
+    fn span_counts_keep_duplicates_when_one_endpoint_changes() {
+        use super::{SpanCounts, Spans, join_span, leave_span};
+
+        let mut spans = Spans::default();
+        let view = (Arc::new(1u32), 8, 24);
+        let key = Arc::as_ptr(&view.0) as usize;
+        assert!(join_span(&mut spans, &view));
+        assert!(!join_span(&mut spans, &view));
+        assert!(matches!(spans[&key].counts, SpanCounts::Same(2)));
+        let inner = (view.0.clone(), 12, 24);
+        assert!(!join_span(&mut spans, &inner));
+        assert!(!leave_span(&mut spans, &view));
+        assert_eq!(spans[&key].covers(), (8, 24));
+        assert!(leave_span(&mut spans, &view));
+        assert_eq!(spans[&key].covers(), (12, 24));
+        assert!(leave_span(&mut spans, &inner));
+        assert!(spans.is_empty());
+        assert!(join_span(&mut spans, &inner));
+        assert!(leave_span(&mut spans, &inner));
+        assert!(spans.is_empty());
+    }
+
+    // cargo test --release -p larp-gpu --lib span_counts_cost -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn span_counts_cost() {
+        let owners = (0..6400u32).map(Arc::new).collect::<Vec<_>>();
+        for (views, repeat) in [(1, false), (4, true), (2, false), (12, false)] {
+            let mut times = Vec::with_capacity(15);
+            for pass in 0..16 {
+                let start = std::time::Instant::now();
+                let mut spans = super::Spans::with_capacity_and_hasher(owners.len(), Default::default());
+                for i in 0..views {
+                    let from = if repeat { 0 } else { i };
+                    for owner in &owners {
+                        super::join_span(&mut spans, &(owner.clone(), from, from + 64));
+                    }
+                }
+                drop(std::hint::black_box(spans));
+                if pass != 0 {
+                    times.push(start.elapsed());
+                }
+            }
+            times.sort_unstable();
+            eprintln!("{views} views repeat={repeat} min/median/max {:?} {:?} {:?}", times[0], times[7], times[14]);
+        }
     }
 
     #[test]
@@ -11883,7 +12307,13 @@ mod picks_tests {
             let rebuilt: Vec<(Arc<u32>, u64, u64)> = picks
                 .spans
                 .values()
-                .filter_map(|span| Some((span.shadow.clone(), *span.from.keys().next()?, *span.to.keys().next_back()?)))
+                .filter_map(|span| {
+                    let (from, to) = match &span.counts {
+                        super::SpanCounts::Same(_) => span.covers(),
+                        super::SpanCounts::Distinct { starts, ends } => (*starts.keys().next()?, *ends.keys().next_back()?),
+                    };
+                    Some((span.shadow.clone(), from, to))
+                })
                 .collect();
             std::hint::black_box(&rebuilt);
         }

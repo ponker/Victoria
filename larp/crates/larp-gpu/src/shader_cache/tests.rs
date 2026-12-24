@@ -136,7 +136,7 @@ fn minimal_shader() -> HostShader {
         half_accesses: 0,
         lds_meetings: [0, 0],
         constant_reads: Vec::new(),
-        slot_views: Vec::new(),
+        rooted: Vec::new(), slot_views: Vec::new(),
     }
 }
 
@@ -176,7 +176,7 @@ fn sample_shader(seed: u8) -> HostShader {
         half_accesses: 5 + s,
         lds_meetings: [2 + s, 1 + s],
         constant_reads: vec![(seed, 4, 64 + s, 1)],
-        slot_views: vec![(seed, larp_shader::emit::EVERY_ENTRY)],
+        rooted: vec![(seed, 1)], slot_views: vec![(seed, larp_shader::emit::EVERY_ENTRY)],
     }
 }
 
@@ -1160,7 +1160,7 @@ fn encode_decode_full_roundtrip_all_fields_and_variants() {
                 (252, 12, 256, 7),
                 (255, u32::MAX, u32::MAX - 1, 99),
             ],
-            slot_views: vec![(0, 0), (12, 34), (255, larp_shader::emit::EVERY_ENTRY)],
+            rooted: vec![(0, 0), (255, 7)], slot_views: vec![(0, 0), (12, 34), (255, larp_shader::emit::EVERY_ENTRY)],
         };
 
         let encoded = encode(&rich);
@@ -1302,11 +1302,20 @@ fn decode_rejects_corrupt_truncated_trailing_and_out_of_range_inputs() {
     bad_sv_slot[sv_offset..sv_offset + 4].copy_from_slice(&256u32.to_le_bytes());
     assert_eq!(decode(&bad_sv_slot), None);
 
+    let mut rt_1 = minimal_shader();
+    rt_1.rooted.push((1, 0));
+    let mut rt_2 = rt_1.clone();
+    rt_2.rooted[0].0 = 2;
+    let rt_offset = single_byte_diff_offset(&rt_1, &rt_2);
+    let mut bad_rt_slot = encode(&rt_1);
+    bad_rt_slot[rt_offset..rt_offset + 4].copy_from_slice(&256u32.to_le_bytes());
+    assert_eq!(decode(&bad_rt_slot), None);
+
     // 8. Huge count `u32::MAX` across every length-prefixed list/vector in the
-    // 104-byte minimal encoding must fail fast without panic or OOM.
+    // 108-byte minimal encoding must fail fast without panic or OOM.
     let minimal_bytes = encode(&minimal_shader());
-    assert_eq!(minimal_bytes.len(), 104);
-    for count_offset in [8usize, 12, 16, 20, 24, 28, 32, 36, 40, 56, 60, 100] {
+    assert_eq!(minimal_bytes.len(), 108);
+    for count_offset in [8usize, 12, 16, 20, 24, 28, 32, 36, 40, 56, 60, 64, 104] {
         let mut huge = minimal_bytes.clone();
         huge[count_offset..count_offset + 4].copy_from_slice(&u32::MAX.to_le_bytes());
         assert_eq!(
@@ -1562,7 +1571,7 @@ fn scoped_rules_invalidation_preserves_unaffected_cache_entries() {
             half_accesses: 0,
             lds_meetings: [0, 0],
             constant_reads: Vec::new(),
-            slot_views: Vec::new(),
+            rooted: Vec::new(), slot_views: Vec::new(),
         }
     };
 
@@ -1755,7 +1764,7 @@ fn sample_shader_and_meta() -> (HostShader, NativeMeta) {
         half_accesses: 3,
         lds_meetings: [4, 2],
         constant_reads: vec![(0, 1, 64, 1)],
-        slot_views: vec![(1, 0), (2, u32::MAX)],
+        rooted: vec![(3, 4)], slot_views: vec![(1, 0), (2, u32::MAX)],
     };
     let meta = NativeMeta {
         used: vec![

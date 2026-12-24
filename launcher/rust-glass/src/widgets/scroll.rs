@@ -29,6 +29,7 @@ pub struct ScrollArea {
     inset_bottom: f32,
     bar_inset: f32,
     id: &'static str,
+    stick_bottom: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -66,6 +67,7 @@ impl ScrollArea {
             inset_bottom: 0.0,
             bar_inset: 4.0,
             id: "scroll",
+            stick_bottom: false,
         }
     }
     /// Horizontal scrolling. Children are placed side by side and centered
@@ -127,6 +129,13 @@ impl ScrollArea {
         self.inset_bottom = bottom;
         self
     }
+    /// Keep the newest content in view: while the area is at the bottom,
+    /// changes in content height pin it there. Scrolling up leaves the view
+    /// where the user put it until they return to the bottom.
+    pub fn stick_bottom(mut self) -> Self {
+        self.stick_bottom = true;
+        self
+    }
 
     /// Shows the area with the content drawn by `f`.
     pub fn show<R>(self, ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> R {
@@ -180,6 +189,7 @@ impl ScrollArea {
         let on = [self.x, self.y];
         let size = [w, h];
         let max = [0, 1].map(|a| (s.axes[a].content - size[a]).max(0.0));
+        let was_bottom = s.axes[1].target >= max[1] - 1.0;
         let wheel = ui.ctx.scroll_area_axes(id, view.intersect(ui.clip), ui.layer, self.x, self.y);
         let wheel = [wheel.x, wheel.y];
         let limit = if ui.ctx.theme.reduce_motion { 0.5 } else { 46.0 };
@@ -276,6 +286,9 @@ impl ScrollArea {
         for a in 0..2 {
             if on[a] && (content[a] - s.axes[a].content).abs() > 0.5 {
                 s.axes[a].content = content[a];
+                if a == 1 && self.stick_bottom && was_bottom && wheel[1] == 0.0 {
+                    s.axes[1].target = (content[1] - size[1]).max(0.0);
+                }
                 ui.ctx.request_repaint();
             }
         }

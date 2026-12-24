@@ -58,6 +58,7 @@ pub struct Button<'a> {
     min_width: f32,
     width: Option<f32>,
     selected: bool,
+    text_color: Option<Color>,
     id: Option<Id>,
 }
 
@@ -73,6 +74,7 @@ impl<'a> Button<'a> {
             min_width: 0.0,
             width: None,
             selected: false,
+            text_color: None,
             id: None,
         }
     }
@@ -139,6 +141,11 @@ impl<'a> Button<'a> {
         self.selected = on;
         self
     }
+    /// Sets the label color. Without it a plain button uses the accent color.
+    pub fn text_color(mut self, color: Color) -> Self {
+        self.text_color = Some(color);
+        self
+    }
     /// Gives the button an id of its own, for buttons that move in the layout.
     pub fn id(mut self, id: Id) -> Self {
         self.id = Some(id);
@@ -194,12 +201,13 @@ impl Widget for Button<'_> {
             _ if self.selected => Some(accent),
             _ => None,
         };
-        let mut color = ui.surface.text_color();
+        let mut color = self.text_color.unwrap_or_else(|| ui.surface.text_color());
         let theme_regular = ui.ctx.theme.regular;
         let theme_clear = ui.ctx.theme.clear;
         match (self.kind, on_glass) {
             (ButtonKind::Plain, _) => {
-                color = accent;
+                let base = self.text_color.unwrap_or(accent);
+                color = if r.hovered { Color::WHITE } else { base };
                 let a = gel.hover * 0.8 + gel.amount * 0.8;
                 let f = ui.surface.fill_color().fade(a);
                 ui.painter().fill(gel.rect, self.corner, f);

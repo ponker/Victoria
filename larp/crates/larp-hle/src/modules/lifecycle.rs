@@ -151,6 +151,16 @@ pub extern "system" fn UnregisterAppConstrainedChangeNotification(registration: 
 static TITLE_PROCS: LazyLock<Mutex<HashMap<usize, isize>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// The window style to create with: a preload run started by the launcher
+/// (`LARP_PRELOAD_HIDE_WINDOW=1`) makes every top-level window hidden.
+fn created_style(style: u32, parent: HWND) -> u32 {
+    if parent.is_null() && larp_gpu::preload_hidden() {
+        style & !wm::WS_VISIBLE
+    } else {
+        style
+    }
+}
+
 pub extern "system" fn CreateWindowExW(
     ex_style: u32,
     class: PCWSTR,
@@ -165,6 +175,7 @@ pub extern "system" fn CreateWindowExW(
     instance: HINSTANCE,
     param: *const c_void,
 ) -> HWND {
+    let style = created_style(style, parent);
     let (x, y, width, height) = fit(parent, x, y, width, height);
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
@@ -191,6 +202,7 @@ pub extern "system" fn CreateWindowExA(
     instance: HINSTANCE,
     param: *const c_void,
 ) -> HWND {
+    let style = created_style(style, parent);
     let (x, y, width, height) = fit(parent, x, y, width, height);
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
@@ -328,6 +340,17 @@ extern "system" fn window_proc(
     if let Some(why) = close_request(message, wparam, close_target) {
         end_title(why, Box::new(|| {}));
         return 0;
+    }
+    if larp_gpu::preload_hidden() {
+        // A hidden preload window stays hidden if the title asks to show it.
+        if message == wm::WM_SHOWWINDOW && wparam != 0 {
+            return 0;
+        }
+        if message == wm::WM_WINDOWPOSCHANGING && lparam != 0 {
+            // SAFETY: lparam is the WINDOWPOS the message carries.
+            let pos = unsafe { &mut *(lparam as *mut wm::WINDOWPOS) };
+            pos.flags &= !wm::SWP_SHOWWINDOW;
+        }
     }
     // Alt or F10 puts a window into menu mode: the system runs a modal menu
     // loop on the thread that owns the window, which is the title's. The

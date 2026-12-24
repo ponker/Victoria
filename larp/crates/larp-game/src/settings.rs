@@ -416,7 +416,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_rate",
         page: Page::Picture,
         label: "Frame-rate cap",
-        about: "Frames a second the title aims for: the frame interval it asks for and the least step of its game clock.",
+        about: "Frames a second the title aims for: the frame interval it asks for and the least step of its game clock. Unlimited removes the cap and lets frames run as fast as the game can draw them.",
         // video.frameRateLimit: frame_settings_apply_display_q makes the
         // target interval and the game timer's least step from it at
         // every apply.
@@ -428,6 +428,15 @@ pub const SETTINGS: &[Setting] = &[
             c("30", 30.0),
             c("40", 40.0),
             c("60", 60.0),
+            c("75", 75.0),
+            c("90", 90.0),
+            c("100", 100.0),
+            c("120", 120.0),
+            c("144", 144.0),
+            c("165", 165.0),
+            c("240", 240.0),
+            c("360", 360.0),
+            c("unlimited", 0.0),
         ],
         when: When::Now,
         env: Some("LARP_FRAME_RATE"),
@@ -1049,6 +1058,15 @@ mod renamed_tests {
                 ("30", 30.0),
                 ("40", 40.0),
                 ("60", 60.0),
+                ("75", 75.0),
+                ("90", 90.0),
+                ("100", 100.0),
+                ("120", 120.0),
+                ("144", 144.0),
+                ("165", 165.0),
+                ("240", 240.0),
+                ("360", 360.0),
+                ("unlimited", 0.0),
             ]
         );
     }

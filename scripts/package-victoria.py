@@ -33,12 +33,33 @@ STREAMLINE_FILES = (
     "nvngx_dlssg.dll", "reflex.license.txt", "nvngx_dlss.license.txt",
 )
 TRAINER_SHA256 = "f8d6e5313b51f577ada7dadef94f59106814c6af1a403249cf957092329e8dd5"
-MENYOO_SHA256 = "a2649c67688e181ea2d4700861eaa9c79b769b9e8fbaccbb35b76dc171e8de70"
-MENYOO_FILES = (
-    "mods/MenyooDX12.dll", "MENYOO-LICENSE.txt",
-    "menyooStuff/Fonts/METROPOLIS-UNLICENSE.txt", "menyooStuff/Fonts/Metropolis-Black.otf",
-    "menyooStuff/languages/en-VI.json", "menyooStuff/menyooConfig.ini",
-    "relay/README.txt", "relay/menyoo-relay.exe",
+MENYOO_SHA256 = "620e80f544ad0fcfaa282d35f8e83b953d7e61d698a405ad602a62ecbeba3722"
+MENYOO_PATCHED_SHA256 = "36d968fa98007344d85dd577a228a019fbd447630e22ce5e74e5ecdf515e6746"
+MENYOO_RELEASE_ROOT = "Menyoo-DX12-v4.3.2-Windows-x64/"
+MENYOO_FILES = {
+    "bins/both/MenyooDX12.dll": "mods/MenyooDX12.dll",
+    "LICENSE": "MENYOO-LICENSE.txt",
+    "menyooStuff/version.txt": "menyooStuff/version.txt",
+    "relay/README.txt": "relay/README.txt",
+    "relay/menyoo-relay.exe": "relay/menyoo-relay.exe",
+}
+MENYOO_ASSETS = {
+    "en-VI.json": "menyooStuff/languages/en-VI.json",
+    "menyooConfig.ini": "menyooStuff/menyooConfig.ini",
+    "Fonts/Metropolis-Black.otf": "menyooStuff/Fonts/Metropolis-Black.otf",
+    "Fonts/METROPOLIS-UNLICENSE.txt": "menyooStuff/Fonts/METROPOLIS-UNLICENSE.txt",
+    "Victoria.ini": "menyooStuff/Themes/Victoria.ini",
+    "Victoria.png": "menyooStuff/Headers/Victoria.png",
+}
+MENYOO_TEXT_REPLACEMENTS = (
+    # Both startup notices keep their length and their controller glyphs.
+    (b" Menyoo PC (Metro) loaded. Press \xc0\x11. (Still not F8!)",
+     b" Victoria's Menyoo has loaded.   \xc0\x11.                "),
+    (b" Menyoo PC (Metro) loaded. Press \xc0\x04 or \xc0\x11. (Still not F8!)",
+     b" Victoria's Menyoo has loaded.   \xc0\x04 or \xc0\x11.                "),
+    # The title tag appears once with the toggle glyph and once without it.
+    (b"\xc0\x01 \xc0\x0f \xc2\xb7 MENYOO DX12", b"\xc0\x01 \xc0\x0f \xc2\xb7 VICTORIA   "),
+    (b"\xc0\x0f \xc2\xb7 MENYOO DX12", b"\xc0\x0f \xc2\xb7 VICTORIA   "),
 )
 
 
@@ -69,14 +90,32 @@ def require_digest(path, expected, name):
             raise ValueError(f"{name} does not match Victoria's pinned release")
 
 
+def patch_menyoo(data):
+    """Apply Victoria's same-length text replacements to Menyoo's v4.3.2 DLL."""
+    for old, new in MENYOO_TEXT_REPLACEMENTS:
+        if len(old) != len(new):
+            raise ValueError("Menyoo replacement must keep the original length")
+        count = data.count(old)
+        if count != 1:
+            raise ValueError(f"Menyoo v4.3.2 text pattern found {count} times, expected 1")
+        data = data.replace(old, new)
+    if hashlib.sha256(data).hexdigest() != MENYOO_PATCHED_SHA256:
+        raise ValueError("Patched Menyoo DX12 does not match Victoria's pinned v4.3.2 build")
+    return data
+
+
 def menyoo_files(source):
-    """Read only the confirmed mods-folder build and its theme dependencies."""
-    require_digest(source, MENYOO_SHA256, "Menyoo bundle")
+    """Read the pinned Menyoo DX12 v4.3.2 release, patch its text, and add Victoria's assets."""
+    require_digest(source, MENYOO_SHA256, "Menyoo DX12 v4.3.2")
     with zipfile.ZipFile(source) as archive:
-        files = {name: archive.read(name) for name in MENYOO_FILES}
+        files = {
+            target: archive.read(MENYOO_RELEASE_ROOT + name)
+            for name, target in MENYOO_FILES.items()
+        }
+    files["mods/MenyooDX12.dll"] = patch_menyoo(files["mods/MenyooDX12.dll"])
     art = ROOT / "trainer/menyoo"
-    files["menyooStuff/Themes/Victoria.ini"] = (art / "Victoria.ini").read_bytes()
-    files["menyooStuff/Headers/Victoria.png"] = (art / "Victoria.png").read_bytes()
+    for name, target in MENYOO_ASSETS.items():
+        files[target] = (art / name).read_bytes()
     return files
 
 
@@ -209,7 +248,7 @@ if __name__ == "__main__":
         parser.add_argument(flag, required=True, type=Path)
     addons = parser.add_mutually_exclusive_group()
     addons.add_argument("--trainer", type=Path, help="Legacy Travers trainer (optional)")
-    addons.add_argument("--menyoo", type=Path, help="Pinned Menyoo bundle (requires redistribution permission)")
+    addons.add_argument("--menyoo", type=Path, help="Pinned Menyoo DX12 v4.3.2 release zip (requires redistribution permission)")
     parser.add_argument("--revision", required=True)
     parser.add_argument("--runtime-revision", help="Earlier build commit with identical runtime inputs")
     args = parser.parse_args()

@@ -72,22 +72,49 @@ class PackageVictoria(unittest.TestCase):
                                      'a' * 40, self.sdk, self.root / 'opti.7z', self.streamline, self.dittosr,
                                      None if menyoo else self.trainer, self.output, menyoo=menyoo)
 
-    def test_menyoo_uses_mods_folder_and_original_banner(self):
+    def menyoo_release(self, *, complete=True):
         source = self.root / 'menyoo.zip'
+        texts = package_victoria.MENYOO_TEXT_REPLACEMENTS
+        if not complete:
+            texts = texts[:-1]
+        dll = b'MZ menyoo' + b'\0'.join(old for old, _ in texts) + b'tail'
         with zipfile.ZipFile(source, 'w') as archive:
             for name in package_victoria.MENYOO_FILES:
-                archive.writestr(name, name.encode())
-            archive.writestr('dxgi.dll', b'duplicate proxy')
-            archive.writestr('menyooStuff/Headers/Victoria.png', b'experimental banner')
-        with mock.patch.object(package_victoria, 'MENYOO_SHA256', hashlib.sha256(source.read_bytes()).hexdigest()):
+                archive.writestr(package_victoria.MENYOO_RELEASE_ROOT + name,
+                                 dll if name.endswith('MenyooDX12.dll') else name.encode())
+            archive.writestr(package_victoria.MENYOO_RELEASE_ROOT + 'dxgi.dll', b'duplicate proxy')
+        patched = dll
+        for old, new in texts:
+            patched = patched.replace(old, new)
+        return source, dll, patched
+
+    def test_menyoo_v432_applies_victoria_text_and_uses_repository_assets(self):
+        source, dll, patched = self.menyoo_release()
+        with mock.patch.object(package_victoria, 'MENYOO_SHA256', hashlib.sha256(source.read_bytes()).hexdigest()), \
+                mock.patch.object(package_victoria, 'MENYOO_PATCHED_SHA256', hashlib.sha256(patched).hexdigest()):
             self.make_package(self.sdk_archive(), menyoo=source)
         with zipfile.ZipFile(self.output) as archive:
-            self.assertEqual(archive.read('Victoria/bin/mods/MenyooDX12.dll'), b'mods/MenyooDX12.dll')
-            self.assertEqual(archive.read('Victoria/bin/menyooStuff/Headers/Victoria.png'),
-                             (ROOT / 'trainer/menyoo/Victoria.png').read_bytes())
-            self.assertIn(b'accent_G = 79', archive.read('Victoria/bin/menyooStuff/Themes/Victoria.ini'))
+            self.assertEqual(archive.read('Victoria/bin/mods/MenyooDX12.dll'), patched)
+            self.assertNotEqual(patched, dll)
+            self.assertIn(b"Victoria's Menyoo has loaded.", patched)
+            self.assertIn(b'\xc2\xb7 VICTORIA   ', patched)
+            self.assertNotIn(b'MENYOO DX12', patched)
+            self.assertEqual(archive.read('Victoria/bin/MENYOO-LICENSE.txt'), b'LICENSE')
+            self.assertEqual(archive.read('Victoria/bin/relay/README.txt'), b'relay/README.txt')
+            self.assertEqual(archive.read('Victoria/bin/relay/menyoo-relay.exe'), b'relay/menyoo-relay.exe')
+            self.assertEqual(archive.read('Victoria/bin/menyooStuff/version.txt'), b'menyooStuff/version.txt')
+            for name, target in package_victoria.MENYOO_ASSETS.items():
+                self.assertEqual(archive.read('Victoria/bin/' + target),
+                                 (ROOT / 'trainer/menyoo' / name).read_bytes())
             self.assertNotIn('Victoria/bin/dxgi.dll', archive.namelist())
             self.assertNotIn('Victoria/trainer/GTA6.dll', archive.namelist())
+
+    def test_rejects_menyoo_without_a_victoria_text_pattern(self):
+        source, _, _ = self.menyoo_release(complete=False)
+        with mock.patch.object(package_victoria, 'MENYOO_SHA256', hashlib.sha256(source.read_bytes()).hexdigest()):
+            with self.assertRaisesRegex(ValueError, 'pattern'):
+                self.make_package(self.sdk_archive(), menyoo=source)
+        self.assertFalse(self.output.exists())
 
     def test_release_includes_frame_generation_runtime(self):
         self.make_package(self.sdk_archive())

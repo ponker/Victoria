@@ -9,10 +9,12 @@ publish.workspace = true
 
 [dependencies]
 blake3.workspace = true
+smallvec.workspace = true
 zlib-rs.workspace = true
 tracing.workspace = true
 larp-core.workspace = true
 larp-tracy.workspace = true
+larp-overlay.workspace = true
 anyhow.workspace = true
 larp-formats.workspace = true
 larp-pipeline.workspace = true

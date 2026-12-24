@@ -346,12 +346,17 @@ fn env_with(
                 .map(|c| c.value)
                 .or_else(|| t.parse::<f64>().ok().filter(|v| (0.33..=1.0).contains(v)))
         }
-        Target::Field { .. } => text
-            .trim()
-            .parse::<u32>()
-            .ok()
-            .filter(|r| (1..=1000).contains(r))
-            .map(f64::from),
+        Target::Field { .. } => {
+            let t = text.trim();
+            if s.key == "frame_rate" && t.eq_ignore_ascii_case("unlimited") {
+                Some(0.0)
+            } else {
+                t.parse::<u32>()
+                    .ok()
+                    .filter(|r| (1..=1000).contains(r))
+                    .map(f64::from)
+            }
+        }
         // One of the option's own values, by its text, or its number; off
         // (`off` or `0`) also leaves the title's upscaler unhooked
         // (`larp_gpu::dlss::wanted`).
@@ -464,6 +469,7 @@ fn env_values(s: &Setting) -> String {
     };
     match s.target {
         Target::UpscalerScale => format!("{}, or a number from 0.33 to 1", names()),
+        Target::Field { .. } if s.key == "frame_rate" => "a whole number from 1 to 1000, or unlimited".to_owned(),
         Target::Field { .. } => "a whole number from 1 to 1000".to_owned(),
         Target::Upscaler => format!("{}, or 0 to 3", names()),
         Target::FrameGenerator => format!("{}, or 1 to 4", names()),
@@ -2454,6 +2460,7 @@ mod tests {
         // `LARP_FRAME_RATE` is a field too, and no switch.
         const VAR: &str = "LARP_TEST_CAMERA_FRAME_RATE";
         assert_eq!(from_env("frame_rate", VAR, "144"), Some(144.0));
+        assert_eq!(from_env("frame_rate", VAR, "unlimited"), Some(0.0));
         assert_eq!(from_env("frame_rate", VAR, "off"), None);
         assert_eq!(from_env("frame_rate", VAR, "0"), None);
     }

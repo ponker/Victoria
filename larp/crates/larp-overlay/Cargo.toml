@@ -1,0 +1,15 @@
+[package]
+name = "larp-overlay"
+description = "The performance HUD's look: theme, text, drawing, panels and hit testing. No D3D12 or Windows."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ab_glyph = "0.2"
+png = "0.18"
+
+[lints]
+workspace = true

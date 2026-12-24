@@ -11,6 +11,7 @@ use rust_glass::prelude::*;
 use rust_glass::winit::window::ResizeDirection;
 
 use crate::app::Page;
+use crate::fx;
 use crate::window;
 
 /// Height of the bar, in points.
@@ -34,6 +35,7 @@ pub const PAGES: [(Page, &str); 7] = [
 /// What the bar needs to know about the launcher.
 pub struct Header<'a> {
     pub page: &'a mut Page,
+    pub glow: Option<ImageId>,
 }
 
 /// Draws the bar, returning the rectangle the pages below it may use.
@@ -47,6 +49,47 @@ pub fn header(ctx: &mut Context, header: &mut Header) -> Rect {
 
     region(ctx, "header", bar, |ui| {
         let mid = HEADER * 0.5;
+        let time = ui.ctx.time as f32;
+        let accent = ui.ctx.theme.accent;
+        let glow = header.glow;
+
+        // A dark glass wash under the bar keeps the tabs legible over the bright sky, with two very
+        // slow light sweeps drifting across it so the top of the window stays alive.
+        {
+            let mut p = ui.painter();
+            p.gradient(
+                bar,
+                0.0,
+                Color::rgba(0.020, 0.015, 0.042, 0.34),
+                Color::rgba(0.030, 0.020, 0.058, 0.0),
+                vec2(0.0, 1.0),
+            );
+            if let Some(g) = glow {
+                let x1 = bar.left() + bar.width() * (0.5 + 0.5 * (time * 0.14).sin());
+                fx::glow(
+                    &mut p,
+                    g,
+                    vec2(x1, bar.top() + HEADER * 0.28),
+                    vec2(bar.width() * 0.34, 120.0),
+                    Color::rgba(1.0, 0.34, 0.64, 0.075),
+                );
+                let x2 = bar.left() + bar.width() * (0.5 - 0.5 * (time * 0.10 + 0.8).sin());
+                fx::glow(
+                    &mut p,
+                    g,
+                    vec2(x2, bar.top() + HEADER * 0.18),
+                    vec2(bar.width() * 0.26, 100.0),
+                    Color::rgba(0.56, 0.40, 1.0, 0.055),
+                );
+            }
+            p.gradient(
+                Rect::from_min_size(vec2(bar.left(), bar.max.y - 1.0), vec2(bar.width(), 1.0)),
+                0.0,
+                Color::white(0.0),
+                Color::white(0.07),
+                vec2(1.0, 0.0),
+            );
+        }
 
         // The whole bar drags the window. Registered before the controls so they win the hit test
         // where they are drawn (rust-glass prefers the widget registered last under the pointer).
@@ -67,28 +110,50 @@ pub fn header(ctx: &mut Context, header: &mut Header) -> Rect {
         // labels stay on their old line and the rule has room below them.
         let row = Rect::from_min_size(vec2(screen.center().x - 320.0, mid - 17.0), vec2(640.0, 34.0));
         ui.in_rect(Id::new("pages"), row, |ui| {
+            let mut active_rule: Option<Rect> = None;
             ui.horizontal_centered(|ui| {
                 for (page, label) in PAGES {
                     let on = *header.page == page;
-                    let response = ui.add(Button::new(label).plain());
+                    let accent = ui.ctx.theme.accent;
+                    let response = ui.add(Button::new(label).plain().text_color(if on { accent } else { Color::WHITE }));
                     if on {
-                        // The rule sits under the whole name, not a stub at its centre: sized to
-                        // the label, dropped just below the text and clear of its descenders so
-                        // nothing crosses the letters.
-                        let accent = ui.ctx.theme.accent;
+                        // The active page gets a glowing pink underline under the label.
                         let text = response.rect;
                         let width = (text.width() - 6.0).max(0.0);
-                        let rule = Rect::from_min_size(
+                        active_rule = Some(Rect::from_min_size(
                             vec2(text.center().x - width * 0.5, text.bottom() + 6.0),
                             vec2(width, 2.0),
-                        );
-                        ui.painter().fill(rule, Corner::Radius(1.0), accent);
+                        ));
                     }
                     if response.clicked {
                         *header.page = page;
                     }
                 }
             });
+            if let Some(rule) = active_rule {
+                // The underline slides between tabs on a spring instead of jumping.
+                let x = ui.ctx.animate(Id::new("tab-underline-x"), rule.center().x, Tuning::SMOOTH);
+                let w = ui.ctx.animate(Id::new("tab-underline-w"), rule.width(), Tuning::SMOOTH);
+                let y = rule.center().y;
+                let animated = Rect::from_center_size(vec2(x, y), vec2(w.max(6.0), 2.0));
+                let pulse = 0.5 + 0.5 * (time * 2.1).sin();
+                let mut p = ui.painter();
+                if let Some(g) = glow {
+                    fx::glow(
+                        &mut p,
+                        g,
+                        vec2(x, y + 1.0),
+                        vec2((w.max(6.0) * 2.2).max(86.0), 26.0),
+                        accent.alpha(0.20 + 0.07 * pulse),
+                    );
+                }
+                p.fill(animated, Corner::Radius(1.0), accent);
+                p.fill(
+                    Rect::from_center_size(vec2(x, y), vec2((w.max(6.0)) * 0.56, 1.0)),
+                    Corner::Radius(0.5),
+                    Color::white(0.34 + 0.10 * pulse),
+                );
+            }
         });
 
         // Minimise and close: thin lines, as our launcher draws them rather than Windows' own.

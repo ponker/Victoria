@@ -4,6 +4,7 @@ param(
     [switch]$SeriesS,
     [switch]$Diagnostic,
     [switch]$SkipPreload,
+    [switch]$PreloadOnly,
     [switch]$SkipIntro,
     [ValidateRange(0, 24)][int]$PipelineWorkers = 0,
     [switch]$NoDlss,
@@ -122,6 +123,7 @@ if ($doPreload) {
         exit 1
     }
 }
+if ($PreloadOnly) { exit 0 }
 Write-Output 'Starting game...'
 $preloadOnly = ([string]$env:LARP_PRELOAD).Trim() -match '^(?i:1|on|true|yes)$'
 Invoke-LarpRun -Playable:(-not $preloadOnly)

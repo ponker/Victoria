@@ -2405,7 +2405,7 @@ fn decode_rehydrate_bytes(bytes: &[u8]) -> Option<RawRehydrateDesc> {
 
 /// One structure of a call, as the host builds it.
 #[derive(Default)]
-struct Job {
+pub(crate) struct Job {
     dest: u64,
     /// An ordered removal only. No inputs or resources are prepared for this entry.
     refused: bool,
@@ -2528,13 +2528,24 @@ fn recording_jobs(jobs: &mut [Job], mut clear: impl FnMut(u64)) -> impl Iterator
 /// it lies in, when its host size fits the range the title gave it ([`placed`], decided here,
 /// where no lock of the layer is held: the arena's entries take a lock of the title's), with
 /// the scratch the title gave it ([`title_scratch`]).
+const BUILD_SCRATCH_INLINE: usize = 16;
+type BuildScratches = smallvec::SmallVec<[u64; BUILD_SCRATCH_INLINE]>;
+
+fn collect_build_scratches(addresses: impl ExactSizeIterator<Item = u64>) -> BuildScratches {
+    if addresses.len() <= BUILD_SCRATCH_INLINE {
+        addresses.collect()
+    } else {
+        BuildScratches::from_vec(addresses.collect())
+    }
+}
+
 fn read_build_batch_with(
     base: u64,
     count: usize,
     read_bytes: &mut impl FnMut(u64, &mut [u8]) -> bool,
-) -> (Vec<u64>, Vec<(usize, u64, Result<Header, Refusal>, Vec<u64>)>) {
+) -> (BuildScratches, Vec<(usize, u64, Result<Header, Refusal>, Vec<u64>)>) {
     if count == 0 || base == 0 {
-        return (Vec::new(), Vec::new());
+        return (BuildScratches::new(), Vec::new());
     }
     // Batch-read all 80-byte build descriptions in one call when contiguous and readable;
     // fall back to per-entry reads if the batch spans an unreadable boundary.
@@ -2546,17 +2557,16 @@ fn read_build_batch_with(
             let mut raw = vec![RawBuildDesc::default(); count];
             read_slice_with(base, &mut raw, read_bytes).then_some(raw)
         });
-    let scratches: Vec<u64> = match &batch {
-        Some(raw) => raw.iter().map(|r| r.prefix.scratch).collect(),
-        None => (0..count as u64)
-            .map(|i| {
-                i.checked_mul(80)
-                    .and_then(|off| base.checked_add(off))
-                    .and_then(|d| d.checked_add(0x28))
-                    .and_then(|a| read_with::<u64>(a, read_bytes))
-                    .unwrap_or(0)
-            })
-            .collect(),
+    let scratches = match &batch {
+        Some(raw) => collect_build_scratches(raw.iter().map(|r| r.prefix.scratch)),
+        None => collect_build_scratches((0..count).map(|i| {
+            (i as u64)
+                .checked_mul(80)
+                .and_then(|off| base.checked_add(off))
+                .and_then(|d| d.checked_add(0x28))
+                .and_then(|a| read_with::<u64>(a, read_bytes))
+                .unwrap_or(0)
+        })),
     };
     let mut entries = Vec::with_capacity(count);
     for i in 0..count {
@@ -2602,16 +2612,25 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
     // Every description's scratch address (+0x28): each build's range ends where the next of
     // the call begins.
     let (scratches, entries) = read_build_batch_with(descs as u64, count, &mut read_title_bytes);
+    // An update build chooses update vs full from the structure currently
+    // published at its destination. If that structure is still queued on
+    // this list, emit the queue before planning the update.
+    let updates: Vec<u64> = entries
+        .iter()
+        .filter_map(|(_, dest, hdr, _)| {
+            matches!(hdr, Ok(h) if !h.top && h.flags & 0x20 != 0).then_some(*dest)
+        })
+        .collect();
+    if !updates.is_empty()
+        && crate::list::rt_superbatch_overlaps_dests(list as crate::object::This, &updates)
+    {
+        crate::list::flush_rt_hook(list as crate::object::This, crate::rt_superbatch::FlushReason::RtOther);
+    }
     let mut jobs: Vec<Job> = Vec::new();
     for (i, dest, hdr, posts) in entries {
         if let Some(mut job) = job_with_header(dest, hdr) {
             job.posts = posts;
             size_job(ready, &mut job);
-            // An update writes where its source stands and needs the source's bytes (D3D12: "the
-            // memory requirement for the output acceleration structure is the same as in the
-            // input"), not a full build's: the title updates a compacted structure in the range
-            // it allocated at the compacted size. An update with no structure to update is made
-            // a full build ([`record_jobs`]) and needs a full build's.
             let plan = job.reservation(&jobs, || {
                 map_read().as_ref().and_then(|m| m.get(&dest)).map(BuildSource::from)
             });
@@ -2638,7 +2657,9 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
             refuse_build(&mut jobs, dest, clear_destination);
         }
     }
-    record(list, jobs, false);
+    if let Some(jobs) = try_queue_bottom(list, jobs, false) {
+        record(list, jobs, false);
+    }
 }
 
 /// The scratch the title gave the build: its address `at` in the
@@ -2795,6 +2816,9 @@ pub(crate) fn rehydrated(list: usize, count: u32, descs: *const u8, cpu: *const 
     let mut jobs = Vec::new();
     // (the description's index, its address, its destination, its pre-decoded inputs header)
     let dests = read_rehydrate_batch_with(descs as u64, count, &mut read_title_bytes);
+    // Refusals clear destinations in call order; emit queued builds first so
+    // the clears apply after those builds publish.
+    crate::list::flush_rt_hook(list as crate::object::This, crate::rt_superbatch::FlushReason::RtOther);
     // A rehydrate where a structure stands: the title rehydrates a blob again while its
     // resource is loaded (or names one where its memory was not seen taken back).
     let over = map_read().as_ref().map_or(0, |m| dests.iter().filter(|e| m.contains_key(&e.2)).count());
@@ -2836,6 +2860,9 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
             );
         }
     }
+    // Source structures still queued on this list must publish before the
+    // copy's map snapshot and placement.
+    crate::list::flush_rt_hook(list as crate::object::This, crate::rt_superbatch::FlushReason::RtOther);
     // Snapshot the source for placement. The map is not held over the
     // title's arena entries ([`placed`]), so validate again before recording.
     let sized = map_read().as_ref().and_then(|m| m.get(&source)).map(|from| {
@@ -2874,6 +2901,8 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
             gone(m, dest);
             return false;
         };
+        // A copy can read only a source built on this list (or earlier), so
+        // any queued bottom-level wave must land before it is recorded.
         // A replacement may need a larger destination or a different
         // source interval. A compact destination cannot hold a full clone.
         if (from.gpu, from.size, from.top) != source_layout
@@ -3674,18 +3703,214 @@ fn record(list: usize, mut jobs: Vec<Job>, rehydrate: bool) {
     }
     let Some(ready) = made() else { return };
     let done = crate::list::with_recording(list as crate::object::This, |l| {
-        for (copy, at, len) in &copies {
-            copy.refresh(l, *at, *len, Ask::sized(Who::RtRange, *len));
-        }
-        let mut passes = false;
-        for run in build_runs(&mut jobs) {
-            passes |= record_jobs(ready, l, run, rehydrate);
-        }
+        // Direct RT records (TLAS, rehydrate) must come after any queued
+        // bottom-level builds on the same host list.
+        let mut passes = crate::rt::flush_superbatch(l, crate::rt_superbatch::FlushReason::RtOther);
+        passes |= record_into_host(ready, l, &mut jobs, copies, rehydrate);
         passes
     });
     if done.is_none() {
         C[C_NO_LIST].fetch_add(1, Ordering::Relaxed);
         clear_refusals(&jobs);
+    }
+}
+
+fn job_dest_span(j: &Job) -> (u64, u64) {
+    rt_interval(j.dest, j.placed_bytes.max(j.info.ResultDataMaxSizeInBytes).max(1))
+}
+
+/// Whether any queued bottom-level build on this host list targets a range
+/// containing an update destination in `dests`.
+pub(crate) fn queued_overlaps_dests(l: &HostList, dests: &[u64]) -> bool {
+    let queue = l.rt_superbatch_mut();
+    for wave in queue.iter() {
+        for job in &wave.jobs {
+            let (lo, hi) = job_dest_span(job);
+            if dests.iter().any(|&dest| dest >= lo && dest < hi) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Decides whether this call may sit behind earlier bottom-level builds on
+/// the same host list. Dests must not overlap any already queued dest (an
+/// update would need the earlier build's map entry first). Title scratch may
+/// alias: the fused wave replaces it with disjoint layer scratch when within
+/// budget, and otherwise keeps the normal overlap barriers in `record_jobs`.
+fn can_enqueue_bottom(jobs: &[Job], queued: &[crate::rt_superbatch::PendingWave]) -> bool {
+    if jobs.is_empty() || !crate::perf_flags::opt_rt_superbatch() {
+        return false;
+    }
+    let count = queued.iter().map(|w| w.jobs.len()).sum::<usize>().saturating_add(jobs.len());
+    if count > crate::rt_superbatch::MAX_PENDING_FUSED {
+        return false;
+    }
+    let mut spans: Vec<(u64, u64)> = Vec::with_capacity(count);
+    for wave in queued {
+        for j in &wave.jobs {
+            if j.top || j.refused {
+                return false;
+            }
+            spans.push(job_dest_span(j));
+        }
+    }
+    for j in jobs {
+        if j.top || j.refused {
+            return false;
+        }
+        let d = job_dest_span(j);
+        if spans.iter().any(|&old| ranges_overlap(d, old)) {
+            return false;
+        }
+        spans.push(d);
+    }
+    true
+}
+
+/// Queues a bottom-level call for a later fused `record_jobs` wave. If the
+/// queue is full or a destination overlaps, the old queue is emitted first
+/// and the new call is then considered normally.
+fn try_queue_bottom(list: usize, jobs: Vec<Job>, rehydrate: bool) -> Option<Vec<Job>> {
+    if rehydrate || jobs.is_empty() || !crate::perf_flags::opt_rt_superbatch() || list == 0 {
+        return Some(jobs);
+    }
+    let mut jobs = Some(jobs);
+    let mut lost = false;
+    let handled = crate::list::with_host_recording(list as crate::object::This, |l| {
+        let queued = jobs.take().and_then(|jobs| try_queue_on_host(l, jobs, &mut lost));
+        (queued, lost)
+    });
+    match handled {
+        Some(queued) => queued.flatten(),
+        // Not one of our recording lists: let `record` report C_NO_LIST and
+        // clear refusals exactly as before.
+        None => Some(jobs.unwrap_or_default()),
+    }
+}
+
+fn try_queue_on_host(l: &HostList, jobs: Vec<Job>, lost: &mut bool) -> Option<Option<Vec<Job>>> {
+    if jobs.is_empty() || !can_enqueue_bottom(&jobs, &[]) {
+        return Some(Some(jobs));
+    }
+    let mut queue = l.rt_superbatch_mut();
+    let pending = pending_now(&queue);
+    if pending == 0 {
+        if !crate::rt_superbatch::can_fuse(jobs.len()) {
+            return Some(Some(jobs));
+        }
+        let copies = COPIES.with(|c| std::mem::take(&mut *c.borrow_mut()));
+        let count = jobs.len();
+        queue.push(crate::rt_superbatch::PendingWave { jobs, copies });
+        l.set_rt_superbatch_pending(count);
+        return Some(None);
+    }
+    if pending + jobs.len() > crate::rt_superbatch::MAX_PENDING_FUSED
+        || !can_enqueue_bottom(&jobs, &queue)
+    {
+        let queued = std::mem::take(&mut *queue);
+        l.set_rt_superbatch_pending(0);
+        drop(queue);
+        let total: usize = queued.iter().map(|w| w.jobs.len()).sum::<usize>();
+        let mut jobs_old = Vec::with_capacity(total);
+        let mut copies = Vec::new();
+        for mut w in queued {
+            copies.extend(w.copies);
+            jobs_old.append(&mut w.jobs);
+        }
+        if let Some(ready) = made() {
+            *lost |= record_into_host(ready, l, &mut jobs_old, copies, false);
+        } else {
+            clear_refusals(&jobs_old);
+        }
+        if !crate::rt_superbatch::can_fuse(jobs.len()) {
+            return Some(Some(jobs));
+        }
+        let mut queue = l.rt_superbatch_mut();
+        let pending_after = pending_now(&queue);
+        let copies = COPIES.with(|c| std::mem::take(&mut *c.borrow_mut()));
+        let count = jobs.len();
+        queue.push(crate::rt_superbatch::PendingWave { jobs, copies });
+        l.set_rt_superbatch_pending(pending_after + count);
+        return Some(None);
+    }
+    let copies = COPIES.with(|c| std::mem::take(&mut *c.borrow_mut()));
+    let count = jobs.len();
+    queue.push(crate::rt_superbatch::PendingWave { jobs, copies });
+    l.set_rt_superbatch_pending(pending + count);
+    Some(None)
+}
+
+fn pending_now(queue: &[crate::rt_superbatch::PendingWave]) -> usize {
+    queue.iter().map(|w| w.jobs.len()).sum()
+}
+
+/// Records the collected jobs and returns whether any of the layer's compute
+/// passes ran (the title's cached compute bindings are then stale).
+fn record_into_host(
+    ready: &Ready,
+    l: &HostList,
+    jobs: &mut [Job],
+    copies: Vec<(Arc<crate::shadow::Shadow>, u64, u64)>,
+    rehydrate: bool,
+) -> bool {
+    for (copy, at, len) in &copies {
+        copy.refresh(l, *at, *len, Ask::sized(Who::RtRange, *len));
+    }
+    let mut passes = false;
+    for run in build_runs(jobs) {
+        passes |= record_jobs(ready, l, run, rehydrate);
+    }
+    passes
+}
+
+/// Flushes one host list's queued bottom-level calls as one fused wave.
+/// Returns whether the flush recorded one of the layer's compute passes.
+/// Callers that hold the title list's draw state must invalidate its cached
+/// compute bindings (`State::host_compute_lost`) when this returns true.
+pub(crate) fn flush_superbatch(l: &HostList, _reason: crate::rt_superbatch::FlushReason) -> bool {
+    if !crate::perf_flags::opt_rt_superbatch() || !l.has_rt_superbatch() {
+        return false;
+    }
+    let mut queue = l.rt_superbatch_mut();
+    if queue.is_empty() {
+        l.set_rt_superbatch_pending(0);
+        return false;
+    }
+    let mut waves = std::mem::take(&mut *queue);
+    l.set_rt_superbatch_pending(0);
+    drop(queue);
+    let total: usize = waves.iter().map(|w| w.jobs.len()).sum();
+    let mut jobs = Vec::with_capacity(total);
+    let mut copies = Vec::new();
+    for mut wave in waves.drain(..) {
+        copies.extend(wave.copies);
+        jobs.append(&mut wave.jobs);
+    }
+    let Some(ready) = made() else {
+        clear_refusals(&jobs);
+        return false;
+    };
+    record_into_host(ready, l, &mut jobs, copies, false)
+}
+
+/// Drops queued RT builds when the host list is reset/cleared without
+/// recording them (their destinations were never published in the map).
+pub(crate) fn discard_superbatch(l: &HostList) {
+    if !crate::perf_flags::opt_rt_superbatch() || !l.has_rt_superbatch() {
+        return;
+    }
+    let mut queue = l.rt_superbatch_mut();
+    if queue.is_empty() {
+        l.set_rt_superbatch_pending(0);
+        return;
+    }
+    let waves = std::mem::take(&mut *queue);
+    l.set_rt_superbatch_pending(0);
+    drop(queue);
+    for wave in waves {
+        clear_refusals(&wave.jobs);
     }
 }
 
@@ -4362,21 +4587,75 @@ fn record_jobs(ready: &Ready, l: &HostList, jobs: &mut [Job], rehydrate: bool) -
     if descs.is_empty() {
         return passes;
     }
-    // The layer's scratch, for a rehydrate call's builds.
-    SCRATCH_MOST.fetch_max(scratch_len, Ordering::Relaxed);
-    let scratch = if scratch_len == 0 {
-        None
-    } else {
-        let Some(scratch) = buffer(scratch_len, BufferUse::Scratch) else {
-            // The structures stay mapped but unbuilt this time: they are taken out.
-            let mut m = map();
-            for (_, k, _) in &descs {
-                m.as_mut().and_then(|m| gone(m, jobs[*k].dest));
+    // A fused bottom-level wave gets disjoint slices from the layer's
+    // scratch buffer, so the wave needs no per-build barrier even when the
+    // title reused one scratch range. Keep title scratch (with the normal
+    // overlap barriers) if destinations overlap or the layer buffer would
+    // exceed the VRAM budget or fail to allocate.
+    let mut layer_saved: Option<(Vec<Result<u64, u64>>, u64)> = None;
+    if !rehydrate
+        && jobs.len() > 1
+        && scratch_len == 0
+        && descs.iter().all(|(_, k, _)| !jobs[*k].top)
+    {
+        let mut dests: Vec<(u64, u64)> = Vec::with_capacity(descs.len());
+        let mut disjoint = true;
+        let mut fits = true;
+        let mut total_scratch = 0u64;
+        for (i, &(_, need, size)) in scratch_at.iter().enumerate() {
+            let k = descs[i].1;
+            let d = rt_interval(jobs[k].dest, size);
+            if dests.iter().any(|&old| ranges_overlap(d, old)) {
+                disjoint = false;
+                break;
             }
-            return passes;
-        };
-        Some(scratch)
-    };
+            dests.push(d);
+            let Some(align) = need.max(1).checked_add(255).map(|n| n & !255) else {
+                fits = false;
+                break;
+            };
+            match total_scratch.checked_add(align) {
+                Some(next) if next <= crate::rt_superbatch::MAX_FUSED_SCRATCH_BYTES => {
+                    total_scratch = next;
+                }
+                _ => {
+                    fits = false;
+                    break;
+                }
+            }
+        }
+        if disjoint && fits && descs.len() > 1 {
+            let saved: Vec<Result<u64, u64>> = scratch_at.iter().map(|e| e.0).collect();
+            let mut off = 0u64;
+            for entry in scratch_at.iter_mut() {
+                entry.0 = Err(off);
+                off += entry.1.max(1).checked_add(255).map_or(0, |n| n & !255);
+            }
+            scratch_len = off;
+            layer_saved = Some((saved, 0));
+        }
+    }
+    // The layer's scratch, for a rehydrate call's builds and a fused bottom wave.
+    let mut scratch = if scratch_len > 0 { buffer(scratch_len, BufferUse::Scratch) } else { None };
+    if scratch.is_none()
+        && scratch_len > 0
+        && let Some((saved, old_len)) = layer_saved.take()
+    {
+        for (entry, at) in scratch_at.iter_mut().zip(saved) {
+            entry.0 = at;
+        }
+        scratch_len = old_len;
+        scratch = if scratch_len > 0 { buffer(scratch_len, BufferUse::Scratch) } else { None };
+    }
+    SCRATCH_MOST.fetch_max(scratch_len, Ordering::Relaxed);
+    if scratch_len > 0 && scratch.is_none() {
+        // The structures stay mapped but unbuilt this time: they are taken out.
+        let mut m = map();
+        for (_, k, _) in &descs {
+            m.as_mut().and_then(|m| gone(m, jobs[*k].dest));
+        }
+        return passes;
+    }
     // SAFETY: a live buffer.
     let base = scratch.as_ref().map_or(0, |s| unsafe { s.GetGPUVirtualAddress() });
     for ((desc, _, _), &(at, _, _)) in descs.iter_mut().zip(&scratch_at) {
@@ -4787,7 +5066,7 @@ fn arrays_end(at: u64, len: u64) {
 /// one at another place (counted: must be 0; a list recorded before then reads the old one,
 /// which is short of the new structure's instances). `None` when the pool has no room
 /// (counted): only an empty top level can still build.
-/// Flush any pending RT batch once before a TLAS pass (including an empty TLAS
+/// Flush deferred RT barriers before a TLAS pass (including an empty TLAS
 /// whose `instance_array` is prepared even when `job.instances` is `None`).
 fn flush_before_tlas_instances(l: &crate::host::HostList, has_top: bool) {
     if has_top {
@@ -9295,7 +9574,7 @@ mod batched_read_tests {
                 || bounded_reader(POST_BASE, &pb_backing)(at, dst)
         };
         let (scratches, entries) = read_build_batch_with(BASE, 2, &mut combined_reader);
-        assert_eq!(scratches, vec![0xA000, 0xB000]);
+        assert_eq!(scratches.as_slice(), &[0xA000, 0xB000]);
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].0, 0);
         assert_eq!(entries[0].1, 0x1111_0000);
@@ -9309,7 +9588,7 @@ mod batched_read_tests {
         // Case B: 32-byte partial prefix (dest + 24-byte inputs readable, post/scratch unreadable).
         let (scratches_short, entries_short) =
             read_build_batch_with(BASE, 1, &mut bounded_reader(BASE, &e0[..32]));
-        assert_eq!(scratches_short, vec![0]);
+        assert_eq!(scratches_short.as_slice(), &[0]);
         assert_eq!(entries_short.len(), 1);
         assert_eq!(entries_short[0].1, 0x1111_0000);
         assert_eq!(entries_short[0].2, Ok(Header { top: false, flags: 5, count: 4, descs: 0x5555_0000 }));
@@ -9339,5 +9618,57 @@ mod batched_read_tests {
                 (1, REH_BASE + 48, 0xBEEF_0000, Ok(Header { top: false, flags: 0x24, count: 9, descs: 0x8888_0000 })),
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod rt_superbatch_queue_tests {
+    use super::{Job, can_enqueue_bottom};
+    use crate::rt_superbatch::{MAX_PENDING_FUSED, PendingWave};
+
+    fn bottom(dest: u64, bytes: u64, scratch: Option<(u64, u64)>) -> Job {
+        let mut job = Job::default();
+        job.dest = dest;
+        job.placed_bytes = bytes;
+        job.info.ResultDataMaxSizeInBytes = bytes;
+        job.scratch = scratch;
+        job
+    }
+
+    fn wave(jobs: Vec<Job>) -> PendingWave {
+        PendingWave { jobs, copies: Vec::new() }
+    }
+
+    #[test]
+    fn disjoint_destinations_may_share_a_wave_even_with_shared_title_scratch() {
+        let scratch = Some((0x1000_0000, 4096));
+        let first = bottom(0x2000_0000, 256, scratch);
+        let second = bottom(0x2000_1000, 256, scratch);
+        assert!(can_enqueue_bottom(&[first], &[]));
+        let queued = wave(vec![bottom(0x2000_0000, 256, scratch)]);
+        assert!(can_enqueue_bottom(&[second], &[queued]));
+    }
+
+    #[test]
+    fn overlapping_destinations_reject_queueing() {
+        let queued = wave(vec![bottom(0x2000_0000, 256, None)]);
+        let overlap = bottom(0x2000_0080, 256, None);
+        assert!(!can_enqueue_bottom(&[overlap], &[queued]));
+        // Adjacent intervals are fine.
+        let adjacent = bottom(0x2000_0100, 256, None);
+        assert!(can_enqueue_bottom(&[adjacent], &[wave(vec![bottom(0x2000_0000, 256, None)])]));
+    }
+
+    #[test]
+    fn top_refused_and_oversized_calls_stay_on_the_direct_path() {
+        let mut top = bottom(0x2000_0000, 64, None);
+        top.top = true;
+        assert!(!can_enqueue_bottom(&[top], &[]));
+        let mut refused = bottom(0x2000_0000, 64, None);
+        refused.refused = true;
+        assert!(!can_enqueue_bottom(&[refused], &[]));
+        let many: Vec<Job> =
+            (0..=MAX_PENDING_FUSED as u64).map(|i| bottom(0x3000_0000 + i * 0x1000, 64, None)).collect();
+        assert!(!can_enqueue_bottom(&many, &[]));
     }
 }

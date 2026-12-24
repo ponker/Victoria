@@ -195,6 +195,41 @@ fn card() -> Option<(String, Vendor, u64, Option<Display>)> {
     Some((name, Vendor::of(desc.VendorId), (desc.DedicatedVideoMemory as u64) >> 20, display))
 }
 
+/// Every mode the primary display reports, as `(width, height, refresh_hz)`,
+/// unique and sorted. Empty when Windows cannot enumerate them.
+#[cfg(windows)]
+pub fn display_modes() -> Vec<(u32, u32, u32)> {
+    use windows_sys::Win32::Graphics::Gdi::{DEVMODEW, EnumDisplaySettingsW};
+    let mut modes = Vec::new();
+    // EnumDisplaySettingsW takes a zero-based mode index and returns 0 for the
+    // first index past the end. The cap guards against a driver that never
+    // ends the enumeration.
+    for index in 0..4096u32 {
+        // SAFETY: a zeroed DEVMODEW with its size set, filled by the call.
+        let mut mode: DEVMODEW = unsafe { std::mem::zeroed() };
+        mode.dmSize = size_of::<DEVMODEW>() as u16;
+        // SAFETY: the primary display (null name), `mode` lives through the call.
+        if unsafe { EnumDisplaySettingsW(std::ptr::null(), index, &mut mode) } == 0 {
+            break;
+        }
+        if mode.dmBitsPerPel != 0 && mode.dmBitsPerPel != 32 {
+            continue;
+        }
+        let hz = mode.dmDisplayFrequency;
+        if mode.dmPelsWidth > 0 && mode.dmPelsHeight > 0 && hz > 1 {
+            modes.push((mode.dmPelsWidth, mode.dmPelsHeight, hz));
+        }
+    }
+    modes.sort_unstable();
+    modes.dedup();
+    modes
+}
+
+#[cfg(not(windows))]
+pub fn display_modes() -> Vec<(u32, u32, u32)> {
+    Vec::new()
+}
+
 /// The primary display's mode: width, height and refresh rate (0 when not
 /// known; 1 is Windows' "the hardware's default").
 #[cfg(windows)]

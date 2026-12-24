@@ -1329,6 +1329,26 @@ pub struct FenceWait {
     pub default_compare: usize,
 }
 
+/// The title's own frame limiter, game and camera timer, and the frame rate
+/// it tells its scripts: patched so the runtime's frame events pace frames at
+/// any cap, including unlimited, while game time keeps to measured seconds.
+#[derive(Debug, Clone, Copy)]
+pub struct FramePacing {
+    /// The two loads of the nominal frame duration (`+0x6849844`) in the game
+    /// and camera timers (`0x2226040`, `0x22264d0`), pointed at the timer's own
+    /// minimum step (`+0x6847660`, 1/3000 s after the title's initialization)
+    /// so the step is the measured frame time, not the target interval.
+    pub nominal_step_loads: [Load; 2],
+    /// The title limiter's deadline branch at `0x12062c`, removed so frames
+    /// fall through to its completion path and wait on the runtime's frame
+    /// events instead.
+    pub limiter_wait: Load,
+    /// The head of the function at `0x3eaf5d0` that tells scripts the frame
+    /// rate, made `mov eax, 59; ret` so their per-frame counts keep the
+    /// title's own scaling above 60.
+    pub scripts_fps: Load,
+}
+
 /// The hooks of one build.
 #[derive(Debug, Clone, Copy)]
 pub struct Hooks {
@@ -1412,6 +1432,8 @@ pub struct Hooks {
     /// `stream_band`).
     pub stream_band: Option<Function>,
     pub settings: Option<SettingsManager>,
+    /// The title-side frame pacing, timer and script-rate patches.
+    pub frame_pacing: Option<FramePacing>,
     /// The title's world LOD scale and the metres global beside it, which
     /// the layer's `lod_scale` option holds (`apps/larp` `hooks.rs`
     /// `lod_scale`).
@@ -1959,6 +1981,37 @@ const HOOKS: &[Hooks] = &[Hooks {
         pending_flag_at: 0x2488,
         restart_flag_at: 0x248B,
         set_slot: 0x40,
+    }),
+    frame_pacing: Some(FramePacing {
+        nominal_step_loads: [
+            // vmovss xmm4, [rip + disp32]: nominal step -> minimum step in the
+            // game timer's step function (0x2226040).
+            Load {
+                rva: 0x222_605A,
+                old: &[0xC5, 0xFA, 0x10, 0x25, 0xE2, 0x37, 0x62, 0x04],
+                new: &[0xC5, 0xFA, 0x10, 0x25, 0xFE, 0x15, 0x62, 0x04],
+            },
+            // vmovss xmm1, [rip + disp32]: the same in the camera's timer set
+            // (0x2226833, the frame's own timer at 0x22264d0).
+            Load {
+                rva: 0x222_6854,
+                old: &[0xC5, 0xFA, 0x10, 0x0D, 0xE8, 0x2F, 0x62, 0x04],
+                new: &[0xC5, 0xFA, 0x10, 0x0D, 0x04, 0x0E, 0x62, 0x04],
+            },
+        ],
+        // jbe +0x85 (elapsed <= deadline: wait it out) -> six nops, so the
+        // limiter keeps its timestamps and returns through the completion path.
+        limiter_wait: Load {
+            rva: 0x120_62C,
+            old: &[0x0F, 0x86, 0x85, 0x00, 0x00, 0x00],
+            new: &[0x90; 6],
+        },
+        // mov eax, [rip + disp32] -> mov eax, 59; ret.
+        scripts_fps: Load {
+            rva: 0x3EA_F5D0,
+            old: &[0x8B, 0x05, 0xD6, 0x8E, 0xA4, 0x05],
+            new: &[0xB8, 0x3B, 0x00, 0x00, 0x00, 0xC3],
+        },
     }),
     // The world LOD scale (a f32, reset to 1.0 at +0x1df504d and zeroed at
     // +0x5c7c855) and the metres global it is made into. The latter is

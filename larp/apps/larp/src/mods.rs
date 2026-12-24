@@ -434,24 +434,39 @@ fn load_folders(
     }
 }
 
-/// Loads `.dll` and `.asi` mods from `<larp-root>\mods`, `<exe-dir>\mods`, and
-/// `%LOCALAPPDATA%\larp\mods` ([`load_folders`]).
+/// The folders mods are read from, in order: `LARP_MODS_DIR` when set, then
+/// `<larp-root>\mods`, `<exe-dir>\mods`, and `%LOCALAPPDATA%\larp\mods`,
+/// each folder once.
+fn mod_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let mut add = |dir: PathBuf| {
+        if !dir.as_os_str().is_empty() && !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    };
+    if let Some(explicit) = std::env::var_os("LARP_MODS_DIR").filter(|v| !v.is_empty()) {
+        add(PathBuf::from(explicit));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(bin_dir) = exe.parent() {
+            if let Some(root) = bin_dir.parent() {
+                add(root.join("mods"));
+            }
+            add(bin_dir.join("mods"));
+        }
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+        add(local.join("larp").join("mods"));
+    }
+    dirs
+}
+
+/// Loads `.dll` and `.asi` mods from [`mod_dirs`] ([`load_folders`]).
 pub fn load_mods() {
     if std::env::var("LARP_NO_MODS").is_ok_and(|v| v.trim() == "1") {
         return;
     }
-    let mut dirs = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(bin_dir) = exe.parent() {
-            if let Some(root) = bin_dir.parent() {
-                dirs.push(root.join("mods"));
-            }
-            dirs.push(bin_dir.join("mods"));
-        }
-    }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-        dirs.push(local.join("larp").join("mods"));
-    }
+    let dirs = mod_dirs();
 
     let folders: Vec<Vec<PathBuf>> = dirs
         .iter()

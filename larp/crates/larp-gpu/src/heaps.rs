@@ -213,26 +213,46 @@ impl Free {
     }
 
     /// A piece free again: joined with the free pieces beside it.
-    fn give_back(&mut self, mut at: u64, mut len: u64) {
+    fn give_back(&mut self, at: u64, mut len: u64) {
         self.bytes += len;
-        if let Some((&before, &n)) = self.pieces.range(..at).next_back()
-            && before + n == at
+        // Remove the right neighbour once, then extend the left one in place.
+        if let Some(right) = self.pieces.remove(&(at + len)) {
+            len += right;
+        }
+        if let Some((&left, width)) = self.pieces.range_mut(..at).next_back()
+            && left + *width == at
         {
-            self.pieces.remove(&before);
-            at = before;
-            len += n;
+            *width += len;
+        } else {
+            self.pieces.insert(at, len);
         }
-        if let Some(&n) = self.pieces.get(&(at + len)) {
-            self.pieces.remove(&(at + len));
-            len += n;
-        }
-        self.pieces.insert(at, len);
     }
 
     /// Every piece of a heap of `size` bytes is free.
     fn empty(&self, size: u64) -> bool {
         self.bytes == size
     }
+}
+
+// Prefer the fullest heap that fits, retaining the first on ties. Once
+// a candidate fits, skip free-list scans that cannot improve on it.
+fn fullest_fit<T, R>(heaps: &[Option<Heap<T, R>>], len: u64) -> Option<(usize, u64, u64)> {
+    let mut best = None;
+    let mut least_free = u64::MAX;
+    for (i, heap) in heaps.iter().enumerate() {
+        let Some(h) = heap else { continue };
+        if best.is_some() && h.free.bytes >= least_free {
+            continue;
+        }
+        if let Some((at, n)) = h.free.fit(len) {
+            best = Some((i, at, n));
+            least_free = h.free.bytes;
+            if least_free == len {
+                break;
+            }
+        }
+    }
+    best
 }
 
 /// Give memory pressure time to ease before another 128 MiB allocation.
@@ -322,17 +342,7 @@ impl<T: Clone, R> Pool<T, R> {
     /// Consuming an unused ahead spare drops its [`AheadTag`] reservation immediately.
     /// Returns `(heap, number, offset, consumed_unused_ahead)`.
     fn cut(&mut self, len: u64) -> Option<(T, usize, u64, bool)> {
-        let fullest = self
-            .heaps
-            .iter()
-            .enumerate()
-            .filter_map(|(i, h)| {
-                let h = h.as_ref()?;
-                let (at, n) = h.free.fit(len)?;
-                Some((h.free.bytes, i, at, n))
-            })
-            .min_by_key(|&(free, ..)| free);
-        let (_, i, at, n) = fullest?;
+        let (i, at, n) = fullest_fit(&self.heaps, len)?;
         let h = self.heaps[i].as_mut()?;
         h.free.take(at, n, len);
         if self.idle_spare.is_some_and(|(slot, _)| slot == i) {
@@ -515,6 +525,16 @@ static COUNT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
 fn pools() -> std::sync::MutexGuard<'static, [Pool; KINDS]> {
     POOLS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn try_cut_card<T: Clone, R>(pools: &Mutex<[Pool<T, R>; KINDS]>, len: u64) -> Option<(T, usize, u64)> {
+    let mut pools = match pools.try_lock() {
+        Ok(pools) => pools,
+        Err(std::sync::TryLockError::Poisoned(err)) => err.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return None,
+    };
+    let (heap, number, at, _) = pools[Kind::Card as usize].cut(len)?;
+    Some((heap, number, at))
 }
 
 /// Gate name for upload heaps in `crate::ahead`.
@@ -1109,8 +1129,37 @@ pub(crate) fn buffer(
     state: D3D12_RESOURCE_STATES,
     flags: D3D12_RESOURCE_FLAGS,
 ) -> Option<ID3D12Resource> {
+    place_buffer(device, kind, pool, size, state, flags, |len| take(device, kind, len))
+}
+
+/// Places an uninitialized buffer in an existing card heap, without waiting
+/// for the pool lock or growing the pool. A miss leaves allocation to the caller.
+#[track_caller]
+pub(crate) fn card_buffer_if_available(
+    device: &ID3D12Device,
+    pool: crate::hostmem::Pool,
+    size: u64,
+    state: D3D12_RESOURCE_STATES,
+    flags: D3D12_RESOURCE_FLAGS,
+) -> Option<ID3D12Resource> {
+    place_buffer(device, Kind::Card, pool, size, state, flags, |len| {
+        let (heap, number, at) = try_cut_card(&POOLS, len)?;
+        Some((heap.0, number, at))
+    })
+}
+
+#[track_caller]
+fn place_buffer(
+    device: &ID3D12Device,
+    kind: Kind,
+    pool: crate::hostmem::Pool,
+    size: u64,
+    state: D3D12_RESOURCE_STATES,
+    flags: D3D12_RESOURCE_FLAGS,
+    reserve: impl FnOnce(u64) -> Option<(ID3D12Heap, usize, u64)>,
+) -> Option<ID3D12Resource> {
     let len = piece_len(size)?;
-    let (heap, number, at) = take(device, kind, len)?;
+    let (heap, number, at) = reserve(len)?;
     let initial_state = placed_buffer_initial_state(kind, state);
     let desc = D3D12_RESOURCE_DESC {
         Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
@@ -1239,6 +1288,31 @@ mod tests {
     const OOM: Option<HRESULT> = Some(HRESULT(crate::object::E_OUTOFMEMORY));
 
     #[test]
+    fn fullest_fit_skips_fragmented_heaps_and_keeps_first_tie() {
+        let heap = |free: &[(u64, u64)]| -> Option<Heap<(), ()>> {
+            Some(Heap {
+                heap: (),
+                free: Free {
+                    pieces: free.iter().copied().collect(),
+                    bytes: free.iter().map(|entry| entry.1).sum(),
+                },
+                ahead: None,
+            })
+        };
+        let heaps = [
+            None,
+            heap(&[(0, 48)]),
+            heap(&[(0, 8), (16, 8)]),
+            heap(&[(0, 8), (24, 16)]),
+            heap(&[(0, 24)]),
+            heap(&[(32, 16)]),
+        ];
+        assert_eq!(fullest_fit(&heaps[..5], 16), Some((3, 24, 16)));
+        assert_eq!(fullest_fit(&heaps, 16), Some((5, 32, 16)));
+        assert_eq!(fullest_fit(&heaps, 49), None);
+    }
+
+    #[test]
     fn card_split_requires_an_explicit_one() {
         assert!(!card_split_in(None));
         for value in ["", "0 ", "on", "2"] {
@@ -1250,6 +1324,28 @@ mod tests {
 
     fn test_pools<T>() -> Mutex<[Pool<T>; KINDS]> {
         Mutex::new([const { Pool::new() }; KINDS])
+    }
+
+    #[test]
+    fn reuse_only_card_cut_never_uses_another_kind_or_grows() {
+        let pools = test_pools();
+        let card = Kind::Card as usize;
+        let brief = Kind::Brief as usize;
+        {
+            let mut table = pools.lock().unwrap();
+            table[brief].heaps.push(Some(Heap { heap: 7u8, free: Free::empty_heap(HEAP), ahead: None }));
+        }
+        assert_eq!(try_cut_card(&pools, STEP), None);
+        {
+            let mut table = pools.lock().unwrap();
+            assert!(table[card].heaps.is_empty());
+            table[card].heaps.push(Some(Heap { heap: 9, free: Free::first_taken(HEAP, HEAP - STEP), ahead: None }));
+        }
+        assert_eq!(try_cut_card(&pools, STEP), Some((9, 0, HEAP - STEP)));
+        assert_eq!(try_cut_card(&pools, STEP), None);
+        let table = pools.lock().unwrap();
+        assert_eq!(table[card].heaps.len(), 1);
+        assert!(table[brief].heaps[0].as_ref().unwrap().empty());
     }
 
     #[test]

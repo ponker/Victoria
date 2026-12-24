@@ -122,6 +122,7 @@ fn window_visibility_dispatch_records_its_wait() {
         half_accesses: 0,
         lds_meetings: [0; 2],
         constant_reads: Vec::new(),
+        rooted: Vec::new(),
         slot_views: Vec::new(),
     };
     let translated = super::super::Translated {

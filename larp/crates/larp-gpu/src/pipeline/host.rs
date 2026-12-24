@@ -450,6 +450,9 @@ pub(crate) struct Stage {
     pub(crate) heap_structures: bool,
     /// The stage runs its program's quad mask variant (`Shader::quad_translated`).
     pub(crate) quad: bool,
+    /// Its translation without root constant buffers for its tables' constants
+    /// ([`Shader::plain`]): the pipeline's root signature has no room for them.
+    pub(crate) plain: bool,
     /// Whether this stage uses the shader's cached unreplaced translation after
     /// its replacement was refused by host PSO creation.
     pub(super) fallback: bool,
@@ -587,7 +590,8 @@ impl Plan {
             })
             .collect();
         Plan {
-            lists: host.root_srvs.contains(&SLOT_TABLES),
+            // (or the constants its root constant buffers show, which the lists name)
+            lists: host.root_srvs.contains(&SLOT_TABLES) || !host.rooted.is_empty(),
             memory: host.root_srvs.contains(&SLOT_MEMORY),
             structures: host.root_srvs.iter().any(|&s| sites::is_rtas_slot(s)),
             biased,
@@ -608,7 +612,7 @@ impl Stage {
         if self.fallback {
             return self.shader.translate_unreplaced(self.quad).expect("fallback translation was cached before pipeline construction");
         }
-        if self.quad { self.shader.quad_translated() } else { self.shader.translated() }
+        self.shader.form(self.quad, self.plain)
             .expect("host pipelines are made from translated shaders")
     }
 
@@ -628,8 +632,8 @@ enum BuildOutcome {
     Refused,
 }
 
-fn translation(s: &Shader, quad: bool) -> Option<&Translated> {
-    if quad { s.quad_translated() } else { s.translated() }
+fn root_dwords(s: &Shader, quad: bool) -> Option<u32> {
+    s.form(quad, false).map(|t| t.host.root_dwords())
 }
 
 pub(crate) struct HostPipeline {
@@ -804,8 +808,20 @@ impl HostPipeline {
         if mesh.is_some() && !mesh_shaders {
             return refuse("the host GPU has no mesh shaders (or no shader model 6.6)", shaders);
         }
+        let mut dwords = 0;
         for &(s, _, quad) in &stages {
-            translation(s, quad)?;
+            dwords += root_dwords(s, quad)?;
+        }
+        // (a root signature has 64 dwords)
+        let plain = dwords > 64
+            && stages
+                .iter()
+                .any(|&(s, _, quad)| s.form(quad, false).is_some_and(|t| !t.host.rooted.is_empty()));
+        if plain {
+            tracing::debug!(dwords, ?shaders, "host root signature: no room for tables' constants as root constant buffers, read through lists");
+        }
+        for &(s, _, quad) in &stages {
+            s.form(quad, plain)?;
         }
         // The synthetic pixel stage is last, after the first stage it matches.
         let quad_stage_index = quad_stage.as_ref().map(|_| stages.len() - 1);
@@ -822,6 +838,7 @@ impl HostPipeline {
                 quad_stage.is_some(),
                 g,
                 quad,
+                plain,
                 fallbacks,
             )
         };
@@ -831,7 +848,7 @@ impl HostPipeline {
             Err(BuildOutcome::Refused) => {
                 let any_replaced = stages
                     .iter()
-                    .any(|&(s, _, q)| translation(s, q).is_some_and(|t| t.replaced));
+                    .any(|&(s, _, q)| s.form(q, plain).is_some_and(|t| t.replaced));
                 // SAFETY: plain COM query on a live device.
                 let healthy = unsafe { device.GetDeviceRemovedReason() }.is_ok();
                 if !should_retry_without_replacement(healthy, any_replaced) {
@@ -840,7 +857,7 @@ impl HostPipeline {
                 let fallbacks: Vec<bool> = stages
                     .iter()
                     .map(|&(s, _, q)| {
-                        translation(s, q).is_some_and(|t| t.replaced) && s.translate_unreplaced(q).is_some()
+                        s.form(q, plain).is_some_and(|t| t.replaced) && s.translate_unreplaced(q).is_some()
                     })
                     .collect();
                 if !fallbacks.iter().any(|&fallback| fallback) {
@@ -879,6 +896,7 @@ impl HostPipeline {
         has_quad_stage: bool,
         g: Option<&GraphicsState>,
         quad: bool,
+        plain: bool,
         fallbacks: Option<Vec<bool>>,
     ) -> Result<HostPipeline, BuildOutcome> {
         // The root signature the translated shaders' bindings define.
@@ -897,7 +915,7 @@ impl HostPipeline {
             if fallbacks.as_ref().is_some_and(|v| v[k]) {
                 shader.translate_unreplaced(quad)
             } else {
-                translation(shader, quad)
+                shader.form(quad, plain)
             }
         };
         let mut layouts = [None; 2];
@@ -943,6 +961,7 @@ impl HostPipeline {
                     && u64::from_str_radix(&shader.hash, 16).is_ok_and(larp_shader::emit::sites::listed),
                 heap_structures: !fallback && crate::shader_replace::heap_structures(&shader.hash),
                 quad,
+                plain,
                 plan: Plan::of(translated),
                 fallback,
             };
@@ -2160,6 +2179,7 @@ mod replacement_fallback_tests {
             lds_meetings: [0; 2],
             constant_reads: Vec::new(),
             slot_views: Vec::new(),
+            rooted: Vec::new(),
         }
     }
 

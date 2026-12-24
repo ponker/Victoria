@@ -15,6 +15,686 @@ pub const FG_LIMITS: [&str; 5] = ["", "30", "40", "60", "0"];
 pub const LANGUAGES: [&str; 6] = ["", "en", "fr", "es", "pt", "de"];
 pub const ASPECTS: [&str; 5] = ["", "auto", "21:9", "32:9", "16:10"];
 
+/// Settings that come straight from the runtime's F10 menu. An empty value means "leave what the
+/// runtime already has" on disk, exactly what the menu calls Default.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RuntimeSettings {
+    pub frame_rate: String,
+    pub upscaler: String,
+    pub upscaler_mode: String,
+    pub upscaler_sharpening: String,
+    pub ray_reconstruction: String,
+    pub hud_placement: String,
+    pub hud_scale: String,
+    pub exposure: String,
+    pub hdr: String,
+    pub hdr_paper_white: String,
+    pub hdr_peak_nits: String,
+    pub frame_generation: String,
+    pub frame_generator: String,
+    pub reflex: String,
+    pub antilag2: String,
+    pub texture_detail: String,
+    pub draw_scale: String,
+    pub nvapi_cvv: String,
+    pub first_person_on_foot: String,
+    pub first_person_vehicle: String,
+    pub fov_third_on_foot: String,
+    pub fov_third_vehicle: String,
+    pub fov_first_on_foot: String,
+    pub fov_first_vehicle: String,
+    pub vignette: String,
+    pub film_grain: String,
+    pub lens_flares: String,
+    pub weather_fix: String,
+    pub scaling_mode: String,
+    pub taa: String,
+    pub motion_blur: String,
+    pub motion_blur_limit: String,
+    pub motion_blur_scale: String,
+    pub gamma: String,
+    pub sync_interval: String,
+    pub mfg_unlocker: String,
+    pub fg_backend: String,
+    pub perf_overlay: String,
+    pub advisor: String,
+    pub panel_scale: String,
+    pub panel_corner: String,
+    pub panel_opacity: String,
+    pub panel_color: String,
+    pub panel_small_detail: String,
+    pub display_mode: String,
+    pub stretch: String,
+    pub stream_budget: String,
+    pub card_budget: String,
+    pub controls: String,
+    pub prompts: String,
+    pub ds_triggers: String,
+    pub ds_trigger_strength: String,
+    pub ds_lightbar: String,
+    pub ds_haptics: String,
+    pub haptics_gain: String,
+    pub sensitivity: String,
+    pub invert_y: String,
+    pub wheel_invert: String,
+    pub vehicle_auto_center: String,
+    pub runtime_language: String,
+    pub runtime_resolution: String,
+    // Remaining F10 menu options, stored with the same names the runtime's settings.ini uses.
+    pub desired_fps: String,
+    pub directional_shadow_quality: String,
+    pub global_illumination_quality: String,
+    pub graphics_quality_preset: String,
+    pub lighting_quality: String,
+    pub local_shadow_quality: String,
+    pub mirror_quality: String,
+    pub particle_quality: String,
+    pub reflection_quality: String,
+    pub subsurface_scatter_quality: String,
+    pub tessellation: String,
+    pub texture_quality: String,
+    pub volumetrics_quality: String,
+    pub water_quality: String,
+    pub async_compute_enabled: String,
+    pub alpha_transmission: String,
+    pub bvh_quality: String,
+    pub damage_models_enabled: String,
+    pub decal_quality: String,
+    pub decoration_texture_shift: String,
+    pub deepsurface_quality: String,
+    pub directional_screen_space_shadow_quality: String,
+    pub fur_display_quality: String,
+    pub hair_gpu_memory_budget: String,
+    pub hair_simulation_quality: String,
+    pub grass_lod: String,
+    pub object_detail_distance: String,
+    pub texture_distance_all: String,
+    pub texture_distance_high_mat: String,
+    pub texture_distance_medium_mat: String,
+    pub texture_distance_low_mat: String,
+    pub texture_distance_buildings: String,
+    pub texture_distance_objects: String,
+    pub texture_distance_hd_models: String,
+    pub texture_distance_lone_hd: String,
+    pub texture_distance_distant: String,
+    pub texture_distance_far_1: String,
+    pub texture_distance_far_2: String,
+    pub texture_distance_far_3: String,
+    pub texture_distance_far_4: String,
+    pub small_cull_threshold: String,
+    pub texture_upgrades_a_frame: String,
+    pub texture_streaming_quality: String,
+    pub lens_flares_screen_res_div_exponent: String,
+    pub people_texture_limit: String,
+    pub people_props_texture_limit: String,
+    pub pom_quality: String,
+    pub rt_directional_shadows: String,
+    pub rt_local_shadows: String,
+    pub rt_lod_light_shadows: String,
+    pub rt_dynamic_shadows: String,
+    pub shadow_alpha_shadow_quality: String,
+    pub shadow_alpha_tinted_shadows: String,
+    pub shadow_grass_shadows: String,
+    pub shadow_long_shadows: String,
+    pub shadow_particle_shadows: String,
+    pub shadow_soft_shadows: String,
+    pub sharpen_intensity: String,
+    pub ssro_sample_count: String,
+    pub transfer_queues_enabled: String,
+    pub tree_quality: String,
+    pub tree_tessellation_enabled: String,
+    pub imposter_quality: String,
+    pub vehicle_lod_bias: String,
+    pub vehicle_texture_limit: String,
+    pub vehicle_hd_count: String,
+    pub volumetrics_lighting_quality: String,
+    pub volumetrics_raymarch_resolution_unclamped: String,
+    pub water_lighting_quality: String,
+    pub water_reflection_res_x: String,
+    pub water_reflection_res_y: String,
+    pub water_reflection_ssr: String,
+    pub water_simulation_quality: String,
+    pub water_surface_wave_sim_quality: String,
+    pub water_tessellation_quality: String,
+    pub weapon_texture_limit: String,
+    pub world_height_shadow_quality: String,
+    pub map_msaa: String,
+    pub vrs_enabled: String,
+    pub timecycle_quality: String,
+    pub texture_level_bias: String,
+}
+
+impl RuntimeSettings {
+    /// Gets a runtime key by its name (same spelling as settings.ini/menu_style.ini).
+    pub fn value(&self, key: &str) -> Option<&str> {
+        macro_rules! pick {
+            ($($field:ident),+ $(,)?) => {
+                match key {
+                    "language" | "runtime_language" => Some(&self.runtime_language),
+                    "resolution" | "runtime_resolution" => Some(&self.runtime_resolution),
+                    $(stringify!($field) => Some(&self.$field),)+
+                    _ => None,
+                }
+            };
+        }
+        pick!(
+            frame_rate, upscaler, upscaler_mode, upscaler_sharpening, ray_reconstruction,
+            hud_placement, hud_scale, exposure, hdr, hdr_paper_white, hdr_peak_nits,
+            frame_generation, frame_generator, reflex, antilag2, texture_detail, draw_scale,
+            nvapi_cvv, first_person_on_foot, first_person_vehicle, fov_third_on_foot,
+            fov_third_vehicle, fov_first_on_foot, fov_first_vehicle, vignette, film_grain,
+            lens_flares, weather_fix, scaling_mode, taa, motion_blur, motion_blur_limit,
+            motion_blur_scale, gamma, sync_interval, mfg_unlocker, fg_backend, perf_overlay,
+            advisor, panel_scale, panel_corner, panel_opacity, panel_color, panel_small_detail,
+            display_mode, stretch, stream_budget, card_budget, controls, prompts, ds_triggers,
+            ds_trigger_strength, ds_lightbar, ds_haptics, haptics_gain, sensitivity, invert_y,
+            wheel_invert, vehicle_auto_center, desired_fps, directional_shadow_quality,
+            global_illumination_quality, graphics_quality_preset, lighting_quality,
+            local_shadow_quality, mirror_quality, particle_quality, reflection_quality,
+            subsurface_scatter_quality, tessellation, texture_quality, volumetrics_quality,
+            water_quality, async_compute_enabled, alpha_transmission, bvh_quality,
+            damage_models_enabled, decal_quality, decoration_texture_shift, deepsurface_quality,
+            directional_screen_space_shadow_quality, fur_display_quality, hair_gpu_memory_budget,
+            hair_simulation_quality, grass_lod, object_detail_distance, texture_distance_all,
+            texture_distance_high_mat, texture_distance_medium_mat, texture_distance_low_mat,
+            texture_distance_buildings, texture_distance_objects, texture_distance_hd_models,
+            texture_distance_lone_hd, texture_distance_distant, texture_distance_far_1,
+            texture_distance_far_2, texture_distance_far_3, texture_distance_far_4,
+            small_cull_threshold, texture_upgrades_a_frame, texture_streaming_quality,
+            lens_flares_screen_res_div_exponent, people_texture_limit, people_props_texture_limit,
+            pom_quality, rt_directional_shadows, rt_local_shadows, rt_lod_light_shadows,
+            rt_dynamic_shadows, shadow_alpha_shadow_quality, shadow_alpha_tinted_shadows,
+            shadow_grass_shadows, shadow_long_shadows, shadow_particle_shadows, shadow_soft_shadows,
+            sharpen_intensity, ssro_sample_count, transfer_queues_enabled, tree_quality,
+            tree_tessellation_enabled, imposter_quality, vehicle_lod_bias, vehicle_texture_limit,
+            vehicle_hd_count, volumetrics_lighting_quality, volumetrics_raymarch_resolution_unclamped,
+            water_lighting_quality, water_reflection_res_x, water_reflection_res_y,
+            water_reflection_ssr, water_simulation_quality, water_surface_wave_sim_quality,
+            water_tessellation_quality, weapon_texture_limit, world_height_shadow_quality,
+            map_msaa, vrs_enabled, timecycle_quality, texture_level_bias,
+        )?
+        .as_str()
+        .into()
+    }
+
+    pub fn value_mut(&mut self, key: &str) -> Option<&mut String> {
+        macro_rules! pick {
+            ($($field:ident),+ $(,)?) => {
+                match key {
+                    "language" | "runtime_language" => Some(&mut self.runtime_language),
+                    "resolution" | "runtime_resolution" => Some(&mut self.runtime_resolution),
+                    $(stringify!($field) => Some(&mut self.$field),)+
+                    _ => None,
+                }
+            };
+        }
+        pick!(
+            frame_rate, upscaler, upscaler_mode, upscaler_sharpening, ray_reconstruction,
+            hud_placement, hud_scale, exposure, hdr, hdr_paper_white, hdr_peak_nits,
+            frame_generation, frame_generator, reflex, antilag2, texture_detail, draw_scale,
+            nvapi_cvv, first_person_on_foot, first_person_vehicle, fov_third_on_foot,
+            fov_third_vehicle, fov_first_on_foot, fov_first_vehicle, vignette, film_grain,
+            lens_flares, weather_fix, scaling_mode, taa, motion_blur, motion_blur_limit,
+            motion_blur_scale, gamma, sync_interval, mfg_unlocker, fg_backend, perf_overlay,
+            advisor, panel_scale, panel_corner, panel_opacity, panel_color, panel_small_detail,
+            display_mode, stretch, stream_budget, card_budget, controls, prompts, ds_triggers,
+            ds_trigger_strength, ds_lightbar, ds_haptics, haptics_gain, sensitivity, invert_y,
+            wheel_invert, vehicle_auto_center, desired_fps, directional_shadow_quality,
+            global_illumination_quality, graphics_quality_preset, lighting_quality,
+            local_shadow_quality, mirror_quality, particle_quality, reflection_quality,
+            subsurface_scatter_quality, tessellation, texture_quality, volumetrics_quality,
+            water_quality, async_compute_enabled, alpha_transmission, bvh_quality,
+            damage_models_enabled, decal_quality, decoration_texture_shift, deepsurface_quality,
+            directional_screen_space_shadow_quality, fur_display_quality, hair_gpu_memory_budget,
+            hair_simulation_quality, grass_lod, object_detail_distance, texture_distance_all,
+            texture_distance_high_mat, texture_distance_medium_mat, texture_distance_low_mat,
+            texture_distance_buildings, texture_distance_objects, texture_distance_hd_models,
+            texture_distance_lone_hd, texture_distance_distant, texture_distance_far_1,
+            texture_distance_far_2, texture_distance_far_3, texture_distance_far_4,
+            small_cull_threshold, texture_upgrades_a_frame, texture_streaming_quality,
+            lens_flares_screen_res_div_exponent, people_texture_limit, people_props_texture_limit,
+            pom_quality, rt_directional_shadows, rt_local_shadows, rt_lod_light_shadows,
+            rt_dynamic_shadows, shadow_alpha_shadow_quality, shadow_alpha_tinted_shadows,
+            shadow_grass_shadows, shadow_long_shadows, shadow_particle_shadows, shadow_soft_shadows,
+            sharpen_intensity, ssro_sample_count, transfer_queues_enabled, tree_quality,
+            tree_tessellation_enabled, imposter_quality, vehicle_lod_bias, vehicle_texture_limit,
+            vehicle_hd_count, volumetrics_lighting_quality, volumetrics_raymarch_resolution_unclamped,
+            water_lighting_quality, water_reflection_res_x, water_reflection_res_y,
+            water_reflection_ssr, water_simulation_quality, water_surface_wave_sim_quality,
+            water_tessellation_quality, weapon_texture_limit, world_height_shadow_quality,
+            map_msaa, vrs_enabled, timecycle_quality, texture_level_bias,
+        )
+    }
+}
+
+/// Keys stored in `menu_style.ini` by the runtime. Everything else goes to `settings.ini`.
+pub const RUNTIME_MENU_KEYS: [&str; 24] = [
+    "mfg_unlocker", "fg_backend", "perf_overlay", "advisor", "panel_scale", "panel_corner",
+    "panel_opacity", "panel_color", "panel_small_detail", "display_mode", "stretch", "stream_budget",
+    "card_budget", "controls", "prompts", "ds_triggers", "ds_trigger_strength", "ds_lightbar",
+    "ds_haptics", "haptics_gain", "sensitivity", "invert_y", "wheel_invert", "vehicle_auto_center",
+];
+
+fn runtime_data_root(data_dir: &str) -> PathBuf {
+    let dir = data_dir.trim();
+    if !dir.is_empty() {
+        let path = PathBuf::from(dir);
+        if path.join(crate::saves::TITLE_DIR).is_dir() || !dir.is_empty() {
+            return path;
+        }
+    }
+    larp_data_root()
+}
+
+fn runtime_profile_dir(data_root: &std::path::Path) -> PathBuf {
+    // settings.larp_data_root() is the folder passed to play-larp.ps1's -Data, which the runtime
+    // treats as its data dir; the title's settings live directly under <data>/<TITLE_DIR>.
+    data_root.join(crate::saves::TITLE_DIR)
+}
+
+fn runtime_settings_path(profile: &std::path::Path) -> PathBuf {
+    profile.join("settings.ini")
+}
+
+fn runtime_menu_path(profile: &std::path::Path) -> PathBuf {
+    profile.join("menu_style.ini")
+}
+
+fn read_runtime_file(path: &std::path::Path) -> Result<String, String> {
+    match fs::read(path) {
+        Ok(bytes) => {
+            if bytes.starts_with(&[0xFF, 0xFE]) {
+                let words: Vec<u16> = bytes[2..].chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+                Ok(String::from_utf16_lossy(&words).trim_start_matches('\u{feff}').to_string())
+            } else {
+                Ok(String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_string())
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+fn write_runtime_file(path: &std::path::Path, text: &str) -> Result<(), String> {
+    let temp = path.with_extension("ini.launcher.tmp");
+    fs::write(&temp, text).map_err(|e| format!("{}: {e}", temp.display()))?;
+    fs::rename(&temp, path).map_err(|e| {
+        let _ = fs::remove_file(&temp);
+        format!("{}: {e}", path.display())
+    })
+}
+
+fn read_menu_values(path: &std::path::Path) -> std::collections::BTreeMap<String, String> {
+    read_runtime_file(path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            let (key, value) = (key.trim(), value.trim());
+            (!key.is_empty() && !value.is_empty()).then(|| (key.to_string(), value.to_string()))
+        })
+        .collect()
+}
+
+fn menu_value<'a>(menu: &'a std::collections::BTreeMap<String, String>, key: &str) -> Option<&'a str> {
+    menu.get(key).map(String::as_str)
+}
+
+/// The runtime's menu_style.ini stores on/off choices as 1/0 and some switches inverted; convert
+/// the launcher's readable choice into the value the runtime's menu_choices reads.
+fn decode_menu_value(key: &str, value: &str) -> String {
+    match key {
+        "mfg_unlocker" | "stretch" => if value == "on" { "1".into() } else { "0".into() },
+        "ds_triggers" | "ds_haptics" | "panel_small_detail" => match value {
+            "auto" | "on" => "1".into(),
+            "off" => "0".into(),
+            _ => value.into(),
+        },
+        "advisor" => if value == "on" { "1".into() } else { "0".into() },
+        "perf_overlay" => match value { "0" | "off" => "off".into(), "mini" => "mini".into(), _ => "medium".into() },
+        "display_mode" => if value == "borderless" { "borderless".into() } else { "windowed".into() },
+        _ => value.into(),
+    }
+}
+
+/// Updates `key = value` in place in a runtime settings.ini, keeping comments and sections intact.
+/// Returns whether the text changed.
+fn set_ini_key(text: &mut String, key: &str, value: &str) -> bool {
+    let value = value.trim();
+    if value.is_empty() {
+        return false;
+    }
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let mut found = None;
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim_start();
+        if t.starts_with(';') || t.starts_with('#') || t.starts_with('[') {
+            continue;
+        }
+        if let Some((k, _)) = t.split_once('=') {
+            if k.trim() == key {
+                found = Some(i);
+            }
+        }
+    }
+    match found {
+        Some(i) => {
+            let comment = lines[i].find([';', '#']).map(|at| lines[i][at..].to_string()).unwrap_or_default();
+            let line = if comment.is_empty() {
+                format!("{key} = {value}")
+            } else {
+                format!("{key} = {value} {comment}")
+            };
+            if lines[i] != line {
+                lines[i] = line;
+                *text = lines.join("\n") + "\n";
+                true
+            } else {
+                false
+            }
+        }
+        None => {
+            lines.push(format!("{key} = {value}"));
+            *text = lines.join("\n") + "\n";
+            true
+        }
+    }
+}
+
+fn normalise_runtime_value(key: &str, value: &str) -> String {
+    let v = value.trim();
+    match key {
+        "frame_rate" => {
+            if v.eq_ignore_ascii_case("unlimited") {
+                "unlimited".into()
+            } else if v.parse::<u16>().is_ok_and(|n| (1..=1000).contains(&n)) {
+                v.to_string()
+            } else {
+                String::new()
+            }
+        }
+        "resolution" | "runtime_resolution" => {
+            if ["3840x2160", "5120x1440", "3440x1440", "3840x1200", "2560x1440", "1920x1080", "1664x936", "1280x720"].contains(&v) {
+                v.into()
+            } else {
+                String::new()
+            }
+        }
+        "frame_generation" => match v.to_ascii_lowercase().as_str() {
+            "off" | "2x" | "3x" | "4x" | "5x" | "6x" => v.to_ascii_lowercase(),
+            "0" => "off".into(),
+            n @ ("1" | "2") => if n == "1" { "2x".into() } else { "2x".into() },
+            "3" => "3x".into(), "4" => "4x".into(), "5" => "5x".into(), "6" => "6x".into(),
+            _ => String::new(),
+        },
+        "upscaler_sharpening" => {
+            if v.eq_ignore_ascii_case("off") { "off".into() }
+            else if v.parse::<f32>().is_ok_and(|n| (0.0..=1.0).contains(&n)) { v.into() }
+            else { String::new() }
+        }
+        "hdr_paper_white" => v.parse::<f32>().ok().filter(|n| (80.0..=500.0).contains(n)).map(|n| format_number(n)).unwrap_or_default(),
+        "hdr_peak_nits" => v.parse::<f32>().ok().filter(|n| (200.0..=10000.0).contains(n)).map(|n| format_number(n)).unwrap_or_default(),
+        "exposure" => {
+            if v.eq_ignore_ascii_case("off") { "0.0".into() }
+            else { v.parse::<f32>().ok().filter(|n| (-2.0..=2.0).contains(n)).map(|n| format_number(n)).unwrap_or_default() }
+        }
+        "upscaler_mode" => match v.to_ascii_lowercase().as_str() {
+            "native" | "ultra quality" | "quality" | "balanced" | "performance" | "ultra performance" => v.to_ascii_lowercase(),
+            _ => String::new(),
+        },
+        "draw_scale" => {
+            let n = v.trim_end_matches('%').parse::<f32>().ok().map(|n| if v.ends_with('%') { n } else { n * 100.0 });
+            n.filter(|n| (20.0..=150.0).contains(n)).map(|n| format!("{}%", format_number(n))).unwrap_or_default()
+        }
+        "hud_scale" => {
+            let n = v.trim_end_matches('%').parse::<f32>().ok().map(|n| if v.ends_with('%') { n } else if n <= 1.5 { n * 100.0 } else { n });
+            n.filter(|n| [50.0, 75.0, 100.0, 125.0, 150.0].contains(&n)).map(|n| format!("{}%", format_number(n))).unwrap_or_default()
+        }
+        "scaling_mode" => ["1/1", "1/2", "2/3", "3/4", "4/5", "5/6", "7/8", "9/10", "11/12", "14/15", "29/30"].contains(&v).then(|| v.to_string()).unwrap_or_default(),
+        "panel_scale" => v.trim_end_matches('%').parse::<u16>().ok().filter(|n| (50..=150).contains(n) && *n % 10 == 0).map(|n| n.to_string()).unwrap_or_default(),
+        "panel_opacity" => v.trim_end_matches('%').parse::<u16>().ok().filter(|n| [0, 25, 50, 75, 100].contains(n)).map(|n| n.to_string()).unwrap_or_default(),
+        "panel_corner" => ["top-left", "top-right", "bottom-left", "bottom-right", "below-status-bars"].contains(&v).then(|| v.to_string()).unwrap_or_default(),
+        "panel_color" => ["black", "plum", "graphite", "navy", "petrol", "forest", "wine", "violet", "brown", "midnight"].contains(&v).then(|| v.to_string()).unwrap_or_default(),
+        "panel_small_detail" | "mfg_unlocker" | "stretch" | "nvapi_cvv" | "hdr" | "ray_reconstruction" | "antilag2" | "vignette" | "film_grain" | "lens_flares" | "weather_fix" | "first_person_on_foot" | "first_person_vehicle" | "taa" | "motion_blur" | "invert_y" | "wheel_invert" => match v.to_ascii_lowercase().as_str() {
+            "on" | "1" | "true" | "yes" | "boost" => if key == "taa" { "1".into() } else { "on".into() },
+            "0" | "off" | "false" | "no" => if key == "taa" { "0".into() } else { "off".into() },
+            _ => String::new(),
+        },
+        "reflex" => ["off", "on", "boost"].contains(&v.to_ascii_lowercase().as_str()).then(|| v.to_ascii_lowercase()).unwrap_or_default(),
+        "frame_generator" => ["dlss", "fsr", "mvfg", "ditto"].contains(&v.to_ascii_lowercase().as_str()).then(|| v.to_ascii_lowercase()).unwrap_or_default(),
+        "upscaler" => ["off", "dlss", "fsr", "dittosr"].contains(&v.to_ascii_lowercase().as_str()).then(|| v.to_ascii_lowercase()).unwrap_or_default(),
+        "texture_detail" => match v.to_ascii_lowercase().as_str() { "full" | "1 level down" | "2 levels down" => v.to_ascii_lowercase(), _ => String::new() },
+        "hud_placement" => ["centered", "screen edges"].contains(&v.to_ascii_lowercase().as_str()).then(|| v.to_ascii_lowercase()).unwrap_or_default(),
+        "fg_backend" => ["ngx", "streamline"].contains(&v.to_ascii_lowercase().as_str()).then(|| v.to_ascii_lowercase()).unwrap_or_default(),
+        "perf_overlay" => match v.to_ascii_lowercase().as_str() { "0" | "off" | "false" | "no" => "0".into(), "mini" => "mini".into(), "1" | "on" | "medium" | "true" | "yes" => "1".into(), _ => String::new() },
+        "advisor" => match v.to_ascii_lowercase().as_str() { "on" | "1" | "true" | "yes" => "on".into(), "off" | "0" | "false" | "no" => "off".into(), _ => String::new() },
+        "display_mode" => ["windowed", "borderless"].contains(&v.to_ascii_lowercase().as_str()).then(|| v.to_ascii_lowercase()).unwrap_or_default(),
+        "controls" => ["auto", "direct", "mnk", "pad"].contains(&v.to_ascii_lowercase().as_str()).then(|| v.to_ascii_lowercase()).unwrap_or_default(),
+        "prompts" => ["auto", "xbox", "playstation", "nintendo", "keys"].contains(&v.to_ascii_lowercase().as_str()).then(|| v.to_ascii_lowercase()).unwrap_or_default(),
+        "ds_triggers" | "ds_haptics" => ["auto", "on", "off"].contains(&v.to_ascii_lowercase().as_str()).then(|| v.to_ascii_lowercase()).unwrap_or_default(),
+        "ds_trigger_strength" => ["strong", "medium", "weak", "off"].contains(&v.to_ascii_lowercase().as_str()).then(|| v.to_ascii_lowercase()).unwrap_or_default(),
+        "ds_lightbar" => ["dynamic", "off", "blue", "red", "amber", "magenta", "white"].contains(&v.to_ascii_lowercase().as_str()).then(|| v.to_ascii_lowercase()).unwrap_or_default(),
+        "haptics_gain" => {
+            let gain = v.trim_end_matches(" dB");
+            ["0", "4", "6", "8", "10", "12", "14"].contains(&gain).then(|| gain.to_string()).unwrap_or_default()
+        }
+        "sensitivity" => v.parse::<f32>().ok().filter(|n| (0.25..=3.0).contains(n)).map(|n| format_number(n)).unwrap_or_default(),
+        "vehicle_auto_center" => ["auto", "on", "off"].contains(&v.to_ascii_lowercase().as_str()).then(|| v.to_ascii_lowercase()).unwrap_or_default(),
+        "stream_budget" | "card_budget" => v.parse::<u64>().ok().filter(|n| *n > 0 && *n <= 65536).map(|n| n.to_string()).unwrap_or_default(),
+        "fov_third_on_foot" | "fov_third_vehicle" | "fov_first_on_foot" | "fov_first_vehicle" => v.parse::<u16>().ok().filter(|n| (80..=120).contains(n) && n % 5 == 0).map(|n| n.to_string()).unwrap_or_default(),
+        "language" | "runtime_language" => ["en", "de", "fr", "pl", "tr", "zh-CN", "zh-TW", "es", "pt-BR", "ru", "it"].contains(&v).then(|| v.to_string()).unwrap_or_default(),
+        _ => {
+            // Remaining F10 options are quality strings and numeric ranges from the runtime's own menu.
+            match v.to_ascii_lowercase().as_str() {
+                "low" | "medium" | "high" | "ultra" | "0" | "1" | "2" | "3" | "4" | "6" | "8" | "16" | "32" | "64" | "128" => v.into(),
+                _ => if v.parse::<f32>().is_ok() { v.to_string() } else { String::new() },
+            }
+        }
+    }
+}
+
+fn format_number(n: f32) -> String {
+    let text = format!("{n:.3}");
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+pub fn normalise_runtime(runtime: &mut RuntimeSettings) {
+    for key in RUNTIME_KEYS {
+        if let Some(slot) = runtime.value_mut(key) {
+            let normal = normalise_runtime_value(key, slot);
+            *slot = normal;
+        }
+    }
+}
+
+/// The values for a settings row in the Settings page. An empty string is the runtime's own
+/// Default choice (the game's saved value), so untouched rows change nothing.
+pub fn runtime_choices(key: &str) -> &'static [&'static str] {
+    match key {
+        "frame_rate" => &["", "15", "20", "25", "30", "40", "60", "75", "90", "100", "120", "144", "165", "240", "360", "unlimited"],
+        "upscaler" => &["", "off", "dlss", "fsr", "dittosr"],
+        "upscaler_mode" => &["", "native", "ultra quality", "quality", "balanced", "performance", "ultra performance"],
+        "upscaler_sharpening" => &["", "off", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1"],
+        "ray_reconstruction" => &["", "off", "on"],
+        "hud_placement" => &["", "centered", "screen edges"],
+        "hud_scale" => &["", "50%", "75%", "100%", "125%", "150%"],
+        "exposure" => &["", "-2.0", "-1.5", "-1.0", "-0.75", "-0.5", "-0.25", "0.0", "+0.25", "+0.5", "+0.75", "+1.0", "+1.5", "+2.0"],
+        "hdr" => &["", "off", "on"],
+        "hdr_paper_white" => &["", "80", "100", "120", "150", "203", "250", "300", "400", "500"],
+        "hdr_peak_nits" => &["", "400", "600", "800", "1000", "1500", "2000", "4000"],
+        "frame_generation" => &["", "off", "2x", "3x", "4x", "5x", "6x"],
+        "frame_generator" => &["", "dlss", "fsr", "mvfg", "ditto"],
+        "reflex" => &["", "off", "on", "boost"],
+        "antilag2" => &["", "off", "on"],
+        "texture_detail" => &["", "full", "1 level down", "2 levels down"],
+        "draw_scale" => &["", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%", "110%", "120%", "130%", "140%", "150%"],
+        "nvapi_cvv" => &["", "off", "on"],
+        "first_person_on_foot" | "first_person_vehicle" => &["", "off", "on"],
+        "fov_third_on_foot" | "fov_third_vehicle" | "fov_first_on_foot" | "fov_first_vehicle" => &["", "80", "85", "90", "95", "100", "105", "110", "115", "120"],
+        "vignette" | "film_grain" | "lens_flares" | "weather_fix" => &["", "off", "on"],
+        "scaling_mode" => &["", "1/1", "1/2", "2/3", "3/4", "4/5", "5/6", "7/8", "9/10", "11/12", "14/15", "29/30"],
+        "taa" => &["", "0", "1", "2"],
+        "motion_blur" => &["", "off", "on"],
+        "motion_blur_limit" => &["", "4", "8", "12", "16", "24", "32"],
+        "motion_blur_scale" => &["", "0.25", "0.5", "0.75", "1", "1.5", "2"],
+        "gamma" => &["", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30"],
+        "sync_interval" => &["", "1", "2", "3", "4"],
+        "mfg_unlocker" => &["", "off", "on"],
+        "fg_backend" => &["", "ngx", "streamline"],
+        "perf_overlay" => &["", "0", "mini", "1"],
+        "advisor" => &["", "on", "off"],
+        "panel_scale" => &["", "50", "60", "70", "80", "90", "100", "110", "120", "130", "140", "150"],
+        "panel_corner" => &["", "top-left", "top-right", "bottom-left", "bottom-right", "below-status-bars"],
+        "panel_opacity" => &["", "50", "0", "25", "75", "100"],
+        "panel_color" => &["", "black", "plum", "graphite", "navy", "petrol", "forest", "wine", "violet", "brown", "midnight"],
+        "panel_small_detail" => &["", "on", "off"],
+        "display_mode" => &["", "windowed", "borderless"],
+        "stretch" => &["", "off", "on"],
+        "stream_budget" => &["", "2000", "3000", "4000", "5000", "6000"],
+        "card_budget" => &["", "4096", "6144", "8192", "10240", "12288"],
+        "controls" => &["", "auto", "direct", "mnk", "pad"],
+        "prompts" => &["", "auto", "xbox", "playstation", "nintendo", "keys"],
+        "ds_triggers" | "ds_haptics" => &["", "auto", "on", "off"],
+        "ds_trigger_strength" => &["", "strong", "medium", "weak", "off"],
+        "ds_lightbar" => &["", "dynamic", "off", "blue", "red", "amber", "magenta", "white"],
+        "haptics_gain" => &["", "8", "0", "4", "6", "10", "12", "14"],
+        "sensitivity" => &["", "1", "0.25", "0.5", "0.75", "1.25", "1.5", "2", "3"],
+        "invert_y" | "wheel_invert" => &["", "off", "on"],
+        "vehicle_auto_center" => &["", "on", "auto", "off"],
+        "runtime_language" => &["", "en", "de", "fr", "pl", "tr", "zh-CN", "zh-TW", "es", "pt-BR", "ru", "it"],
+        "runtime_resolution" => &["", "3840x2160", "5120x1440", "3440x1440", "3840x1200", "2560x1440", "1920x1080", "1664x936", "1280x720"],
+        "desired_fps" => &["", "30", "40", "60"],
+        "grass_lod" | "object_detail_distance" | "texture_distance_all" | "texture_distance_high_mat" | "texture_distance_medium_mat" | "texture_distance_low_mat" | "texture_distance_buildings" | "texture_distance_objects" | "texture_distance_hd_models" | "texture_distance_lone_hd" => &["", "0.25", "0.5", "0.75", "1", "1.5", "2", "4"],
+        "texture_distance_distant" => &["", "0.5", "1", "1.5", "2", "3", "4", "8"],
+        "texture_distance_far_1" => &["", "1", "2", "3", "4", "6", "8", "16"],
+        "texture_distance_far_2" => &["", "2", "4", "6", "8", "12", "16", "32"],
+        "texture_distance_far_3" => &["", "4", "8", "12", "16", "24", "32", "64"],
+        "texture_distance_far_4" => &["", "8", "16", "24", "32", "48", "64", "128"],
+        "small_cull_threshold" => &["", "0", "0.5", "1", "2", "4"],
+        "texture_upgrades_a_frame" => &["", "1", "2", "5", "10", "20", "40"],
+        "texture_streaming_quality" | "people_texture_limit" | "people_props_texture_limit" | "rt_directional_shadows" | "rt_local_shadows" | "shadow_alpha_shadow_quality" | "shadow_grass_shadows" | "shadow_soft_shadows" | "tree_quality" | "imposter_quality" | "vehicle_texture_limit" | "volumetrics_lighting_quality" | "water_lighting_quality" | "water_simulation_quality" | "water_surface_wave_sim_quality" | "water_tessellation_quality" | "weapon_texture_limit" | "timecycle_quality" => &["", "low", "medium", "high", "ultra"],
+        "directional_shadow_quality" | "global_illumination_quality" | "lighting_quality" | "local_shadow_quality" | "mirror_quality" | "particle_quality" | "reflection_quality" | "subsurface_scatter_quality" | "tessellation" | "texture_quality" | "volumetrics_quality" | "water_quality" | "alpha_transmission" | "bvh_quality" | "decal_quality" | "deepsurface_quality" | "fur_display_quality" | "hair_gpu_memory_budget" | "hair_simulation_quality" | "pom_quality" | "shadow_alpha_shadow_quality" => &["", "low", "medium", "high", "ultra"],
+        "graphics_quality_preset" | "decoration_texture_shift" | "directional_screen_space_shadow_quality" | "lens_flares_screen_res_div_exponent" | "world_height_shadow_quality" => &["", "0", "1", "2", "3"],
+        "async_compute_enabled" | "damage_models_enabled" | "rt_lod_light_shadows" | "rt_dynamic_shadows" | "shadow_alpha_tinted_shadows" | "shadow_long_shadows" | "shadow_particle_shadows" | "transfer_queues_enabled" | "tree_tessellation_enabled" | "volumetrics_raymarch_resolution_unclamped" | "water_reflection_ssr" | "map_msaa" | "vrs_enabled" => &["", "off", "on"],
+        "sharpen_intensity" => &["", "0", "0.25", "0.5", "0.75", "1", "1.25", "1.5", "2"],
+        "ssro_sample_count" => &["", "1", "2", "4", "8"],
+        "vehicle_lod_bias" => &["", "-1", "-0.5", "0", "0.5", "1"],
+        "vehicle_hd_count" => &["", "0", "1", "2", "3", "4", "6", "8"],
+        "water_reflection_res_x" => &["", "256", "512", "1024", "2048"],
+        "water_reflection_res_y" => &["", "128", "256", "512", "1024"],
+        "texture_level_bias" => &["", "-2", "-1", "-0.5", "0", "0.5", "1"],
+        _ => &[""],
+    }
+}
+
+impl Default for RuntimeSettings {
+    fn default() -> Self {
+        Self {
+            frame_rate: String::new(), upscaler: String::new(), upscaler_mode: String::new(),
+            upscaler_sharpening: String::new(), ray_reconstruction: String::new(),
+            hud_placement: String::new(), hud_scale: String::new(), exposure: String::new(),
+            hdr: String::new(), hdr_paper_white: String::new(), hdr_peak_nits: String::new(),
+            frame_generation: String::new(), frame_generator: String::new(), reflex: String::new(),
+            antilag2: String::new(), texture_detail: String::new(), draw_scale: String::new(),
+            nvapi_cvv: String::new(), first_person_on_foot: String::new(), first_person_vehicle: String::new(),
+            fov_third_on_foot: String::new(), fov_third_vehicle: String::new(),
+            fov_first_on_foot: String::new(), fov_first_vehicle: String::new(),
+            vignette: String::new(), film_grain: String::new(), lens_flares: String::new(),
+            weather_fix: String::new(), scaling_mode: String::new(), taa: String::new(),
+            motion_blur: String::new(), motion_blur_limit: String::new(), motion_blur_scale: String::new(),
+            gamma: String::new(), sync_interval: String::new(), mfg_unlocker: String::new(),
+            fg_backend: String::new(), perf_overlay: String::new(), advisor: String::new(),
+            panel_scale: String::new(), panel_corner: String::new(), panel_opacity: String::new(),
+            panel_color: String::new(), panel_small_detail: String::new(), display_mode: String::new(),
+            stretch: String::new(), stream_budget: String::new(), card_budget: String::new(),
+            controls: String::new(), prompts: String::new(), ds_triggers: String::new(),
+            ds_trigger_strength: String::new(), ds_lightbar: String::new(), ds_haptics: String::new(),
+            haptics_gain: String::new(), sensitivity: String::new(), invert_y: String::new(),
+            wheel_invert: String::new(), vehicle_auto_center: String::new(),
+            runtime_language: String::new(), runtime_resolution: String::new(),
+            desired_fps: String::new(), directional_shadow_quality: String::new(),
+            global_illumination_quality: String::new(), graphics_quality_preset: String::new(),
+            lighting_quality: String::new(), local_shadow_quality: String::new(),
+            mirror_quality: String::new(), particle_quality: String::new(),
+            reflection_quality: String::new(), subsurface_scatter_quality: String::new(),
+            tessellation: String::new(), texture_quality: String::new(),
+            volumetrics_quality: String::new(), water_quality: String::new(),
+            async_compute_enabled: String::new(), alpha_transmission: String::new(),
+            bvh_quality: String::new(), damage_models_enabled: String::new(),
+            decal_quality: String::new(), decoration_texture_shift: String::new(),
+            deepsurface_quality: String::new(), directional_screen_space_shadow_quality: String::new(),
+            fur_display_quality: String::new(), hair_gpu_memory_budget: String::new(),
+            hair_simulation_quality: String::new(), grass_lod: String::new(),
+            object_detail_distance: String::new(), texture_distance_all: String::new(),
+            texture_distance_high_mat: String::new(), texture_distance_medium_mat: String::new(),
+            texture_distance_low_mat: String::new(), texture_distance_buildings: String::new(),
+            texture_distance_objects: String::new(), texture_distance_hd_models: String::new(),
+            texture_distance_lone_hd: String::new(), texture_distance_distant: String::new(),
+            texture_distance_far_1: String::new(), texture_distance_far_2: String::new(),
+            texture_distance_far_3: String::new(), texture_distance_far_4: String::new(),
+            small_cull_threshold: String::new(), texture_upgrades_a_frame: String::new(),
+            texture_streaming_quality: String::new(), lens_flares_screen_res_div_exponent: String::new(),
+            people_texture_limit: String::new(), people_props_texture_limit: String::new(),
+            pom_quality: String::new(), rt_directional_shadows: String::new(),
+            rt_local_shadows: String::new(), rt_lod_light_shadows: String::new(),
+            rt_dynamic_shadows: String::new(), shadow_alpha_shadow_quality: String::new(),
+            shadow_alpha_tinted_shadows: String::new(), shadow_grass_shadows: String::new(),
+            shadow_long_shadows: String::new(), shadow_particle_shadows: String::new(),
+            shadow_soft_shadows: String::new(), sharpen_intensity: String::new(),
+            ssro_sample_count: String::new(), transfer_queues_enabled: String::new(),
+            tree_quality: String::new(), tree_tessellation_enabled: String::new(),
+            imposter_quality: String::new(), vehicle_lod_bias: String::new(),
+            vehicle_texture_limit: String::new(), vehicle_hd_count: String::new(),
+            volumetrics_lighting_quality: String::new(),
+            volumetrics_raymarch_resolution_unclamped: String::new(),
+            water_lighting_quality: String::new(), water_reflection_res_x: String::new(),
+            water_reflection_res_y: String::new(), water_reflection_ssr: String::new(),
+            water_simulation_quality: String::new(), water_surface_wave_sim_quality: String::new(),
+            water_tessellation_quality: String::new(), weapon_texture_limit: String::new(),
+            world_height_shadow_quality: String::new(), map_msaa: String::new(),
+            vrs_enabled: String::new(), timecycle_quality: String::new(),
+            texture_level_bias: String::new(),
+        }
+    }
+}
+
+/// All keys in `RuntimeSettings`, including the display name aliases.
+pub const RUNTIME_KEYS: [&str; 144] = [
+    "frame_rate","upscaler","upscaler_mode","upscaler_sharpening","ray_reconstruction","hud_placement",
+    "hud_scale","exposure","hdr","hdr_paper_white","hdr_peak_nits","frame_generation","frame_generator",
+    "reflex","antilag2","texture_detail","draw_scale","nvapi_cvv","first_person_on_foot",
+    "first_person_vehicle","fov_third_on_foot","fov_third_vehicle","fov_first_on_foot","fov_first_vehicle",
+    "vignette","film_grain","lens_flares","weather_fix","scaling_mode","taa","motion_blur",
+    "motion_blur_limit","motion_blur_scale","gamma","sync_interval","mfg_unlocker","fg_backend",
+    "perf_overlay","advisor","panel_scale","panel_corner","panel_opacity","panel_color",
+    "panel_small_detail","display_mode","stretch","stream_budget","card_budget","controls","prompts",
+    "ds_triggers","ds_trigger_strength","ds_lightbar","ds_haptics","haptics_gain","sensitivity",
+    "invert_y","wheel_invert","vehicle_auto_center","runtime_language","runtime_resolution",
+    "desired_fps","directional_shadow_quality","global_illumination_quality","graphics_quality_preset",
+    "lighting_quality","local_shadow_quality","mirror_quality","particle_quality","reflection_quality",
+    "subsurface_scatter_quality","tessellation","texture_quality","volumetrics_quality","water_quality",
+    "async_compute_enabled","alpha_transmission","bvh_quality","damage_models_enabled","decal_quality",
+    "decoration_texture_shift","deepsurface_quality","directional_screen_space_shadow_quality",
+    "fur_display_quality","hair_gpu_memory_budget","hair_simulation_quality","grass_lod",
+    "object_detail_distance","texture_distance_all","texture_distance_high_mat",
+    "texture_distance_medium_mat","texture_distance_low_mat","texture_distance_buildings",
+    "texture_distance_objects","texture_distance_hd_models","texture_distance_lone_hd",
+    "texture_distance_distant","texture_distance_far_1","texture_distance_far_2","texture_distance_far_3",
+    "texture_distance_far_4","small_cull_threshold","texture_upgrades_a_frame",
+    "texture_streaming_quality","lens_flares_screen_res_div_exponent","people_texture_limit",
+    "people_props_texture_limit","pom_quality","rt_directional_shadows","rt_local_shadows",
+    "rt_lod_light_shadows","rt_dynamic_shadows","shadow_alpha_shadow_quality",
+    "shadow_alpha_tinted_shadows","shadow_grass_shadows","shadow_long_shadows","shadow_particle_shadows",
+    "shadow_soft_shadows","sharpen_intensity","ssro_sample_count","transfer_queues_enabled","tree_quality",
+    "tree_tessellation_enabled","imposter_quality","vehicle_lod_bias","vehicle_texture_limit",
+    "vehicle_hd_count","volumetrics_lighting_quality","volumetrics_raymarch_resolution_unclamped",
+    "water_lighting_quality","water_reflection_res_x","water_reflection_res_y","water_reflection_ssr",
+    "water_simulation_quality","water_surface_wave_sim_quality","water_tessellation_quality",
+    "weapon_texture_limit","world_height_shadow_quality","map_msaa","vrs_enabled","timecycle_quality",
+    "texture_level_bias","language","resolution"
+];
+
 /// `auto` or a number, optionally with a second one after `:`, `x` or `/` (`scripts/play-d3d12.ps1`'s pattern).
 fn valid_aspect(text: &str) -> bool {
     fn number(text: &str) -> bool {
@@ -103,6 +783,13 @@ pub struct Settings {
     pub precompile_all: bool,
     pub skip_intro: bool,
     pub use_eight_pipeline_workers: bool,
+    /// Temporary runtime A/B switches. They are passed as environment variables to the playable
+    /// launch only, never as F10 options or game settings, and are on by default.
+    pub ab_alias_share: bool,
+    pub ab_pack_copies: bool,
+    pub ab_kept_mips: bool,
+    pub ab_driver_cache_trim: bool,
+    pub ab_record_priority: bool,
     pub series_x: bool,
     pub quality: bool,
     pub resolution: String,
@@ -126,6 +813,8 @@ pub struct Settings {
     pub advanced: String,
     pub kbm_binds: String,
     pub fetch_needed: bool,
+    /// F10 options written through to the runtime's settings.ini/menu_style.ini on save and launch.
+    pub runtime: RuntimeSettings,
 }
 
 impl Default for Settings {
@@ -142,6 +831,11 @@ impl Default for Settings {
             precompile_all: false,
             skip_intro: true,
             use_eight_pipeline_workers: false,
+            ab_alias_share: true,
+            ab_pack_copies: true,
+            ab_kept_mips: true,
+            ab_driver_cache_trim: true,
+            ab_record_priority: true,
             series_x: false,
             quality: false,
             resolution: String::new(),
@@ -165,6 +859,7 @@ impl Default for Settings {
             advanced: String::new(),
             kbm_binds: String::new(),
             fetch_needed: true,
+            runtime: RuntimeSettings::default(),
         }
     }
 }
@@ -202,6 +897,7 @@ impl Settings {
         if !LANGUAGES.contains(&self.language.as_str()) {
             self.language.clear();
         }
+        normalise_runtime(&mut self.runtime);
     }
 
     pub fn load() -> Self {
@@ -238,6 +934,11 @@ impl Settings {
             precompile_all: flag("precompile_all", false),
             skip_intro: flag("skip_intro", true),
             use_eight_pipeline_workers: flag("use_eight_pipeline_workers", false),
+            ab_alias_share: flag("ab_alias_share", true),
+            ab_pack_copies: flag("ab_pack_copies", true),
+            ab_kept_mips: flag("ab_kept_mips", true),
+            ab_driver_cache_trim: flag("ab_driver_cache_trim", true),
+            ab_record_priority: flag("ab_record_priority", true),
             series_x: flag("series_x", false),
             quality: flag("quality", false),
             resolution: text("resolution").unwrap_or_default(),
@@ -265,6 +966,11 @@ impl Settings {
             advanced: text("advanced").unwrap_or_default(),
             kbm_binds: text("kbm_binds").unwrap_or_default(),
             fetch_needed: flag("fetch_needed", true),
+            runtime: object
+                .get("runtime")
+                .cloned()
+                .and_then(|v| serde_json::from_value::<RuntimeSettings>(v).ok())
+                .unwrap_or_default(),
         };
         settings.aspect = settings.aspect.trim().to_string();
         settings.adapter = settings.adapter.trim().to_string();
@@ -279,7 +985,76 @@ impl Settings {
         }
         let mut text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         text.push('\n');
-        fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
+        fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.apply_runtime_settings()?;
+        Ok(())
+    }
+
+    /// Applies the F10 menu settings to the runtime's own files. The launcher never injects these
+    /// through environment variables because LARP treats those as fixed (F10 can no longer edit
+    /// them); writing the menu files keeps F10 live-editable and keeps the old game-side defaults.
+    pub fn apply_runtime_settings(&self) -> Result<(), String> {
+        let profile = runtime_profile_dir(&runtime_data_root(self.data_dir.trim()));
+        let settings_path = runtime_settings_path(&profile);
+        let menu_path = runtime_menu_path(&profile);
+        if let Some(dir) = settings_path.parent() {
+            fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        let mut settings_text = read_runtime_file(&settings_path)?;
+        if settings_text.trim().is_empty() {
+            settings_text = "[picture]\n[untested]\n[layer]\n".to_string();
+        }
+        let mut menu = read_menu_values(&menu_path);
+        let mut changed_settings = false;
+        let mut changed_menu = false;
+
+        for key in RUNTIME_KEYS {
+            if matches!(key, "language" | "resolution" | "runtime_language" | "runtime_resolution") {
+                continue; // handled through the launcher's runtime_* aliases below
+            }
+            let Some(value) = self.runtime.value(key) else { continue };
+            let value = normalise_runtime_value(key, value);
+            if value.is_empty() {
+                continue;
+            }
+            if RUNTIME_MENU_KEYS.contains(&key) {
+                let stored = decode_menu_value(key, &value);
+                if menu_value(&menu, key) != Some(stored.as_str()) {
+                    menu.insert(key.to_string(), stored);
+                    changed_menu = true;
+                }
+            } else if set_ini_key(&mut settings_text, key, &value) {
+                changed_settings = true;
+            }
+        }
+        // The runtime reads `language` and `resolution` from settings.ini. They are exposed as
+        // runtime_language/runtime_resolution so the older launcher fields keep their meaning.
+        for (alias, key) in [("runtime_language", "language"), ("runtime_resolution", "resolution")] {
+            if let Some(value) = self.runtime.value(alias) {
+                let value = normalise_runtime_value(key, value);
+                if !value.is_empty() && set_ini_key(&mut settings_text, key, &value) {
+                    changed_settings = true;
+                }
+            }
+        }
+        if changed_settings {
+            write_runtime_file(&settings_path, &settings_text)?;
+        }
+        if changed_menu {
+            let mut out = String::new();
+            for (key, value) in &menu {
+                out.push_str(&format!("{key} = {value}\r\n"));
+            }
+            write_runtime_file(&menu_path, &out)?;
+        }
+        Ok(())
+    }
+
+    /// The same value the runtime would use for an F10 key, for display in the launcher before a
+    /// write happens. `None` means the runtime has no value and its default applies.
+    pub fn runtime_value_for(&self, key: &str) -> Option<String> {
+        let own = self.runtime.value(key)?;
+        (!own.trim().is_empty()).then(|| normalise_runtime_value(key, own))
     }
 
     /// The folder whose `data` subfolder is the root: the setting, else the one LARP runs on.
@@ -346,6 +1121,43 @@ pub fn mods_dir_of(settings: &Settings, repo: &std::path::Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn runtime_settings_normalise_and_decode_menu_values() {
+        let mut r = RuntimeSettings::default();
+        r.frame_rate = "Unlimited".into();
+        r.frame_generation = "4".into();
+        r.upscaler_mode = "  Balanced ".into();
+        r.mfg_unlocker = "on".into();
+        r.fg_backend = "Streamline".into();
+        r.advisor = "off".into();
+        r.display_mode = "Borderless".into();
+        r.hud_scale = "75".into();
+        normalise_runtime(&mut r);
+        assert_eq!(r.frame_rate, "unlimited");
+        assert_eq!(r.frame_generation, "4x");
+        assert_eq!(r.upscaler_mode, "balanced");
+        assert_eq!(r.mfg_unlocker, "on");
+        assert_eq!(r.fg_backend, "streamline");
+        assert_eq!(r.advisor, "off");
+        assert_eq!(r.display_mode, "borderless");
+        assert_eq!(r.hud_scale, "75%");
+        assert_eq!(decode_menu_value("mfg_unlocker", "on"), "1");
+        assert_eq!(decode_menu_value("mfg_unlocker", "off"), "0");
+        assert_eq!(decode_menu_value("advisor", "off"), "0");
+        assert_eq!(decode_menu_value("display_mode", "borderless"), "borderless");
+    }
+
+    #[test]
+    fn all_runtime_keys_are_reachable_and_choices_cover_every_key() {
+        let runtime = RuntimeSettings::default();
+        for key in RUNTIME_KEYS {
+            assert!(runtime.value(key).is_some(), "missing {}", key);
+            assert!(!runtime_choices(key).is_empty(), "no choices for {}", key);
+        }
+        assert_eq!(runtime_choices("frame_rate").len(), 16);
+        assert!(runtime_choices("frame_rate").contains(&"unlimited"));
+    }
+
+    #[test]
     fn glass_preferences_keep_defaults_for_old_files_and_bound_saved_values() {
         assert_eq!(GlassSettings::from_json(None), GlassSettings::default());
         let value = serde_json::json!({"frost": 0.4, "refraction": 5.0, "tint": -0.1});
@@ -407,6 +1219,11 @@ mod tests {
         assert!(settings.precompile);
         assert!(settings.check_updates);
         assert!(settings.fetch_needed);
+        assert!(settings.ab_alias_share);
+        assert!(settings.ab_pack_copies);
+        assert!(settings.ab_kept_mips);
+        assert!(settings.ab_driver_cache_trim);
+        assert!(settings.ab_record_priority);
         assert_eq!(settings.frame_gen, 0);
         assert_eq!(settings.fg_limit, "");
         assert_eq!(settings.language, "");

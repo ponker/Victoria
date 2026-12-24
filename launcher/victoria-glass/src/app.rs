@@ -14,16 +14,8 @@ use crate::activity::Activity;
 use crate::commands;
 use crate::runner::{Job, Kind};
 use crate::settings::{self, EXPECTED_EXE, Settings};
-use crate::shell::{self, Header, RADIUS};
-use crate::sunset;
-use crate::{assets, pages, theme, window};
-
-/// The backdrop's size in pixels. The scene is rendered per pixel — sky gradient, clouds, stars, lit
-/// windows — so this is a real detail budget. At 240x155 whole stars fell between samples and the lit
-/// windows smeared into nothing, which is what made it look blurry stretched over a wide window; the
-/// stars in particular are only ~6 px wide at 1000 px, so they need the resolution to exist at all.
-/// Costs ~20 ms to render, but only at `sunset::FPS`, not per display frame.
-const BACKDROP_GRID: (usize, usize) = (1020, 645);
+use crate::shell::{self, Header};
+use crate::{assets, fx, intro, pages, scene, theme, window};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -77,11 +69,50 @@ pub struct Install {
 /// The install thread's copy of the [`Install`] the page reads.
 type InstallSlot = Arc<Mutex<Option<Install>>>;
 
+/// Live progress of the hidden shader and pipeline preload the launcher runs before PLAY.
+pub struct Preload {
+    pub made: u64,
+    pub total: u64,
+    pub percent: u32,
+    pub started: Instant,
+}
+
+impl Preload {
+    fn new() -> Self {
+        Self { made: 0, total: 0, percent: 0, started: Instant::now() }
+    }
+
+    fn observe(&mut self, p: commands::PreloadProgress) {
+        self.made = p.made;
+        self.total = p.total.max(p.made);
+        self.percent = p.percent.min(100);
+    }
+}
+
 /// Everything one install does, in order, reporting each step through `say`.
 ///
 /// The repository is read from the mod's own page when the catalogue has not cached it yet, because
 /// the listing's cards do not link repositories.
 pub fn run_install(repo: Option<&str>, dest: &std::path::Path, say: &dyn Fn(&str, bool)) -> Result<String, String> {
+    run_install_into(repo, Some(dest), None, say)
+}
+
+/// Installs a VISE mod's `.asi` plugins and `.luau` scripts into VISE's own folders.
+pub fn run_install_vise(
+    repo: Option<&str>,
+    plugins: &std::path::Path,
+    scripts: &std::path::Path,
+    say: &dyn Fn(&str, bool),
+) -> Result<String, String> {
+    run_install_into(repo, None, Some((plugins, scripts)), say)
+}
+
+fn run_install_into(
+    repo: Option<&str>,
+    dest: Option<&std::path::Path>,
+    vise: Option<(&std::path::Path, &std::path::Path)>,
+    say: &dyn Fn(&str, bool),
+) -> Result<String, String> {
     let repo = repo.ok_or("this mod's page has not been read yet. Read the listing again.")?;
     say("Reading the newest release", false);
     let plan = crate::install::plan(repo)?;
@@ -89,12 +120,18 @@ pub fn run_install(repo: Option<&str>, dest: &std::path::Path, say: &dyn Fn(&str
     let work = crate::install::fresh_work(&plan.asset);
     let staged = crate::install::stage(&plan, &work)?;
     say("Unpacking", false);
+    let checked = if staged.verified { "checksum verified" } else { "no checksum published" };
+    if let Some((plugins, scripts)) = vise {
+        let count = crate::install::place_vise(&staged, plugins, scripts)?;
+        let _ = std::fs::remove_dir_all(&work);
+        return Ok(format!("VISE: {count} files, {} ({checked})", plan.tag));
+    }
+    let dest = dest.ok_or("no install destination")?;
     let folder = dest.join(crate::install::install_folder(&staged));
     // Nothing is overwritten without saying so: an earlier copy of the same mod is reported in the
     // line the page keeps, and the files are replaced in place as an update.
     let replaced = crate::install::place(&staged, &folder)?;
     let _ = std::fs::remove_dir_all(&work);
-    let checked = if staged.verified { "checksum verified" } else { "no checksum published" };
     let into = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     Ok(format!(
         "{into}: {} files, {}{} ({checked})",
@@ -132,6 +169,7 @@ pub struct Launcher {
     pub activity: Activity,
     pub state: String,
     pub log: Vec<String>,
+    pub preload: Option<Preload>,
     pub last_exit: Option<i32>,
     pub diagnostic: bool,
     /// The game's processes, as the process table last said: the title may run under a launch whose script has
@@ -148,13 +186,16 @@ pub struct Launcher {
     pub asking: bool,
     // What the pages keep between frames.
     pub mods: Option<Vec<crate::mods::ModRow>>,
+    /// Which Mods tab is showing and what its lists are searched by.
+    pub mods_tab: usize,
+    pub mods_query: String,
     pub saves: Option<Vec<crate::saves::Container>>,
     /// The mod catalogue from allgta6mods, and how the last read of it went.
     pub catalog: Option<crate::catalog::Catalog>,
     pub catalog_state: CatalogState,
     /// What the browse list is filtered and searched by.
     pub catalog_query: String,
-    pub catalog_larp_only: bool,
+    pub catalog_compatible_only: bool,
     /// The read in flight, if one is: see `read_catalog`.
     catalog_job: Option<CatalogSlot>,
     /// The install in flight, both here and on its own thread.
@@ -163,13 +204,15 @@ pub struct Launcher {
     /// The slug whose finished note has already been shown.
     install_settled: Option<String>,
     // Artwork.
-    backdrop: Option<ImageId>,
-    /// When the backdrop texture was last rendered, in seconds since start.
-    backdrop_at: f32,
+    /// The shared soft radial glow, uploaded once at setup and reused for the live backdrop,
+    /// the intro and the page effects.
+    glow: Option<ImageId>,
     mark: Option<ImageId>,
     wordmark: Option<ImageId>,
     /// The finished game's logo, drawn small on the bar's breadcrumb.
     game_logo: Option<ImageId>,
+    /// The opening title card, played once per launcher run.
+    intro: intro::Intro,
     started: Instant,
 }
 
@@ -183,6 +226,7 @@ impl Launcher {
             activity: Activity::load(),
             state: String::new(),
             log: Vec::new(),
+            preload: None,
             last_exit: None,
             diagnostic: false,
             game: crate::game::Watcher::new(),
@@ -192,20 +236,22 @@ impl Launcher {
             pending: None,
             asking: false,
             mods: None,
+            mods_tab: 0,
+            mods_query: String::new(),
             saves: None,
             catalog: crate::catalog::load(),
             catalog_state: CatalogState::Idle,
             catalog_query: String::new(),
-            catalog_larp_only: true,
+            catalog_compatible_only: true,
             catalog_job: None,
             installing: None,
             install_slot: Arc::new(Mutex::new(None)),
             install_settled: None,
-            backdrop: None,
-            backdrop_at: -1.0,
+            glow: None,
             mark: None,
             wordmark: None,
             game_logo: None,
+            intro: intro::Intro::new(),
             started: Instant::now(),
         }
     }
@@ -213,6 +259,11 @@ impl Launcher {
     /// The wordmark, if the artwork loaded.
     pub fn wordmark(&self) -> Option<ImageId> {
         self.wordmark
+    }
+
+    /// The shared radial glow texture, if setup has run.
+    pub fn glow(&self) -> Option<ImageId> {
+        self.glow
     }
 
     /// Says something for eight seconds, in the corner of the page or under a card.
@@ -239,7 +290,15 @@ impl Launcher {
         self.open_folder(settings::logs_dir());
     }
 
-    fn spawn_job(&mut self, label: &str, kind: Kind, command: Vec<String>, state: &str, clear: bool) {
+    fn spawn_job(
+        &mut self,
+        label: &str,
+        kind: Kind,
+        command: Vec<String>,
+        state: &str,
+        clear: bool,
+        extra_env: &[(String, String)],
+    ) {
         if self.job.is_some() {
             self.flash("Something is already running. Stop it first.");
             return;
@@ -248,7 +307,17 @@ impl Launcher {
             self.log.clear();
         }
         self.log.push(format!("> {}", command.join(" ")));
-        match Job::spawn(label.to_string(), kind, &command, &self.repo) {
+        // A custom mods folder in Settings is passed to the runtime first in load order.
+        let mut envs: Vec<(String, String)> = if matches!(kind, Kind::Game | Kind::Preload)
+            && !self.settings.mods_dir.trim().is_empty()
+        {
+            let dir = settings::mods_dir_of(&self.settings, &self.repo);
+            vec![("LARP_MODS_DIR".to_string(), dir.to_string_lossy().into_owned())]
+        } else {
+            Vec::new()
+        };
+        envs.extend(extra_env.iter().cloned());
+        match Job::spawn_with_env(label.to_string(), kind, &command, &self.repo, &envs) {
             Ok(job) => {
                 self.job = Some(job);
                 self.state = state.to_string();
@@ -271,17 +340,36 @@ impl Launcher {
             self.page = Page::Settings;
             return;
         }
+        self.diagnostic = diagnostic;
+        // Shaders and pipelines warm in the launcher's own hidden preload job; the game
+        // starts after it succeeds. With preload off, start the game directly.
+        if self.settings.precompile {
+            let command = commands::larp_preload_command(&self.settings, &self.repo, diagnostic);
+            self.settings.last_switches = command.join(" ");
+            let _ = self.settings.save();
+            self.preload = Some(Preload::new());
+            let env = [(commands::PRELOAD_HIDE_ENV.to_string(), "1".to_string())];
+            self.spawn_job("preload", Kind::Preload, command, "Preparing pipelines", true, &env);
+            if self.job.is_none() {
+                self.preload = None;
+            }
+        } else {
+            self.start_game_job(diagnostic);
+        }
+    }
+
+    /// Starts the playable game launch, after the hidden preload has finished (or with preload off).
+    fn start_game_job(&mut self, diagnostic: bool) {
         let command = commands::larp_play_command(&self.settings, &self.repo, diagnostic);
-        // The switches this launch used, so the next one can be compared with it.
         self.settings.last_switches = command.join(" ");
         let _ = self.settings.save();
-        self.diagnostic = diagnostic;
-        self.spawn_job("the game", Kind::Game, command, "Starting", true);
+        let env = commands::runtime_ab_env(&self.settings);
+        self.spawn_job("the game", Kind::Game, command, "Starting", false, &env);
     }
 
     pub fn run_tool(&mut self, name: &'static str) -> Result<(), String> {
         let command = commands::tool_command(name, &self.repo)?;
-        self.spawn_job(name, Kind::Tool, command, "Working", false);
+        self.spawn_job(name, Kind::Tool, command, "Working", false, &[]);
         Ok(())
     }
 
@@ -358,7 +446,9 @@ impl Launcher {
     /// title, before the title's process exists. STOP belongs on screen from the click, not from the moment
     /// `victoria.exe` appears, which is tens of seconds later on a cold pipeline cache.
     pub fn launching(&self) -> bool {
-        self.job.as_ref().is_some_and(|job| job.kind == crate::runner::Kind::Game && !job.finished)
+        self.job.as_ref().is_some_and(|job| {
+            matches!(job.kind, crate::runner::Kind::Game | crate::runner::Kind::Preload) && !job.finished
+        })
     }
 
     /// The title is up, or on its way up.
@@ -402,8 +492,58 @@ impl Launcher {
             Some(code) => format!("Stopped (code {code})"),
             None => "Stopped".to_string(),
         };
+        let opened = self.diagnostic;
+        self.diagnostic = false;
         self.job = None;
         self.game.forget();
+        if opened {
+            self.open_logs();
+        }
+    }
+
+    /// Follows the hidden preload job: its output becomes live progress, and the game starts when it finishes.
+    fn settle_preload(&mut self) {
+        let Some(job) = self.job.as_mut() else { return };
+        if job.kind != crate::runner::Kind::Preload {
+            return;
+        }
+        job.poll();
+        let lines = job.drain();
+        let finished = job.finished;
+        let code = job.exit;
+        for line in lines {
+            if let Some(progress) = commands::preload_progress(&line) {
+                if let Some(preload) = self.preload.as_mut() {
+                    preload.observe(progress);
+                    self.state = format!(
+                        "Preparing pipelines - {} of {} ({}%)",
+                        preload.made, preload.total, preload.percent
+                    );
+                }
+            }
+            self.log.push(line);
+        }
+        if !finished {
+            return;
+        }
+        self.job = None;
+        self.preload = None;
+        if code == Some(0) {
+            self.log.push("Preload finished. Starting the game...".to_string());
+            self.start_game_job(self.diagnostic);
+        } else {
+            let opened = self.diagnostic;
+            self.diagnostic = false;
+            self.last_exit = code;
+            self.state = match code {
+                Some(code) => format!("Preload failed (code {code})"),
+                None => "Preload failed".to_string(),
+            };
+            self.flash("Shader and pipeline preload failed. The game was not started.");
+            if opened {
+                self.open_logs();
+            }
+        }
     }
 
     /// Ends the game, wherever it was started from, and the launch that started it: what STOP says it does. The
@@ -411,17 +551,20 @@ impl Launcher {
     /// the game's own tree with the script (see `game::end_game`).
     pub fn stop_game(&mut self) {
         let pids = self.game.pids();
+        let kind = self.job.as_ref().map(|job| job.kind);
         if let Some(job) = &mut self.job {
             job.stop();
         }
-        let was_game = self.job.as_ref().is_some_and(|job| job.kind == crate::runner::Kind::Game);
         if !pids.is_empty() {
             if let Err(why) = crate::game::end_game(&pids) {
                 self.flash(why);
             }
         }
         self.game.forget();
-        if was_game {
+        if matches!(kind, Some(crate::runner::Kind::Game) | Some(crate::runner::Kind::Preload)) {
+            if kind == Some(crate::runner::Kind::Preload) {
+                self.preload = None;
+            }
             self.state = "Stopped".to_string();
             self.last_exit = None;
             self.job = None;
@@ -430,6 +573,10 @@ impl Launcher {
     /// Collects what the child said, and notices when it ended.
     fn settle(&mut self) {
         let Some(job) = &mut self.job else { return };
+        // The game and preload jobs have their own settling (the title may outlive its script).
+        if matches!(job.kind, crate::runner::Kind::Game | crate::runner::Kind::Preload) {
+            return;
+        }
         let ended = job.poll();
         for line in job.drain() {
             self.activity.observe(&line);
@@ -466,6 +613,22 @@ impl Launcher {
             self.flash("One install at a time: wait for the one running.");
             return;
         }
+        // VISE mods install into VISE's own plugin and script folders when VISE is installed.
+        let vise_route = if entry.support() == crate::catalog::Support::Vise {
+            match crate::mods::vise_install_dirs(&self.repo) {
+                Ok(Some(dirs)) => Some((dirs.plugins_dir, dirs.scripts_dir)),
+                Ok(None) => {
+                    self.flash("VISE is not installed in bin. Install VISE to add plugins and scripts.");
+                    return;
+                }
+                Err(why) => {
+                    self.flash(format!("VISE: {why}"));
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let slug = entry.slug.clone();
         let repo_hint = entry.repo.clone();
         let entry_name = entry.name.clone();
@@ -491,18 +654,27 @@ impl Launcher {
             // A download runs PowerShell and unpacks, so it needs a child process's stdout and
             // stderr. A windowed program has no console to give it: without these handles the
             // spawn fails outright, so every step says so instead of stopping silently.
+            let say = |text: &str, _done: bool| {
+                if let Ok(mut guard) = slot.lock()
+                    && let Some(install) = guard.as_mut()
+                {
+                    install.line = text.to_string();
+                }
+            };
             let result = match crate::install::pipe_children() {
-                Ok(()) => run_install(
-                    if repo_hint.is_empty() { None } else { Some(repo_hint.as_str()) },
-                    &dest,
-                    &|text, _| {
-                        if let Ok(mut guard) = slot.lock()
-                            && let Some(install) = guard.as_mut()
-                        {
-                            install.line = text.to_string();
-                        }
-                    },
-                ),
+                Ok(()) => match &vise_route {
+                    Some((plugins, scripts)) => run_install_vise(
+                        if repo_hint.is_empty() { None } else { Some(repo_hint.as_str()) },
+                        plugins,
+                        scripts,
+                        &say,
+                    ),
+                    None => run_install(
+                        if repo_hint.is_empty() { None } else { Some(repo_hint.as_str()) },
+                        &dest,
+                        &say,
+                    ),
+                },
                 Err(why) => Err(why),
             };
             crate::install::release_console();
@@ -574,6 +746,7 @@ impl App for Launcher {
 
     fn setup(&mut self, ctx: &mut Context) {
         let assets = self.repo.join("assets");
+        self.glow = Some(fx::glow_texture(ctx));
         self.mark = assets::upload_trimmed(ctx, &assets.join("victoria-logo.png"));
         self.wordmark = assets::upload_png(ctx, &assets.join("victoria-wordmark.png"));
         self.game_logo = assets::upload_trimmed(ctx, &assets.join("game-logo.png"));
@@ -594,37 +767,45 @@ impl App for Launcher {
     }
 
     fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
-        let screen = ctx.screen;
+        // Headless hosts do not call setup; live hosts do, before the first update. Making this
+        // lazy keeps both paths identical and costs one comparison per frame.
+        if self.glow.is_none() {
+            self.setup(ctx);
+        }
         theme::install(ctx, &self.settings.glass);
         self.settle();
         self.settle_catalog();
         self.settle_install();
+        // The hidden preload's progress comes first; it starts the game when it succeeds.
+        self.settle_preload();
         // The game's processes are remembered after the launch settles: see `settle_game`.
         self.settle_game();
 
-        // The launcher's own sunset. It is rendered per pixel — sky, clouds, stars, lit windows — so at a
-        // resolution fine enough to not look blurry it costs ~20 ms. That is far too much to pay on every
-        // update, so it is only re-rendered a few times a second: the scene drifts and twinkles slowly
-        // enough that nobody can tell. The texture is kept and reused on the frames in between.
-        let time = self.started.elapsed().as_secs_f32();
-        if self.backdrop.is_none() || time - self.backdrop_at >= 1.0 / sunset::FPS {
-            let (w, h) = BACKDROP_GRID;
-            let rgba: Vec<u8> = sunset::render([w, h], time).into_iter().flatten().collect();
-            if let Some(old) = self.backdrop {
-                ctx.remove_image(old);
-            }
-            self.backdrop = Some(ctx.add_image(w as u32, h as u32, rgba));
-            self.backdrop_at = time;
+        // The intro overlay sits above the whole launcher. While it is up, page input is muted so
+        // a click that dismisses the intro can never also press a control underneath.
+        let intro_active = self.intro.active(ctx);
+        let intro_view = if intro_active { self.intro.view(ctx) } else { None };
+        if intro_active {
+            ctx.input.pressed = false;
+            ctx.input.released = false;
+            ctx.input.secondary_clicked = false;
+            ctx.input.double_clicked = false;
+            ctx.input.scroll = Vec2::ZERO;
+            ctx.input.keys.clear();
+            ctx.input.text.clear();
         }
-        let backdrop = self.backdrop.expect("the backdrop was just rendered if it was missing");
 
-        let (sx, sy) = (time * 0.008, time * 0.013);
-        let uv = Rect::from_min_size(vec2(sx.sin().abs() * 0.04, sy.cos().abs() * 0.03), vec2(0.92, 0.94));
-        // Drawn larger than the window, so the glass at the border has something to bend.
-        ctx.background().image(screen.expand(24.0), RADIUS, backdrop, uv, Color::WHITE);
+        let time = ctx.time as f32;
+        // The live backdrop is vector geometry drawn on the GPU every frame, at the window's own
+        // resolution, so it needs no CPU rasterisation pass or texture upload.
+        if let Some(glow) = self.glow {
+            let screen = ctx.screen;
+            let mut painter = ctx.background();
+            scene::paint(&mut painter, screen, time, glow);
+        }
 
         let mut page = self.page;
-        let body = shell::header(ctx, &mut Header { page: &mut page });
+        let body = shell::header(ctx, &mut Header { page: &mut page, glow: self.glow });
         self.page = page;
 
         match self.page {
@@ -638,10 +819,18 @@ impl App for Launcher {
         }
         // Drawn last so the edges sit above the pages, after their widgets have taken their input.
         shell::edges(ctx);
+        if self.preload.is_some() {
+            pages::preload_overlay(self, ctx);
+        }
         pages::ask(self, ctx);
 
-        // The sunset redraws at its own slower rate; nothing else here animates, so ask for a frame
-        // just often enough to keep it flowing.
-        ctx.request_repaint_after(Duration::from_millis((1000.0 / sunset::FPS) as u64));
+        if let (Some(view), Some(glow)) = (intro_view, self.glow) {
+            let screen = ctx.screen;
+            intro::paint(ctx, screen, time, glow, self.mark, &view);
+        }
+
+        // The scene runs continuously at its own rate; the intro animates at display pace.
+        let fps = if intro_active { 60.0 } else { scene::FPS };
+        ctx.request_repaint_after(Duration::from_millis((1000.0 / fps) as u64));
     }
 }

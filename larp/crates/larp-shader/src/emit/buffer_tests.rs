@@ -302,6 +302,11 @@ pub(super) mod gpu {
         [0x3D << 26 | 0x02 << 18 | (dst as u32) << 6 | (base as u32 >> 1), (soffset as u32) << 25]
     }
 
+    /// SMEM `s_buffer_load_*` op, `s[dst:...]`, `s[base:base+1]`, `soffset`.
+    const fn s_buffer_load_at(op: u8, dst: u8, base: u8, soffset: u8) -> [u32; 2] {
+        [0x3D << 26 | (op as u32) << 18 | (dst as u32) << 6 | (base as u32 >> 1), (soffset as u32) << 25]
+    }
+
     /// A one-thread console compute program: 4 dwords of root constants in
     /// `s0..s3` (copied to `v1..v4`), the descriptor of a raw buffer from a
     /// table (user data `s4`) in `s[8:11]`; runs `body`, then stores `v0` to
@@ -556,6 +561,7 @@ pub(super) mod gpu {
             half_accesses: l.half_accesses,
             lds_meetings: l.lds_meetings,
             constant_reads: l.constant_reads,
+            rooted: l.rooted,
             slot_views: l.slot_views,
         };
         if let Ok(mut v) = validator::Validator::load(validator::Validator::default_path().as_deref()) {
@@ -602,6 +608,83 @@ pub(super) mod gpu {
                     assert!(!lowered.slot_views.contains(&(1, 1)));
                 });
             }
+        }
+    }
+
+    /// A constant view read from a fixed place of a table: through a root constant buffer where
+    /// asked (`HostShader::rooted`), else through the table's list; both validate.
+    #[test]
+    fn a_tables_constants_through_a_root_constant_buffer() {
+        let mut words = vec![s_mov_b32(5, 0x80)];
+        // s[8:11] = UAV (table entry 0), s[12:15] = the constant view (table entry 1).
+        words.extend_from_slice(&s_load_dwordx4(8, 4));
+        let mut load = s_load_dwordx4(12, 4);
+        load[1] |= 32;
+        words.extend_from_slice(&load);
+        // At an offset from s0, and at a fixed one.
+        words.extend_from_slice(&s_buffer_load_at(0x0A, 16, 12, 0));
+        let mut fixed = s_buffer_load_at(0x08, 20, 12, 125);
+        fixed[1] |= 20;
+        words.extend_from_slice(&fixed);
+        for k in 0..5u8 {
+            words.push(vop1(0x001, k, sgpr(16 + k)));
+            words.extend_from_slice(&buffer_store_dword(k, 8, u16::from(k) * 4));
+        }
+        words.push(S_ENDPGM);
+        let table = |kind, table_offset_dwords| UsedResource {
+            kind,
+            root: RootType::Table,
+            table_offset_dwords,
+            lower_bound: 0,
+            stride: 0,
+            dwords: 4,
+            user_data: 4,
+            slot: 1,
+        };
+        let param = |root, sgprs, user_data, slot| RootParam {
+            root,
+            table_offset_dwords: 0,
+            sgprs,
+            base_register: 0,
+            user_data,
+            slot,
+        };
+        let native = NativeProgram {
+            stage: HwStage::Cs,
+            wave64: false,
+            vgprs: 8,
+            layout: vec![
+                param(RootType::Constants, 4, 0, 0),
+                param(RootType::Table, 1, 4, 1),
+            ],
+            used: vec![table(ResourceType::Uav, 0), table(ResourceType::Cbv, 8)],
+            io: StageIo::Cs(ComputeIo {
+                rsrc2: 5 << 1,
+                threads: [1, 1, 1],
+            }),
+            code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+        };
+        let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+        let st = structure::structure(&p).expect("structure");
+        let res = resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resource::track");
+        let io = io::raise(&p, &native).expect("io::raise");
+        let c = no_container();
+        for rooted in [true, false] {
+            let shader = lower::with_rooted(rooted, || {
+                super::super::emit(&c, &native, &p, &st, &io, &res)
+            })
+            .expect("emit");
+            assert_eq!(shader.rooted, if rooted { vec![(1, 1)] } else { Vec::new() });
+            assert_eq!(
+                shader.root_cbvs.contains(&super::super::ROOTED_CBV),
+                rooted
+            );
+            assert!(
+                shader.constant_reads.iter().any(|r| r.0 == 1),
+                "{:?}",
+                shader.constant_reads
+            );
+            validate_dxil(&shader.dxil, "root constant buffer");
         }
     }
 
@@ -2712,7 +2795,8 @@ pub(super) mod gpu {
                 half_accesses: l.half_accesses,
                 lds_meetings: l.lds_meetings,
                 constant_reads: l.constant_reads,
-                slot_views: l.slot_views,
+                rooted: l.rooted,
+            slot_views: l.slot_views,
             };
             if let Ok(mut v) =
                 validator::Validator::load(validator::Validator::default_path().as_deref())
@@ -6467,7 +6551,8 @@ pub(super) mod gpu {
                 half_accesses: l.half_accesses,
                 lds_meetings: l.lds_meetings,
                 constant_reads: l.constant_reads,
-                slot_views: l.slot_views,
+                rooted: l.rooted,
+            slot_views: l.slot_views,
             };
             if let Ok(mut v) = validator::Validator::load(validator::Validator::default_path().as_deref()) {
                 let mut copy = shader.dxil.clone();
@@ -7460,6 +7545,7 @@ pub(super) mod gpu {
             half_accesses: pl.half_accesses,
             lds_meetings: pl.lds_meetings,
             constant_reads: pl.constant_reads,
+            rooted: pl.rooted,
             slot_views: pl.slot_views,
         };
         if let Ok(mut v) =
@@ -8003,6 +8089,7 @@ pub(super) mod gpu {
             half_accesses: lowered.half_accesses,
             lds_meetings: lowered.lds_meetings,
             constant_reads: lowered.constant_reads,
+            rooted: lowered.rooted,
             slot_views: lowered.slot_views,
         };
         if let Ok(mut v) = validator::Validator::load(validator::Validator::default_path().as_deref()) {

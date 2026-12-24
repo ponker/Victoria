@@ -182,6 +182,12 @@ pub(crate) struct Shadow {
     held: crate::finals::Held,
     /// Its place in a heap shared with other copies (`crate::ownedslab`).
     slab: Option<crate::ownedslab::Placed>,
+    /// `buffer` is placed in a heap that another resource can overlap
+    /// (`crate::poolheap`, `crate::copyheaps`, `crate::ownedslab`,
+    /// `crate::heapfeed` / `crate::pieces`, or a placed heap buffer): scoped
+    /// buffer barriers alone cannot order aliases across resources, so copy
+    /// barriers fall back to the global wait.
+    shared_heap: bool,
 }
 
 /// Whether making a buffer view can succeed later on the same copy.
@@ -392,6 +398,10 @@ thread_local! {
 /// they were; pieces compared on the card, pieces fetched and their
 /// bytes; the waits for the card the fetches added and their microseconds.
 pub(crate) static CARD_STATS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
+
+/// Card-before copy coalescing fallbacks since the last periodic report.
+#[cfg(feature = "diagnostics")]
+pub(crate) static CARD_COPY_MERGE_FALLBACKS: AtomicU64 = AtomicU64::new(0);
 
 /// [`CARD_STATS`], taken; then the copies in the card's memory, their
 /// bytes and their "before" twins' bytes.
@@ -1266,13 +1276,17 @@ impl Flights {
 /// that write. Each caller sets the reference itself. (The merge of a
 /// waited-for submission stores the merged stretch back into the copy.)
 fn merge_piece(now: &[u8], was: &[u8], title: &mut [u8], at: usize, runs: &mut Vec<(usize, usize)>) {
-    for (a, n) in changed_runs(now, was) {
+    // If the title already has the whole piece, no run would be stored.
+    if title == now {
+        return;
+    }
+    for_each_change(now, was, |a, n| {
         let (card, title) = (&now[a..a + n], &mut title[a..a + n]);
         if title != card {
             title.copy_from_slice(card);
             runs.push((at + a, n));
         }
-    }
+    });
 }
 
 /// Stores the runs of a merge ([`merge_piece`]) into title memory: `runs`
@@ -2009,9 +2023,8 @@ pub(crate) fn merged_stats() -> [u64; 3] {
 /// The runs of bytes where `now` differs from `was` (of one length), as
 /// (offset, bytes) in order: every differing byte is in a run and no equal
 /// byte is.
-fn changed_runs_scalar(now: &[u8], was: &[u8]) -> Vec<(usize, usize)> {
+fn for_each_change_scalar(now: &[u8], was: &[u8], mut emit: impl FnMut(usize, usize)) {
     let n = now.len().min(was.len());
-    let mut runs = Vec::new();
     let mut i = 0;
     while i < n {
         // Equal bytes, eight at a time while they last.
@@ -2028,20 +2041,20 @@ fn changed_runs_scalar(now: &[u8], was: &[u8]) -> Vec<(usize, usize)> {
         while i < n && now[i] != was[i] {
             i += 1;
         }
-        runs.push((first, i - first));
+        emit(first, i - first);
     }
-    runs
 }
 
+/// # Safety
+/// The caller must ensure the processor supports AVX2.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-unsafe fn changed_runs_avx2(now: &[u8], was: &[u8]) -> Vec<(usize, usize)> {
+unsafe fn for_each_change_avx2(now: &[u8], was: &[u8], mut emit: impl FnMut(usize, usize)) {
     use std::arch::x86_64::{__m256i, _mm256_cmpeq_epi8, _mm256_loadu_si256, _mm256_movemask_epi8};
 
     let n = now.len().min(was.len());
     let now_ptr = now.as_ptr();
     let was_ptr = was.as_ptr();
-    let mut runs = Vec::new();
     let mut i = 0;
     while i < n {
         // Skip equal bytes 32 at a time using AVX2 unaligned loads.
@@ -2088,20 +2101,20 @@ unsafe fn changed_runs_avx2(now: &[u8], was: &[u8]) -> Vec<(usize, usize)> {
         while i < n && now[i] != was[i] {
             i += 1;
         }
-        runs.push((first, i - first));
+        emit(first, i - first);
     }
-    runs
 }
 
+/// # Safety
+/// The caller must ensure the processor supports SSE2.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "sse2")]
-unsafe fn changed_runs_sse2(now: &[u8], was: &[u8]) -> Vec<(usize, usize)> {
+unsafe fn for_each_change_sse2(now: &[u8], was: &[u8], mut emit: impl FnMut(usize, usize)) {
     use std::arch::x86_64::{__m128i, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8};
 
     let n = now.len().min(was.len());
     let now_ptr = now.as_ptr();
     let was_ptr = was.as_ptr();
-    let mut runs = Vec::new();
     let mut i = 0;
     while i < n {
         // Skip equal bytes 16 at a time using SSE2 unaligned loads.
@@ -2148,24 +2161,31 @@ unsafe fn changed_runs_sse2(now: &[u8], was: &[u8]) -> Vec<(usize, usize)> {
         while i < n && now[i] != was[i] {
             i += 1;
         }
-        runs.push((first, i - first));
+        emit(first, i - first);
     }
-    runs
 }
-fn changed_runs(now: &[u8], was: &[u8]) -> Vec<(usize, usize)> {
+
+fn for_each_change(now: &[u8], was: &[u8], emit: impl FnMut(usize, usize)) {
     #[cfg(target_arch = "x86_64")]
     {
         let n = now.len().min(was.len());
         if n >= 32 && std::arch::is_x86_feature_detected!("avx2") {
             // SAFETY: runtime AVX2 feature check succeeded above.
-            return unsafe { changed_runs_avx2(now, was) };
+            return unsafe { for_each_change_avx2(now, was, emit) };
         }
         if n >= 16 {
             // SAFETY: SSE2 is guaranteed on x86_64.
-            return unsafe { changed_runs_sse2(now, was) };
+            return unsafe { for_each_change_sse2(now, was, emit) };
         }
     }
-    changed_runs_scalar(now, was)
+    for_each_change_scalar(now, was, emit)
+}
+
+/// Callers that update an input slice need the complete list before writing.
+fn changed_runs(now: &[u8], was: &[u8]) -> Vec<(usize, usize)> {
+    let mut runs = Vec::new();
+    for_each_change(now, was, |a, n| runs.push((a, n)));
+    runs
 }
 
 /// Host copies alive (also those only a list, a descriptor pass or a
@@ -3216,6 +3236,7 @@ impl Shadow {
             readback: None,
             held: Default::default(),
             slab: None,
+            shared_heap: false,
         }
     }
 
@@ -3233,12 +3254,19 @@ impl Shadow {
         *shadow.watched.get_mut() = NOT_WATCHED;
         shadow.owned = true;
         shadow.pieces = true;
+        shadow.shared_heap = true;
         shadow
     }
 
     /// Whether this is a buffer of pieces (`crate::pieces`).
     pub(crate) fn pieces_buffer(&self) -> bool {
         self.pieces
+    }
+
+    /// Whether another resource may overlap this copy's buffer (a shared or
+    /// placed heap): a scoped buffer barrier would not order that alias.
+    pub(crate) fn may_alias(&self) -> bool {
+        self.shared_heap
     }
 
     /// The host copy of `[start, start + len)`, memory the GPU owns
@@ -3307,6 +3335,7 @@ impl Shadow {
         *shadow.watched.get_mut() = NOT_WATCHED;
         shadow.window = window;
         shadow.owned = true;
+        shadow.shared_heap = placed || packed;
         shadow.slab = slab;
         shadow.taken = !window && crate::regions::in_taken(start as usize, len as usize);
         OWNED_LIVE[0].fetch_add(1, Ordering::Relaxed);
@@ -3370,6 +3399,7 @@ impl Shadow {
         *shadow.watched.get_mut() = NOT_WATCHED;
         shadow.owned = true;
         shadow.fed = true;
+        shadow.shared_heap = true;
         shadow.lines = Some(Lines { heap, bytes: size, made: Mutex::new(Vec::new()) });
         Some(shadow)
     }
@@ -3502,6 +3532,7 @@ impl Shadow {
         // Where small copies are packed, a small one is: its place is new
         // and zeroed, so it serves a `zeroed` one as well.
         let packed = crate::copyheaps::buffer(size, |heap, offset| host.uav_buffer_from(heap, offset, size));
+        let packed_place = packed.is_some();
         let (buffer, made_zeroed) = match packed {
             Some(buffer) => (buffer, true),
             // No piece without the zeros its tail takes.
@@ -3513,6 +3544,7 @@ impl Shadow {
         let mut shadow = Shadow::new(buffer, std::ptr::null_mut(), gpu, start, len);
         *shadow.watched.get_mut() = NOT_WATCHED;
         shadow.owned = true;
+        shadow.shared_heap = packed_place || !made_zeroed;
         shadow.uploaded = Some(object);
         shadow.unzeroed = !made_zeroed;
         UPLOADED_LIVE[0].fetch_add(1, Ordering::Relaxed);
@@ -4885,7 +4917,26 @@ static KEPT_ASKS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 #[cfg(feature = "diagnostics")]
 static OPENED_SEEN: AtomicU64 = AtomicU64::new(0);
 
-/// The diagnostics report's line of [`KEPT_ASKS`] and [`LOST`].
+/// Diagnostics: mirrored copies placed in shared slabs ([0]) versus copies
+/// falling back to committed buffers ([1]) since the last report.
+#[cfg(feature = "diagnostics")]
+static MIRRORED_SLAB_COUNTS: [AtomicU64; 2] =
+    [AtomicU64::new(0), AtomicU64::new(0)];
+
+#[cfg(any(feature = "diagnostics", test))]
+fn note_mirrored_slab_in(counts: &[AtomicU64; 2], placed: bool) {
+    counts[usize::from(!placed)].fetch_add(1, Ordering::Relaxed);
+}
+
+#[cfg(any(feature = "diagnostics", test))]
+fn take_mirrored_slab_in(counts: &[AtomicU64; 2]) -> (u64, u64) {
+    (
+        counts[0].swap(0, Ordering::Relaxed),
+        counts[1].swap(0, Ordering::Relaxed),
+    )
+}
+
+/// The diagnostics report's line of KEPT_ASKS, LOST, and MIRRORED_SLAB_COUNTS.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn kept_report(frames: f64) {
     let n = |k: usize| KEPT_ASKS[k].swap(0, Ordering::Relaxed) as f64 / frames;
@@ -4898,6 +4949,12 @@ pub(crate) fn kept_report(frames: f64) {
         n(1),
         opened.abs_diff(OPENED_SEEN.swap(opened, Ordering::Relaxed)) as f64 / frames,
         LOST.swap(0, Ordering::Relaxed) as f64 / frames
+    );
+    let (mirrored_placed, mirrored_fallbacks) = take_mirrored_slab_in(&MIRRORED_SLAB_COUNTS);
+    tracing::debug!(
+        "mirrored shared-slab copies since the last report: {mirrored_placed} placed, {mirrored_fallbacks} committed fallbacks ({:.2} placed/frame, {:.2} fallbacks/frame)",
+        mirrored_placed as f64 / frames,
+        mirrored_fallbacks as f64 / frames,
     );
 }
 
@@ -6432,7 +6489,29 @@ fn fed_for(start: u64, len: u64, from: u64, to: u64) -> Option<Arc<Shadow>> {
 /// see, the one in the PC's memory then the CPU's side ([`card_for`]).
 fn mirrored(start: u64, len: u64, hot: bool) -> Option<(Shadow, Option<crate::cardmem::HotPlaceReservation<'static>>)> {
     let size = len.next_multiple_of(1 << 16);
-    let (buffer, data) = host()?.shared_buffer(crate::hostmem::Pool::Copies, size)?;
+    let host = host()?;
+    let mut slab = None;
+    let placed = crate::ownedslab::place_shared(size).and_then(|(heap, offset, placed)| {
+        let (buffer, data) = host
+            .shared_buffer_from(&heap, offset, size)
+            .filter(|(buffer, _)| crate::poolheap::hold(buffer, &heap))?;
+        crate::host::note_buffer("shared", &buffer, size);
+        slab = Some(placed);
+        Some((buffer, data))
+    });
+    let (buffer, data) = match placed {
+        Some(made) => {
+            #[cfg(feature = "diagnostics")]
+            note_mirrored_slab_in(&MIRRORED_SLAB_COUNTS, true);
+            made
+        }
+        None => {
+            let made = host.shared_buffer(crate::hostmem::Pool::Copies, size)?;
+            #[cfg(feature = "diagnostics")]
+            note_mirrored_slab_in(&MIRRORED_SLAB_COUNTS, false);
+            made
+        }
+    };
     crate::host::name(&buffer, || format!("title buffer {start:#x}+{len:#x}"));
     let mut charge = None;
     let (buffer, card, hot_guard) = match card_for(size, hot) {
@@ -6461,6 +6540,7 @@ fn mirrored(start: u64, len: u64, hot: bool) -> Option<(Shadow, Option<crate::ca
         tracing::trace!(start = format_args!("{start:#x}"), len, "host copy: a buffer's made");
     }
     let mut shadow = Shadow::new(buffer, data, gpu, start, len);
+    shadow.slab = slab;
     // A small one in the PC's memory alone: counted alive until its drop.
     if card.is_none() && size < CARD_LEAST {
         SMALL[0].fetch_add(1, Ordering::Relaxed);
@@ -7099,6 +7179,63 @@ mod tests {
     }
 
     #[test]
+    fn merge_piece_appends_only_needed_whole_runs_across_lane_edges() {
+        let old = [0u8; 100];
+        let mut now = old;
+        now[1..3].fill(1);
+        now[15..65].fill(2);
+        now[98..].fill(3);
+        let mut title = now;
+        title[0] = 9;
+        title[31] = 0;
+        title[99] = 0;
+        let mut runs = vec![(3, 5)];
+        merge_piece(&now, &old, &mut title, 100, &mut runs);
+        assert_eq!(runs, [(3, 5), (115, 50), (198, 2)]);
+        assert_eq!(title[0], 9);
+        assert_eq!(&title[1..], &now[1..]);
+        merge_piece(&now, &old, &mut title, 100, &mut runs);
+        let mut matching = now;
+        merge_piece(&now, &old, &mut matching, 100, &mut runs);
+        assert_eq!(runs, [(3, 5), (115, 50), (198, 2)]);
+    }
+
+    /// cargo test --release -p larp-gpu --lib merge_piece_cost -- --ignored --nocapture
+    #[test]
+    #[ignore = "manual release benchmark"]
+    fn merge_piece_cost() {
+        use std::hint::black_box;
+
+        for (stride, matches) in [(2, false), (2, true), (4, false), (4096, false), (1, false)] {
+            let old = vec![0u8; PIECE];
+            let mut now = old.clone();
+            for byte in now.iter_mut().step_by(stride) {
+                *byte = 1;
+            }
+            let mut times = Vec::new();
+            for _ in 0..16 {
+                let mut titles = vec![if matches { now.clone() } else { old.clone() }; 15];
+                let start = std::time::Instant::now();
+                for title in &mut titles {
+                    let mut runs = Vec::new();
+                    merge_piece(black_box(&now), black_box(&old), black_box(title), 0, &mut runs);
+                    black_box((title, runs));
+                }
+                times.push(start.elapsed().as_nanos() / 15);
+            }
+            times.remove(0);
+            times.sort_unstable();
+            eprintln!("stride {stride} matches {matches} ns min/median/max {} {} {}", times[0], times[7], times[14]);
+        }
+    }
+
+    fn changed_runs_scalar(now: &[u8], was: &[u8]) -> Vec<(usize, usize)> {
+        let mut runs = Vec::new();
+        for_each_change_scalar(now, was, |a, n| runs.push((a, n)));
+        runs
+    }
+
+    #[test]
     fn changed_runs_matches_scalar_across_edge_cases_and_fuzz() {
         // Empty, short, and exact-boundary lengths.
         for len in [0usize, 1, 7, 8, 15, 31, 32, 33, 63, 64, 65, 95, 96, 128, 257] {
@@ -7183,9 +7320,14 @@ mod tests {
     #[cfg(target_arch = "x86_64")]
     #[test]
     fn changed_runs_sse2_matches_scalar_across_edge_cases_and_fuzz() {
-        // Call changed_runs_sse2 directly so SSE2 parity is always verified
+        // Call for_each_change_sse2 directly so SSE2 parity is always verified
         // even on AVX2-capable hosts where changed_runs() picks AVX2 for n >= 32.
-        let sse2 = |a: &[u8], b: &[u8]| unsafe { changed_runs_sse2(a, b) };
+        let sse2 = |a: &[u8], b: &[u8]| {
+            let mut runs = Vec::new();
+            // SAFETY: SSE2 is guaranteed on x86_64.
+            unsafe { for_each_change_sse2(a, b, |start, len| runs.push((start, len))) };
+            runs
+        };
 
         // Empty, short, exact-16/32 boundaries, and non-multiple tails.
         for len in [0usize, 1, 7, 8, 15, 16, 17, 31, 32, 33, 47, 48, 49, 63, 64, 65, 257] {
@@ -9582,5 +9724,16 @@ mod pending_and_shed_tests {
         let map = buffers.read().unwrap();
         assert!(map[&(0x9200_0000, 3)].shadow.is_none());
         assert!(map[&(0x9300_0000, 4)].shadow.is_none());
+    }
+
+    #[test]
+    fn mirrored_slab_counter_reports_only_successful_path_choices() {
+        let counts = [AtomicU64::new(0), AtomicU64::new(0)];
+        assert_eq!(take_mirrored_slab_in(&counts), (0, 0));
+        note_mirrored_slab_in(&counts, true);
+        note_mirrored_slab_in(&counts, false);
+        note_mirrored_slab_in(&counts, false);
+        assert_eq!(take_mirrored_slab_in(&counts), (1, 2));
+        assert_eq!(take_mirrored_slab_in(&counts), (0, 0));
     }
 }

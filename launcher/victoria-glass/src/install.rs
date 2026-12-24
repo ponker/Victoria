@@ -173,6 +173,46 @@ pub fn place(staged: &Staged, dest: &Path) -> Result<bool, String> {
     Ok(dest.exists())
 }
 
+/// Copies a staged archive into VISE's plugin and script folders.
+///
+/// Only the simple layout is routed automatically: every file sits at the archive root and is a
+/// `.asi` plugin or `.luau` script. Anything else is refused with an explanation rather than
+/// scattering files into folders VISE may not scan.
+pub fn place_vise(staged: &Staged, plugins: &Path, scripts: &Path) -> Result<usize, String> {
+    // Validate every file before copying any, so a refused archive leaves nothing behind.
+    let mut copies: Vec<(String, PathBuf, PathBuf)> = Vec::with_capacity(staged.files.len());
+    for rel in &staged.files {
+        if rel.contains('/') || rel.contains('\\') {
+            return Err(format!(
+                "{} nests files in subfolders, so it cannot be routed into VISE plugins/scripts safely. \
+                 Nothing was copied; manage it under VISE instead.",
+                staged.asset
+            ));
+        }
+        let lower = rel.to_ascii_lowercase();
+        let dest = if lower.ends_with(".asi") {
+            plugins
+        } else if lower.ends_with(".luau") {
+            scripts
+        } else {
+            return Err(format!(
+                "{} contains {} which is not a VISE .asi plugin or .luau script. Nothing was copied; \
+                 VISE manages its own plugins and scripts.",
+                staged.asset, rel
+            ));
+        };
+        copies.push((rel.clone(), staged.folder.join(rel), safe_join(dest, rel)?));
+    }
+    for (_, from, to) in &copies {
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot make {}: {e}", parent.display()))?;
+        }
+        std::fs::copy(from, to).map_err(|e| format!("cannot copy {}: {e}", to.display()))?;
+    }
+    Ok(copies.len())
+}
+
 /// `root` plus `rel`, or an error when `rel` tries to leave `root`.
 fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, String> {
     let candidate = Path::new(rel);
@@ -501,6 +541,36 @@ mod tests {
         assert!(wanted_hash(text, "missing.zip").is_none());
         // A short or non-hex value is not taken as a hash.
         assert!(wanted_hash("abc  Kerosene-larp.zip", "Kerosene-larp.zip").is_none());
+    }
+
+    #[test]
+    fn vise_routing_accepts_root_asi_and_luau_only() {
+        let root = std::env::temp_dir().join(format!("victoria-install-vise-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let content = root.join("content");
+        std::fs::create_dir_all(&content).unwrap();
+        std::fs::write(content.join("menu.asi"), b"asi").unwrap();
+        std::fs::write(content.join("auto.luau"), b"luau").unwrap();
+        let staged = |files: Vec<&str>| Staged {
+            tag: "v1".into(),
+            asset: "Mod.zip".into(),
+            folder: content.clone(),
+            files: files.into_iter().map(str::to_string).collect(),
+            verified: false,
+        };
+        let plugins = root.join("plugins");
+        let scripts = root.join("scripts");
+        let ok = staged(vec!["menu.asi", "auto.luau"]);
+        assert_eq!(place_vise(&ok, &plugins, &scripts).unwrap(), 2);
+        assert!(plugins.join("menu.asi").is_file());
+        assert!(scripts.join("auto.luau").is_file());
+
+        // A nested file or a non-VISE file refuses the whole archive before copying anything.
+        let nested = staged(vec!["menu.asi", "sub/extra.asi"]);
+        assert!(place_vise(&nested, &plugins, &scripts).unwrap_err().contains("subfolders"));
+        let mixed = staged(vec!["menu.asi", "README.md"]);
+        assert!(place_vise(&mixed, &plugins, &scripts).unwrap_err().contains("README.md"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
