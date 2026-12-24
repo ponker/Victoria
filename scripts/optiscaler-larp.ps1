@@ -8,8 +8,8 @@ $bin = if (Test-Path -LiteralPath $source -PathType Leaf) {
 } else {
     Join-Path $repo 'bin'
 }
-if (Get-Process -Name larp -ErrorAction SilentlyContinue) {
-    throw 'Close LARP before changing its OptiScaler installation.'
+if (Get-Process -Name victoria -ErrorAction SilentlyContinue) {
+    throw 'Close Victoria before changing its OptiScaler installation.'
 }
 # Preview 5 and later load the named DLL explicitly. Moving it out of the
 # load path makes the packaged copy available to re-enable offline.

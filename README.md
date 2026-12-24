@@ -108,7 +108,7 @@ To see where startup time went, open PowerShell in the Victoria folder after a r
 ```powershell
 $log = Get-ChildItem "$env:LOCALAPPDATA\Victoria\Larp\logs\play-*.log" |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if ($log) { .\bin\larp.exe startup-report --log $log.FullName }
+if ($log) { .\bin\victoria.exe startup-report --log $log.FullName }
 ```
 
 <!-- /coderabbit-ai-generated:v1 -->

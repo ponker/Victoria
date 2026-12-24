@@ -119,6 +119,7 @@ class PackageVictoria(unittest.TestCase):
     def test_release_includes_frame_generation_runtime(self):
         self.make_package(self.sdk_archive())
         with zipfile.ZipFile(self.output) as archive:
+            self.assertEqual(archive.read('Victoria/bin/victoria.exe'), b'MZ runtime')
             self.assertEqual(archive.read('Victoria/assets/miami-sunset.png'), (ROOT / 'assets/miami-sunset.png').read_bytes())
             self.assertEqual(archive.read('Victoria/assets/logo.png'), (ROOT / 'assets/logo.png').read_bytes())
             self.assertEqual(archive.read('Victoria/assets/game-logo.png'), (ROOT / 'assets/game-logo.png').read_bytes())

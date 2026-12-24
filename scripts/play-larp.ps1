@@ -30,13 +30,13 @@ foreach ($name in $More.Keys) {
     }
 }
 
-$runtime = Join-Path $repo 'bin\larp.exe'
+$runtime = Join-Path $repo 'bin\victoria.exe'
 if (Test-Path -LiteralPath (Join-Path $source 'Cargo.toml') -PathType Leaf) {
     $targetDir = Join-Path $source 'target'
-    $runtime = Join-Path $targetDir 'x86_64-pc-windows-msvc\release\larp.exe'
+    $runtime = Join-Path $targetDir 'x86_64-pc-windows-msvc\release\victoria.exe'
     Push-Location -LiteralPath $source
     try {
-        & cargo build --locked --release -p larp --target x86_64-pc-windows-msvc --target-dir $targetDir
+        & cargo build --locked --release -p victoria --target x86_64-pc-windows-msvc --target-dir $targetDir
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     } finally {
         Pop-Location

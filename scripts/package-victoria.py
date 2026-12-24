@@ -168,7 +168,7 @@ def package(runtime, launcher, shaders, revision, runtime_revision, sdk, optisca
     if trainer is not None and menyoo is not None:
         raise ValueError("Choose only one trainer")
     files = {
-        "bin/larp.exe": runtime,
+        "bin/victoria.exe": runtime,
         "Victoria Launcher.exe": launcher,
         "Launcher.bat": ROOT / "Launcher.bat",
         "Play-Victoria.cmd": ROOT / "Play-Victoria.cmd",
