@@ -8,7 +8,7 @@ Victoria uses the [LarpCity](https://github.com/larpcity/larp) compatibility lay
 
 ## Play on Windows
 
-Extract the whole release ZIP, open **Launcher.bat**, and choose the folder containing `game_scarlett_master.exe`. You can also open **Play-Victoria.cmd** which will bypass the launcher and open the game you point Victoria to automatically. The default is Series X; choose Series S for a lighter profile. Install the Microsoft Visual C++ 2015–2022 x64 Redistributable if Windows reports missing runtime DLLs.
+Extract the whole release ZIP, open **Launcher.bat**, and choose the folder containing `game_scarlett_master.exe`. You can also open **Play-Victoria.cmd** which will bypass the launcher and open the game you point Victoria to automatically. The default config mirros Series X consoles, but you can also choose Series S for a lighter-usage profile. Install the Microsoft Visual C++ 2015–2022 x64 Redistributable if Windows reports missing runtime DLLs.
 
 <!-- coderabbit-ai-generated:v1 -->
 
