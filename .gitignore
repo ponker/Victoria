@@ -1,0 +1,67 @@
+/target
+**/*.rs.bk
+
+# Agility SDK 1.620 runtime DLLs beside victoria.exe (local, from the Victoria 0.2.0 package)
+/d3d12/D3D12Core.dll
+/d3d12/d3d12SDKLayers.dll
+
+# Python bytecode
+__pycache__/
+*.pyc
+
+# Runtime packages installed in the bench root (local copies, verified against launcher/src-tauri/src/runtimes.rs pins)
+/dlss/
+/streamline/
+/mfg/
+/fsr/
+/dlss-nr-compat/
+/SDL3.dll
+
+# VISE 0.9.5 beside victoria.exe (local copies from the Victoria v0.2.0 release bin folder, plus state the
+# launcher writes when VISE is switched off or an item is parked)
+/xinput1_4.dll
+/xinput1_4.dll.off
+/xinput1_4.dll.disabled
+/vise_core.dll
+/vise.ini
+/vise.log
+/vise-bundle.json
+/VISE-README.md
+/profiles/
+/plugins/
+/scripts/lib/
+/scripts/.disabled/
+/scripts/.data/
+/scripts/*.luau
+
+# Bench built files and Victoria 0.2.0 Menyoo binary (release package / local only)
+/Victoria Launcher.exe
+/victoria.exe
+/leonida.exe
+/mods/MenyooDX12.dll
+/menyooStuff/*.log
+/launcher/victoria-glass/target/
+
+# Local copies from the frozen Victoria v0.2.0 release and the bench build, beside victoria.exe (not for commits)
+/shader-replace/
+/controls.ini
+/mods/ViceHook.dll
+/mods/ViceHook.log
+
+# Native engine build outputs (built by scripts/build_native.ps1; not for commits)
+/native/target/
+/native/victoria-native.exe
+/native/victoria_native.dll
+/native/make-pack.exe
+/native/D3D12/
+
+# Run logs and state written beside the exe while playing (not for commits)
+/RTXMFG-*
+/RTX40MFG-UI*
+/game-folder.txt
+/vise.log
+/mods/*.log
+/plugins/*.log
+/plugins/*.orig
+/menyooStuff/*.log
+/launcher/rust-glass/target/

@@ -1,0 +1,6 @@
+{
+  "name": "victoria_benchmark",
+  "enabled": false,
+  "game_version": "1.0.2.1",
+  "script": "main.lua"
+}

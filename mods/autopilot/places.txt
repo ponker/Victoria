@@ -1,0 +1,1 @@
+# Destinations of your own for the autopilot: one `name x y z` a line (the world's coordinates, in metres).

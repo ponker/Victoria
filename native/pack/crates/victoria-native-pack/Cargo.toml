@@ -1,0 +1,20 @@
+[package]
+name = "victoria-native-pack"
+description = "Makes render.pack: the game's programs as PC programs, from the player's own files (native/pack/README.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "make-pack"
+path = "src/main.rs"
+
+[dependencies]
+blake3.workspace = true
+victoria-native-archive.workspace = true
+victoria-native-shader.workspace = true
+
+[lints]
+workspace = true

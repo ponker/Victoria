@@ -1,0 +1,16 @@
+//! Platform-level data formats, shared by every Xbox Series title.
+//!
+//! Each module is pure (bytes in, bytes out, no I/O): [`texture`] (the
+//! GPU's tiled texture layouts and copies to and from linear rows). Planned:
+//! BCPack textures, audio codecs (XMA2, Opus), and the zlib streams used by
+//! hardware decompression.
+
+// Built from another checkout into the same target folder, it is built again (`.cargo/config.toml`).
+const _: Option<&str> = option_env!("VICKI_SOURCE_TREE");
+
+pub mod abc;
+pub mod bcpack;
+pub mod bcpack_fast;
+pub mod gfx;
+pub mod texture;
+pub mod xma;

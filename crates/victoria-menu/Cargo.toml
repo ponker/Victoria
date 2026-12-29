@@ -1,0 +1,32 @@
+[package]
+name = "victoria-menu"
+description = "The in-game trainer menu: its model, input, run-time settings and a CPU painter for the overlay."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+zlib-rs.workspace = true
+ab_glyph.workspace = true
+brotli-decompressor.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Performance",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_XboxController",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+# The words of the host's catalogue, for the previews and the tests of what fits.
+victoria-core.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,10 @@
+# The translated shader cache hashes these sources verbatim.
+# Keep cache keys stable across Git checkout settings.
+crates/victoria-shader/src/**/*.rs text eol=lf
+crates/victoria-gpu/src/shader_cache.rs text eol=lf
+
+# Mandy's shipped pipeline recipes (`victoria pipeline-recipes`, `pipeline/known/recipes.rs`): bytes, never text.
+/pipeline-recipes.bin binary
+
+# Mandy 1.5's Launcher.bat, kept as a pointer to Mandy 2: cmd needs CRLF to follow its labels.
+/Launcher.bat text eol=crlf

@@ -1,0 +1,53 @@
+BUNDLED COMPONENTS IN THE RELEASE PACKAGE - third-party notices
+
+The first part of this file lists the libraries built into victoria.exe. This part lists the other bundled
+components of the Victoria v{{VERSION}} release package and where their licence texts are kept.
+
+Victoria is distributed under GPL-3.0-or-later (see LICENSE). It is based on Mandy v{{BASE_VERSION}}
+(https://github.com/MandyFR/mandy). The package also ships third-party components under their own licences.
+The full licence texts are in the licenses\ folder and beside the components (mods\MENYOO-LICENSE.txt,
+menyooStuff\Fonts\METROPOLIS-UNLICENSE.txt, launcher\rust-glass\).
+
+RUNTIME PACKAGES (beside victoria.exe)
+  Microsoft Direct3D 12 Agility SDK 1.620 (d3d12\D3D12Core.dll, d3d12\d3d12SDKLayers.dll)
+      licenses\D3D12_LICENSE.txt, licenses\D3D12_LICENSE-CODE.txt
+  NVIDIA DLSS (dlss\nvngx_dlss.dll, nvngx_dlssd.dll, nvngx_dlssg.dll)
+      licenses\Streamline_nvngx_dlss.license.txt
+  NVIDIA DLSS 5 Neural Rendering compatibility (dlss-nr-compat\nvngx_dlssnr.dll, from NVIDIA's RTX Remix release)
+      NVIDIA licence terms; see docs\credits.md and licenses\Streamline_nvngx_dlss.license.txt
+  NVIDIA Streamline (streamline\sl.common.dll, sl.dlss_g.dll, sl.interposer.dll, sl.pcl.dll, sl.reflex.dll,
+  nvngx_dlssg.dll)
+      licenses\Streamline_LICENSE.txt, Streamline_3rd-party-licenses.md, Streamline_reflex.license.txt,
+      Streamline_nvngx_dlss.license.txt
+  AMD FidelityFX (fsr\amd_fidelityfx_framegeneration_dx12.dll, amd_fidelityfx_loader_dx12.dll,
+  amd_fidelityfx_upscaler_dx12.dll)
+      licenses\FidelityFX_v2_LICENSE.md
+  SDL3 (SDL3.dll)
+      licenses\SDL3_LICENSE.txt (Zlib)
+  MFG Unlocker (mfg\MFGUnlocker.dll; https://github.com/dashdogy/MFG-Unlocker)
+      licenses\MFG-Unlocker_LICENSE.txt (MIT)
+
+MODS, TRAINER AND PLUGINS
+  VISE 0.9.5 (xinput1_4.dll, vise_core.dll, plugins\vise-*.asi, scripts\lib\)
+      licenses\VISE_LICENSE.txt, VISE_Luau_LICENSE.txt, VISE_vicehook_LICENSE.txt
+  ViceHook 0.28.1 (mods\ViceHook.dll; https://github.com/0x000NULL/vicehook, MIT)
+      licenses\ViceHook_NOTICE.txt, licenses\ViceHook.txt
+  Menyoo DX12 (mods\MenyooDX12.dll; https://github.com/joeplenty/menyoo-dx12, MIT; Victoria reskin)
+      mods\MENYOO-LICENSE.txt
+  VISE community plugins and Lua mods (plugins\mandy-love.asi, mandy-voice.asi,
+  protagonist-swap.ini; mods\autopilot, example_lua, gate_driver, victoria_benchmark, speedometer)
+      They keep the terms of their authors (see docs\credits.md).
+
+LAUNCHER AND ART
+  Archivo font (launcher and package art)
+      licenses\OFL-Archivo.txt (SIL Open Font License 1.1)
+  Metropolis font (menyooStuff\Fonts\Metropolis-Black.otf)
+      menyooStuff\Fonts\METROPOLIS-UNLICENSE.txt
+  rust-glass (launcher UI crate, source in launcher\rust-glass\)
+      launcher\rust-glass\LICENSE-APACHE, LICENSE-MIT
+  VI-Ultrawide
+      licenses\VI-Ultrawide.txt
+
+OTHER CREDITS
+  docs\credits.md lists the projects whose code or findings are used by Victoria and Mandy. Victoria and Mandy
+  are not affiliated with or endorsed by the game's publisher, Microsoft, NVIDIA, AMD or Intel.
