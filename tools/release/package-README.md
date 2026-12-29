@@ -1,6 +1,8 @@
 # Victoria v{{VERSION}} — Windows x64
 
-Victoria runs the Xbox Series build of Grand Theft Auto VI on Windows, on Direct3D 12, from a copy you supply.
+Victoria is a stability and performance based fork of a fork of a fork, made to get native GDK titles running on
+Windows on older, CPU-bound hardware. It runs the Xbox Series build of a title natively on Windows, on Direct3D 12,
+from a copy you supply.
 The console's processor is x86-64 like a PC's, so the game's own code is loaded and run as it is; the console's
 system software is reimplemented, and its graphics programs are translated for your graphics card.
 `victoria.exe` is that compatibility layer; the **Victoria launcher** (`Victoria Launcher.exe`) configures and
@@ -18,11 +20,10 @@ the release palette on the in-game menus, VISE 0.9.5 and the experimental native
 
 ## Before you start
 
-- **Your own copy** of the Xbox Series package, **version 1.0.2.1**: the folder that holds
-  `game_scarlett_master.exe`. The launcher's PC Setup page can check its files.
+- **Your own copy** of the Xbox Series package, **version 1.0.2.1**: the folder that holds the title's executable.
 - **Windows 10 or Windows 11, 64-bit**, a CPU with AVX2, and **16 GB of RAM or more** with a Windows page file.
 - **A Direct3D 12 graphics card with DXR 1.1, shader model 6.6 and mesh shaders.** Victoria is tuned and tested on
-  NVIDIA GeForce RTX cards; PC Setup warns on other cards.
+  NVIDIA GeForce RTX cards; other cards may work less well.
 - **About 5 GB of free disk space** for the shader cache and compiled pipelines that the first start writes.
 
 ## Install
@@ -31,8 +32,8 @@ the release palette on the in-game menus, VISE 0.9.5 and the experimental native
    `victoria.exe` and the other files must stay together. `SHA256SUMS.txt` lists the SHA-256 of every file.
 2. Run **`Victoria Launcher.exe`**. It is not signed: if Windows SmartScreen stops it, choose **More info**, then
    **Run anyway**.
-3. On its first start the launcher finds the game folder (or asks for the folder that holds
-   `game_scarlett_master.exe`) and offers to create shortcuts.
+3. On its first start the launcher finds the game folder (or asks for the folder that holds the title's
+   executable).
 4. The first start prepares the shaders and compiles the shipped pipeline list (`pipeline-recipes.bin`) before the
    game opens, with a progress bar under PLAY. This can take about 30 minutes on a mid-range card; let it finish.
    It is done once, and again after a graphics driver update or a Victoria update that changes the shaders.
@@ -42,19 +43,20 @@ a newer Victoria package is installed by extracting it into the same folder.
 
 ## The launcher
 
-- **Play**: starts the game, after the shader preparation when one is due; quick settings and the recommended
-  preset for this PC; the **ENGINE** row chooses between the usual engine and **Native (experimental)**
-  (see below).
-- **Benchmark**: drives the same course and compares frame rates and frame times of your runs.
-- **PC Setup**: checks the PC and the game files; fixes (only when you click) the NVIDIA shader heap, the Windows
-  page file, overlays and other common problems; installs the runtime files the chosen settings need; copies
-  story saves from another install; exports logs.
-- **Settings**: upscaling (DLSS, FSR, DittoSR), frame generation (2x to 6x, DLSS, FSR, MVFG, DittoSR, XeFG, MFG
-  Unlocker for RTX 20/30, Reflex), DLSS 5 Neural Rendering (RTX 50 only, off by default), graphics, display and
-  ray tracing options, language (English, French, Spanish, Portuguese, German, Russian), folders and the look.
-- **Mods**: the third-party mod catalogue and VISE plugins and scripts.
-- **Log**: the output of the game and of the shader preparation.
-- **VISE** and **About**: the VISE tab and version information.
+The Victoria launcher is a glass window with an icon rail down the left: **Home**, **Launcher settings**, **Game
+settings**, **Mods**, **Tools**, **Saves**, **Controls**, and the round **About** button at the bottom left.
+
+- **Home**: PLAY (or STOP while the game runs) and SAFE MODE; the **CONSOLE PROFILE** (Series S or Series X),
+  **UPSCALER & FG**, **PIPELINE PRELOAD** (the shader preparation and its progress), **TRAINER & MODS**, **DLC
+  ENTITLEMENTS** and **ENGINE** (CLASSIC or NATIVE, experimental) boxes.
+- **Launcher settings**: the launcher's folders, extra `VICKI_*` variables, the glass look and *About Victoria*.
+- **Game settings**: console profile and engine, startup and pipelines, upscaling (DLSS, FSR, DittoSR), frame
+  generation (2x to 6x, DLSS, FSR, MVFG, DittoSR, XeFG, MFG Unlocker for RTX 20/30, Reflex), DLSS 5 Neural
+  Rendering (RTX 50 only, off by default), graphics, display and ray tracing options, language (English, French,
+  Spanish, Portuguese, German, Russian).
+- **Mods**: native DLL/ASI mods (including Menyoo DX12 and ViceHook), VISE plugins and scripts, Lua mods.
+- **Tools**: Menyoo DX12 folders, the DRED diagnostics run, the logs folder.
+- **Saves** and **Controls**: the save files, and keyboard, mouse and pad bindings.
 
 The runtime packages are already beside `victoria.exe`: `dlss\`, `streamline\`, `mfg\`, `fsr\`,
 `dlss-nr-compat\`, `d3d12\` and `SDL3.dll`.
@@ -63,8 +65,8 @@ The runtime packages are already beside `victoria.exe`: `dlss\`, `streamline\`, 
 
 - **F1** (or View + Menu on an Xbox pad): the settings menu over the game.
 - **F3**: frame rate and the performance panel.
-- **F4** (or LB + RB, then Menu held): the trainer menu (single player only; Menyoo DX12). Off by default: turn on
-  *Trainer menu (F4)* in F1 (*Display*) or the launcher (*Game & Paths*).
+- **F4** (or LB + RB, then Menu held): the debug menu, a re-skinned Menyoo by joeplenty (single player only; Menyoo
+  DX12). Off by default: turn on *Trainer menu (F4)* in F1 (*Display*) or on the launcher's Mods page.
 - **Alt+Enter**: borderless window on or off.
 
 Full lists: `docs\controls-and-input.md` and `docs\mod-menu.md`.
@@ -83,8 +85,8 @@ Details and limits: `docs\native-engine.md`.
 (`docs\environment-variables.md`). First start once, then play:
 
 ```powershell
-.\victoria.exe first-start "D:\path\to\your\game\game_scarlett_master.exe"
-.\victoria.exe run "D:\path\to\your\game\game_scarlett_master.exe" --execute --console series-x
+.\victoria.exe first-start "D:\path\to\your\game\game.exe"
+.\victoria.exe run "D:\path\to\your\game\game.exe" --execute --console series-x
 ```
 
 ## Documentation
@@ -114,4 +116,3 @@ Victoria is distributed under **GPL-3.0-or-later**; see `LICENSE`. The full sour
 `launcher\rust-glass\`. Bundled third-party components keep their own licences; see `THIRD-PARTY-NOTICES.txt`
 and `licenses\`.
 
-Discord: https://discord.gg/GrandTheftPC

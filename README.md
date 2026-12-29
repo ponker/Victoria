@@ -9,12 +9,11 @@
   <br>
 </h1>
 
-<h4 align="center">Any GDK title running on Windows, from your own copy.
-</h4>
+<h4 align="center">Any GDK title running on Windows, from your own copy.</h4>
 
 > **Victoria Mandy Bench fork:** based on Mandy v2.2.4 with Victoria’s tuning defaults, Victoria’s glass
 > launcher ported to replace the broken source launcher, Victoria’s Menyoo DX12 reskin as the default F4
-> menu, Victoria’s release palette and wordmark on Mandy’s in-game F1/F3/F4 menus, and VISE 0.9.5 beside
+> debug menu, Victoria’s release palette and wordmark on Mandy’s in-game F1/F3/F4 menus, and VISE 0.9.5 beside
 > `victoria.exe` with its own tab in the launcher’s Mods page. VISE plugins and scripts go in `plugins\` and
 > `scripts\`; ViceHook 0.28.1 is in `mods\`, and `shader-replace\` from the bench build sits beside `victoria.exe`. See
 > [BENCH.md](BENCH.md) for the changes, build steps and how to override the defaults.
@@ -30,24 +29,29 @@
   <a href="#want-to-help">Want to help?</a> |
   <a href="#credits">Credits</a> |
   <a href="#license">License</a> |
-  <a href="https://discord.gg/GrandTheftPC">Discord</a>
+  <a href="https://github.com/ponker/Victoria/releases">Releases</a>
 </p>
 
-**Victoria** runs the Xbox Series build of Grand Theft Auto VI natively on Windows, on Direct3D 12, from a copy the
-player supplies. The console's processor is x86-64 like a PC's, so the game's own code is loaded and run as it is;
-the console's system software is reimplemented, and its graphics programs are translated for the PC's graphics card.
-`victoria.exe` is that compatibility layer; the **Victoria launcher** (`Victoria Launcher.exe` in the release archive) configures and starts it.
+**Victoria** is a stability and performance based fork of a fork of a fork, made to get native GDK titles running on
+Windows on older, CPU-bound hardware. It runs the Xbox Series build of a native GDK title on Windows, on Direct3D 12,
+from a copy the player supplies. The console's processor is x86-64 like a PC's, so the game's own code is loaded and
+run as it is; the console's system software is reimplemented, and its graphics programs are translated for the PC's
+graphics card. `victoria.exe` is that compatibility layer; the **Victoria launcher** (`Victoria Launcher.exe` in
+the release archive) configures and starts it.
+
+The debug menu is a re-skinned **Menyoo** by joeplenty (press **F4**). Frame generation and upscaling run through
+**OptiScaler** and **MFG Unlocker**: DLSS, FSR and DittoSR, XeSS frame generation on the cards that support it, and
+NVIDIA Reflex.
 
 This page describes **Victoria v2.2.4**, based on **Mandy 2.0.0+**: the Victoria launcher and the runtime it ships with.
 
 > [!IMPORTANT]
 > **This repository contains no game files, code or assets**, no keys and no executable of the game, and it does not
 > explain how to get them. You need your own copy, with its files already readable on disk. Nothing here decrypts or
-> works around any protection, and nothing connects to Xbox or Rockstar services. Everything Victoria creates from the
-> game (translated shaders, compiled pipelines, caches and your saves) comes from your copy and stays on your PC:
-> never share those files. Victoria is not affiliated with or endorsed by the game's publisher or by Microsoft.
-
-Discord: https://discord.gg/GrandTheftPC
+> works around any protection, and nothing connects to Xbox or the game's online services. Everything Victoria
+> creates from the game (translated shaders, compiled pipelines, caches and your saves) comes from your copy and stays
+> on your PC: never share those files. Victoria is not affiliated with or endorsed by the game's publisher or by
+> Microsoft.
 
 ## Where it stands
 
@@ -76,8 +80,7 @@ source and let each player supply their own copy.
 ### What you need
 
 - **Your own copy** of the Xbox Series package, **version 1.0.2.1**, with its files readable on disk: the folder that
-  holds `game_scarlett_master.exe`. The launcher can check every file of it against the package's sizes and SHA-256
-  (PC Setup, *Game files*).
+  holds the title's executable. The launcher finds that folder on its first start.
 - **Windows 10 or 11, 64-bit.** The launcher installs Microsoft's Direct3D 12 Agility SDK runtime beside
   `victoria.exe` by itself.
 - **A graphics card with hardware ray tracing: DirectX Raytracing (DXR) tier 1.1**, shader model 6.6 and mesh
@@ -85,8 +88,8 @@ source and let each player supply their own copy.
   missing. A DXR 1.0 card (GTX 1660) starts too, without ray tracing and with an estimate of its light: few
   players have tried it
   ([docs/troubleshooting-and-crashes.md](docs/troubleshooting-and-crashes.md)). Victoria is tuned and tested on
-  **NVIDIA GeForce RTX** cards; the launcher's PC Setup page warns on other cards.
-- **Video memory** decides the console profile the launcher recommends (`launcher/src-tauri/src/pcsetup.rs`):
+  **NVIDIA GeForce RTX** cards; other cards are not what it is tuned and tested on and may work less well.
+- **Video memory** decides the console profile to use:
 
   | Video memory | Recommended |
   |---|---|
@@ -95,11 +98,11 @@ source and let each player supply their own copy.
   | 11 GB and more | Series X profile |
 
   On its very first start the launcher picks the profile from this table (Series S when the video memory cannot be
-  read). After that the choice is yours: PC Setup offers the recommendation with an *Apply* button and never changes
-  a saved setting by itself.
+  read). After that the choice is yours: the console profile box on Home (and the profile setting) offers the
+  recommendation and never changes a saved setting by itself.
 
 - **16 GB of RAM or more, and a Windows page file.** The game commits far more memory than most PCs have; with the
-  page file turned off it crashes. The PC Setup page checks both.
+  page file turned off it crashes.
 - **Disk space** for the shader cache and the compiled pipelines, which the first start writes: about 5 GB on the
   drive of the shader cache. With less, the game says how much is missing and starts without them, with stutters.
 
@@ -117,11 +120,9 @@ the base record.
 
 On its first start the launcher:
 
-- **finds the game folder by itself**: it looks for `game_scarlett_master.exe` in your Documents, Desktop, Downloads
+- **finds the game folder by itself**: it looks for the title's executable in your Documents, Desktop, Downloads
   and Games folders and in the Games, XboxGames and Program Files folders and the root of every drive, a few levels
   down. If it does not find it, choose the folder yourself;
-- **offers to create shortcuts**: `Victoria.lnk` on the Desktop and in the Start menu (also in *Settings*, *Game &
-  Paths*);
 - **prepares the shaders before the first game**. This step is required: `victoria.exe` translates the game's shaders
   and compiles every pipeline of the list shipped with it (`pipeline-recipes.bin`) before the game starts, with a
   progress bar under PLAY. It can take about 30 minutes on a mid-range card. Measured with an empty cache: about 22 minutes on an RTX 3090 with an
@@ -137,47 +138,31 @@ self-updater: a newer Victoria package is installed by extracting it into the sa
 
 ### The launcher
 
-Six pages, in the order of the top bar:
+The Victoria launcher is a glass window (frosted, refracting, with a rim light) and an icon rail down the left:
+**Home**, **Launcher settings**, **Game settings**, **Mods**, **Tools**, **Saves**, **Controls**, and the round
+**About** button at the bottom left. There is no title bar: hold an empty part of the window to move it, drag an edge
+or a corner to resize it, and the top-right corner holds minimise, borderless full screen and close.
 
-- **Play.** PLAY starts the game, after the shader preparation when one is due. The page shows that preparation's
-  progress and a quick choice of the main settings, with a button for those recommended for this PC (applied only when
-  you click it); *Settings* says beside the rows what is advised.
-- **Benchmark.** Drives the same course in the game and compares the frame rates and frame times of your runs
-  ([launcher/README.md](launcher/README.md)).
-- **PC Setup.** Checks this PC and says what to change: the graphics card and its driver, the preset recommended for
-  its video memory (the table above), NVIDIA's shader heap for `victoria.exe` (at the driver's default 512 MiB the
-  game fills it and the card is reset, `0x887A0005`; raising it needs an administrator prompt), the card Windows
-  gives `victoria.exe` on a PC with two, hardware-accelerated GPU scheduling, the page file, free memory and disk,
-  overlays and controller tools that get in the way, and the game's files. A fix is applied when you click it (or
-  *Fix all*); nothing is changed without that click. The page also shows the state of the shaders (*Compile now*),
-  installs the runtime files the chosen settings need, copies your story saves over from another Mandy install on
-  this PC or from the copy the game makes before an online game (your current saves are backed up first, never
-  deleted), and exports the logs for a bug report.
-- **Settings.** The game's options and the launcher's own:
-  - **Upscaling:** DLSS (NVIDIA RTX), FSR (every card) or DittoSR, its quality mode and sharpening, and for DLSS
-    its model preset;
-  - **Frame generation:** off or 2x to 6x, with DLSS, FSR, MVFG, DittoSR or XeFG making the frames (XeFG 2x only
-    off Intel Arc cards), MFG Unlocker for DLSS frame generation on RTX 20 and 30 cards, and NVIDIA Reflex;
-  - **DLSS 5 (Neural Rendering)**, GeForce RTX 50 only, **off by default**: it needs NVIDIA's `nvngx_dlssnr.dll`,
-    which the launcher downloads only when you click *Download*, from NVIDIA's RTX Remix 1.6.1 release (188 MB
-    downloaded, 254 MB kept), and checks by size, SHA-256 and NVIDIA's signature. It has not been tested with frame
-    generation yet;
-  - graphics, display and ray tracing options, the language (English, French, Spanish, Portuguese, German,
-    Russian), the folders (game, `victoria.exe`, data, cache), *Skip the opening film*, the look of the launcher, and
-    *Clear shader cache*.
+- **Home.** **PLAY** (or **STOP** while the game runs) and **SAFE MODE**, with six glass boxes on the right:
+  **CONSOLE PROFILE** (Series S or Series X), **UPSCALER & FG**, **PIPELINE PRELOAD** (the shader preparation and
+  its progress), **TRAINER & MODS**, **DLC ENTITLEMENTS** and the **ENGINE** switch (**CLASSIC** or **NATIVE
+  (experimental, off by default)**).
+- **Launcher settings.** The launcher's own options: the folders (game, `victoria.exe`, data, cache, Lua mods),
+  extra `VICKI_*` variables, the look of the launcher (frost, refraction, specular), and *About Victoria*.
+- **Game settings.** The game's options: console profile and engine, startup and pipelines, upscaling (DLSS, FSR,
+  DittoSR), frame generation (off or 2x to 6x, with DLSS, FSR, MVFG, DittoSR or XeFG making the frames; MFG Unlocker
+  for DLSS frame generation on RTX 20 and 30 cards; NVIDIA Reflex), **DLSS 5 (Neural Rendering)** on RTX 50 cards
+  (off by default), graphics, display and ray tracing options, and the language (English, French, Spanish, Portuguese,
+  German, Russian).
+- **Mods.** Native DLL and ASI mods (including Menyoo DX12 and ViceHook), VISE plugins and scripts, and Lua mods:
+  install, enable, disable and remove each.
+- **Tools.** The Menyoo DX12 folders, the DRED diagnostics run and the logs folder.
+- **Saves.** The save files Victoria keeps, with their size and kind.
+- **Controls.** Keyboard, mouse and pad bindings (`controls.ini`).
+- **About.** What Victoria is, its lineage, versions and credits.
 
-  The NVIDIA, AMD and Intel files these options need (DLSS, FidelityFX, XeSS, Streamline...) are not in the
-  repository: the launcher downloads each from its publisher's own release when it is needed, and checks every file
-  against a SHA-256 pinned in the launcher before it is kept.
-- **Mods.** A catalogue of third-party mods kept by the project: install, update and remove each with a click. Every
-  file comes from the mod's official release and is checked against the SHA-256 in the launcher's list before anything is
-  written; a mod whose files have not been checked yet is listed as *not installable yet*, with the reason, and one that
-  nobody of the project has tried says so before it is installed. *Remove* deletes only the files the
-  launcher wrote. Mods are other people's programs and run inside the game with your rights: install only those you
-  trust. `victoria.exe` loads every `.dll` and `.asi` of its mods folder at start (`VICKI_NO_MODS=1` turns that
-  off); Lua mods are described in [docs/lua-modding.md](docs/lua-modding.md).
-- **Log.** The output of the game and of the shader preparation as it comes, filtered by errors, game or
-  shaders, and copied in one click for a bug report.
+Every third-party file the launcher downloads (DLSS, FidelityFX, XeSS, Streamline, the Agility SDK, SDL3...) comes
+from its publisher's own release and is checked against a SHA-256 pinned in the launcher before it is kept.
 
 ### In the game
 
@@ -193,9 +178,9 @@ Six pages, in the order of the top bar:
   the processor and pipelines; in this fork, Victoria v0.2.0's release performance HUD), then nothing. The next start
   shows what it was left at.
 - **F4** (or on a pad LB + RB held, then Menu held about 0.4 s; L1 + R1, then Options held on a PlayStation pad):
-  the trainer menu, single player only ([docs/mod-menu.md](docs/mod-menu.md)). A short press of Menu stays the
-  game's pause. It is off by default: turn on *Trainer menu (F4)* in F1 (*Display*) or in the launcher
-  (*Game & Paths*).
+  the debug menu, a re-skinned Menyoo by joeplenty, single player only ([docs/mod-menu.md](docs/mod-menu.md)). A
+  short press of Menu stays the game's pause. It is off by default: turn on *Trainer menu (F4)* in F1 (*Display*) or
+  in the launcher.
 - A mod that uses F4, or F7 (the first-person view), can have it: F1 → *Keys* → *Function keys* gives ours another key
   from F2 to F12, or none.
 - **Alt+Enter**: borderless window on or off.
@@ -206,8 +191,8 @@ The title first shows its idle screen, which can look like a plain grey screen: 
 **Start** / **A** (pad) to go on. Keyboard, mouse and pads: [docs/controls-and-input.md](docs/controls-and-input.md).
 
 When something goes wrong: [docs/troubleshooting-and-crashes.md](docs/troubleshooting-and-crashes.md) (exit codes
-and what to do), [docs/faq.md](docs/faq.md), and PC Setup's *Export logs* for a bug report. Check the zip before
-sharing it: it must not hold game files.
+and what to do), [docs/faq.md](docs/faq.md), and the logs folder on the Tools page for a bug report. Check the zip
+before sharing it: it must not hold game files.
 
 ### Coming from the earlier launcher
 
@@ -215,8 +200,7 @@ Version 2 has a new launcher. **Install it once**, as above: the earlier launche
 it is not updated any more. Then:
 
 - your story saves: the new launcher looks for them the first time it opens, and lists what it finds with its folder
-  (or pick the earlier install's folder). Later, the line about your save under *PLAY* opens the same list. They are
-  copied over, your current ones kept apart first;
+  (or pick the earlier install's folder). They are copied over, your current ones kept apart first;
 - expect the shader preparation on the first start of version 2, as on any new install;
 - remove the earlier launcher from Windows' installed apps when you no longer need it.
 
@@ -234,10 +218,11 @@ place yourself ([docs/environment-variables.md](docs/environment-variables.md) n
    DLSS neural-rendering compatibility, SDL3), `shader-replace\`, `pipeline-recipes.bin` (the shipped pipeline
    list) and the Agility SDK DLLs (`d3d12\D3D12Core.dll`, `d3d12\d3d12SDKLayers.dll`), which must stay beside
    `victoria.exe`.
-2. Prepare the shaders, once (this is the step the launcher runs before the first game; see above for its length):
+2. Prepare the shaders, once (this is the step the launcher runs before the first game; see above for its length).
+   Point it at the title's own executable in your game folder:
 
    ```powershell
-   .\victoria.exe first-start "D:\path\to\your\game\game_scarlett_master.exe"
+   .\victoria.exe first-start "D:\path\to\your\game\game.exe"
    ```
 
    It translates the game's shaders and compiles every pipeline of `pipeline-recipes.bin`. If you skip it, `run`
@@ -245,14 +230,14 @@ place yourself ([docs/environment-variables.md](docs/environment-variables.md) n
 3. Start the game:
 
    ```powershell
-   .\victoria.exe run "D:\path\to\your\game\game_scarlett_master.exe" --execute --console series-x
+   .\victoria.exe run "D:\path\to\your\game\game.exe" --execute --console series-x
    ```
 
-   `--console series-s` picks the lighter profile (the table under [What you need](#what-you-need)); `--` ends
-   `victoria.exe`'s options and passes what follows to the game, for example `-- -skipToIIS` to skip the intro
-   movies as the launcher's option does. Caches and saves go to `%LOCALAPPDATA%\Victoria\cache` and
-   `%LOCALAPPDATA%\Victoria\data` unless `VICKI_CACHE_DIR` and `VICKI_DATA_DIR` say otherwise; `victoria.exe
-   config` shows the folders in use. Every subcommand and switch: [docs/environment-variables.md](docs/environment-variables.md).
+   `--console series-s` picks the lighter profile; `--` ends `victoria.exe`'s options and passes what follows to
+   the game, for example `-- -skipToIIS` to skip the intro movies as the launcher's option does. Caches and saves go
+   to `%LOCALAPPDATA%\Victoria\cache` and `%LOCALAPPDATA%\Victoria\data` unless `VICKI_CACHE_DIR` and
+   `VICKI_DATA_DIR` say otherwise; `victoria.exe config` shows the folders in use. Every subcommand and switch:
+   [docs/environment-variables.md](docs/environment-variables.md).
 
 #### From source
 
@@ -294,20 +279,20 @@ in [docs/setup-and-quickstart.md](docs/setup-and-quickstart.md), how the pieces 
   once; it is made before the game at the next start
   ([troubleshooting](docs/troubleshooting-and-crashes.md), [pipeline list](docs/pipeline-recipes.md)).
 - **NVIDIA cards are reset (`0x887A0005`) when the driver's shader heap for `victoria.exe` is left at its default**
-  512 MiB: PC Setup raises it when you click its fix (an administrator prompt) ([troubleshooting](docs/troubleshooting-and-crashes.md)).
+  512 MiB: raise it with `victoria.exe nv-profile --mb 2048` (or `1024` on 8 GB cards) from an Administrator
+  prompt ([troubleshooting](docs/troubleshooting-and-crashes.md)).
 - **Cards under 10 GB**: green or red fringes along water edges, or coloured blocks in Focus on the Series S profile,
   can come from the memory shared between the title's render targets there; `VICKI_ALIAS_SHARE=0` turns that
   sharing off, at the cost of video memory ([troubleshooting](docs/troubleshooting-and-crashes.md)).
 - **DLSS 5 (Neural Rendering)** has not been tested with frame generation. Turning it on in the middle of a game
   freezes the picture once, for 0.15 to 1.9 s (measured on an RTX 5090).
-- **Cards other than NVIDIA GeForce RTX** are not what Victoria is tuned and tested on; the launcher's PC Setup page
-  warns on them.
+- **Cards other than NVIDIA GeForce RTX** are not what Victoria is tuned and tested on; the launcher warns on them.
 
 ## How it fits together
 
 | Piece | What it does | Where |
 |---|---|---|
-| Victoria launcher | configures and starts the game: Play, PC Setup, Settings, Mods, Benchmark, Log, VISE and About pages (`Victoria Launcher.exe`) | [`launcher/victoria-glass/`](launcher/victoria-glass/) |
+| Victoria launcher | configures and starts the game: Home, Launcher settings, Game settings, Mods, Tools, Saves, Controls and About pages (`Victoria Launcher.exe`) | [`launcher/victoria-glass/`](launcher/victoria-glass/) |
 | `victoria.exe` | the command-line front end: `first-start`, `run`, `warm`, `config`, `nv-profile`, `zip-logs` and the others | [`apps/victoria`](apps/victoria) |
 | Loader | maps the game's executable, runs its code natively and emulates the console processor's instructions a PC may lack | [`crates/victoria-loader`](crates/victoria-loader) |
 | Shader translator | turns the game's Xbox Series shader containers into DXIL for the PC's graphics card | [`crates/victoria-shader`](crates/victoria-shader) |
@@ -320,8 +305,6 @@ in [docs/setup-and-quickstart.md](docs/setup-and-quickstart.md), how the pieces 
 
 The biggest open piece is **the frame rate**: a steady 30 frames a second is the goal ([above](#where-it-stands)),
 then the [known problems](#known-problems).
-
-Pull requests go to [git.getmandy.ch/Mandy/Mandy](https://git.getmandy.ch/Mandy/Mandy) only, on `main`.
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) first (the rules, the claim before a pull request, the tests to run), and
 [AGENTS.md](AGENTS.md) before letting a coding agent work on the repository. Never attach game files, extracted
@@ -338,7 +321,7 @@ Mandy 2 was made by a small team, on their own PCs and in their own time:
 - **TheGeogeo**: Direct3D 12 performance work.
 - **Vayko**: reviews.
 
-Thank you as well to everyone who contributed to the upstream Leonida project and to Mandy 1, whose work this version stands on, to the
+Thank you as well to everyone who contributed to the upstream projects and to Mandy 1, whose work this version stands on, to the
 players who tested it and sent us their reports, and to the projects listed below.
 
 ## Credits
@@ -346,21 +329,21 @@ players who tested it and sent us their reports, and to the projects listed belo
 - **[larpcity/larp](https://github.com/larpcity/larp)** (GPL-3.0-or-later), by gamingwithhomie and contributors: the base of Mandy's layer, used with its maintainer's written agreement.
 - **[XCL](https://github.com/xcl-dev/xcl)** (GPL-2.0-only), by ivall and the XCL team: the console CPU's instruction decoder and emulation, and its Direct3D 12 work.
 - **[skuza-oss/vodka](https://github.com/skuza-oss/vodka)** (GPL-3.0-or-later), many fixes and improvements.
-- **[GTA VI NativeDB from ScriptHook VI](https://github.com/modpapi/scripthook-vi)** (CC BY 4.0), by modpapi: names and natives of the F4 menu.
+- **[NativeDB from ScriptHook VI](https://github.com/modpapi/scripthook-vi)** (CC BY 4.0), by modpapi: names and natives of the F4 menu.
 - [ViceHook](https://github.com/0x000NULL/vicehook) (MIT), by Ethan Aldrich: places, free flight and super jump of the F4 menu.
 - **[MrEikka/jaxe](https://github.com/MrEikka/jaxe)** (GPL-3.0), by MrEikka: Intel XeSS frame generation.
 - [VIctory](https://github.com/Marvisak/VIctory) by Marvisak and contributors, and its forks.
 - [Darner](https://git.gtahub.st/TrustNo1/Darner) by TrustNo1 (GPL-3.0-or-later).
 - **[Vodka Continued](https://git.gtahub.st/ClemEsBot1/vodka-continued)** (GPL-3.0-or-later), by ClemEsBot1 and contributors.
 - [Tequila](https://github.com/recompdev/tequila) by recompdev, [larp-more-better](https://github.com/larp-more-better/larp-more-better), [Coroq](https://git.gtahub.st/InternalEXE/coroq), [Ravana](https://github.com/iamsandakelum/ravana), [yotikz](https://github.com/Kosko4578/yotikz), PengVIn and Hustler (GPL-3.0-or-later).
-- [Menyoo DX12](https://github.com/joeplenty/menyoo-dx12) (MIT), by joeplenty: the base of the online play.
+- [Menyoo DX12](https://github.com/joeplenty/menyoo-dx12) (MIT), by joeplenty: the base of the debug menu.
 - [Mesa](https://gitlab.freedesktop.org/mesa/mesa) (MIT) and AMD's [D3D12 Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator) (MIT).
 - The files the launcher downloads (Agility SDK, DLSS, Streamline, FidelityFX, XeSS, SDL3…) come from their publishers' own releases, under their own licences.
 
 The third-party notices inside the files are kept. What each project contributed, file by file: [docs/credits.md](docs/credits.md).
 
-Grand Theft Auto and all related names are trademarks of their owners. This project is not affiliated with or
-endorsed by them.
+All product names, logos and trademarks are the property of their respective owners. This project is not affiliated
+with or endorsed by them.
 
 ## License
 

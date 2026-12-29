@@ -1,6 +1,6 @@
 # Mandy Launcher — Linux Guide
 
-The native Linux build of the **Mandy Launcher** (Tauri 2 + Svelte) runs `victoria.exe` and Grand Theft Auto VI via **`umu-run`**, **Proton**, or **Wine** with `vkd3d-proton`.
+The native Linux build of the **Mandy Launcher** (Tauri 2 + Svelte) runs `victoria.exe` and native GDK titles via **`umu-run`**, **Proton**, or **Wine** with `vkd3d-proton`.
 
 ## How Windows settings were adapted for Linux
 
