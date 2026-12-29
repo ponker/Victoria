@@ -38,7 +38,7 @@ player supplies. The console's processor is x86-64 like a PC's, so the game's ow
 the console's system software is reimplemented, and its graphics programs are translated for the PC's graphics card.
 `victoria.exe` is that compatibility layer; the **Victoria launcher** (`Victoria Launcher.exe` in the release archive) configures and starts it.
 
-This page describes **Victoria v2.2.4**, based on **Mandy 2.2.4**: the Victoria launcher and the runtime it ships with.
+This page describes **Victoria v2.2.4**, based on **Mandy 2.0.0+**: the Victoria launcher and the runtime it ships with.
 
 > [!IMPORTANT]
 > **This repository contains no game files, code or assets**, no keys and no executable of the game, and it does not
