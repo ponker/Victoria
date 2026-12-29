@@ -33,11 +33,6 @@
   <a href="https://discord.gg/GrandTheftPC">Discord</a>
 </p>
 
-> [!IMPORTANT]
-> **Want to contribute? Only at [git.getmandy.ch/Mandy/Mandy](https://git.getmandy.ch/Mandy/Mandy).** Pull requests are
-> taken there and nowhere else: the repositories on GitHub and git.gtahub.st are copies. You can sign in there with your
-> GitHub account.
-
 **Victoria** runs the Xbox Series build of Grand Theft Auto VI natively on Windows, on Direct3D 12, from a copy the
 player supplies. The console's processor is x86-64 like a PC's, so the game's own code is loaded and run as it is;
 the console's system software is reimplemented, and its graphics programs are translated for the PC's graphics card.
