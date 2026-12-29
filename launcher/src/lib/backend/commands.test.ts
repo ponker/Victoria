@@ -1,0 +1,382 @@
+import { describe, expect, test } from 'vitest'
+import { BackendError, COMMAND_NAMES, createCommands, type Commands, type InvokeFn } from './commands'
+import type { BenchmarkRequest, Config, ProcessKind } from './types'
+
+const config = { language: 'en' } as unknown as Config
+const kind: ProcessKind = 'play'
+const request: BenchmarkRequest = {
+  track: 'jason-house',
+  repeats: 1,
+  warmup: false,
+  uncapped: true,
+  note: '',
+  variants: [],
+}
+
+type Call = [command: string, args: Record<string, unknown> | undefined]
+
+interface Row {
+  method: keyof Commands
+  run: (c: Commands) => Promise<unknown>
+  command: string
+  args: Record<string, unknown> | undefined
+}
+
+const rows: Row[] = [
+  { method: 'findGame', run: (c) => c.findGame(config), command: 'find_game', args: { config } },
+  {
+    method: 'gameNear',
+    run: (c) => c.gameNear(config, 'D:/Games'),
+    command: 'game_near',
+    args: { config, folder: 'D:/Games' },
+  },
+  { method: 'bootstrap', run: (c) => c.bootstrap(), command: 'bootstrap', args: undefined },
+  {
+    method: 'startCheck',
+    run: (c) => c.startCheck(config, 'not_prepared'),
+    command: 'start_check',
+    args: { config, state: 'not_prepared' },
+  },
+  {
+    method: 'startProcess',
+    run: (c) => c.startProcess(config, kind, true),
+    command: 'start_process',
+    args: { config, kind: 'play', changes: {}, diagnostic: true },
+  },
+  { method: 'stopProcess', run: (c) => c.stopProcess(), command: 'stop_process', args: undefined },
+  { method: 'benchmarkHistory', run: (c) => c.benchmarkHistory(), command: 'benchmark_history', args: undefined },
+  {
+    method: 'startBenchmark',
+    run: (c) => c.startBenchmark(config, request),
+    command: 'start_benchmark',
+    args: { config, request },
+  },
+  { method: 'stopBenchmark', run: (c) => c.stopBenchmark(), command: 'stop_benchmark', args: undefined },
+  {
+    method: 'saveBenchmarkReport',
+    run: (c) => c.saveBenchmarkReport([137, 80]),
+    command: 'save_benchmark_report',
+    args: { png: [137, 80] },
+  },
+  {
+    method: 'windowIsForeground',
+    run: (c) => c.windowIsForeground(),
+    command: 'window_is_foreground',
+    args: undefined,
+  },
+  {
+    method: 'pcChecks',
+    run: (c) => c.pcChecks(config, 'Console', 'High'),
+    command: 'pc_checks',
+    args: { config, console: 'Console', texture: 'High' },
+  },
+  { method: 'pcFix', run: (c) => c.pcFix(config, 'vram'), command: 'pc_fix', args: { config, id: 'vram' } },
+  { method: 'cancelPcFix', run: (c) => c.cancelPcFix(), command: 'cancel_pc_fix', args: undefined },
+  {
+    method: 'loadSettings',
+    run: (c) => c.loadSettings('data'),
+    command: 'load_settings',
+    args: { dataDir: 'data' },
+  },
+  {
+    method: 'saveSettings',
+    run: (c) => c.saveSettings('data', { a: 'b' }),
+    command: 'save_settings',
+    args: { dataDir: 'data', changes: { a: 'b' } },
+  },
+  { method: 'saveConfig', run: (c) => c.saveConfig(config), command: 'save_config', args: { config } },
+  {
+    method: 'checkPath',
+    run: (c) => c.checkPath('gameDir', 'x'),
+    command: 'check_path',
+    args: { key: 'gameDir', path: 'x' },
+  },
+  { method: 'checkUpdate', run: (c) => c.checkUpdate(), command: 'check_update', args: undefined },
+  { method: 'teamMessage', run: (c) => c.teamMessage(), command: 'team_message', args: undefined },
+  {
+    method: 'openMessageLink',
+    run: (c) => c.openMessageLink('sample-link'),
+    command: 'open_message_link',
+    args: { url: 'sample-link' },
+  },
+  {
+    method: 'installUpdate',
+    run: (c) => c.installUpdate('exe'),
+    command: 'install_update',
+    args: { leonidaExe: 'exe' },
+  },
+  { method: 'lookAtZip', run: (c) => c.lookAtZip('a.zip'), command: 'look_at_zip', args: { path: 'a.zip' } },
+  {
+    method: 'installZip',
+    run: (c) => c.installZip('a.zip', 'exe'),
+    command: 'install_zip',
+    args: { path: 'a.zip', leonidaExe: 'exe' },
+  },
+  { method: 'olderVersions', run: (c) => c.olderVersions(), command: 'older_versions', args: undefined },
+  { method: 'fetchOlder', run: (c) => c.fetchOlder('2.2.0'), command: 'fetch_older', args: { version: '2.2.0' } },
+  {
+    method: 'checkGameFiles',
+    run: (c) => c.checkGameFiles(config),
+    command: 'check_game_files',
+    args: { config },
+  },
+  {
+    method: 'cancelGameFilesCheck',
+    run: (c) => c.cancelGameFilesCheck(),
+    command: 'cancel_game_files_check',
+    args: undefined,
+  },
+  { method: 'hardwareInfo', run: (c) => c.hardwareInfo(), command: 'hardware_info', args: undefined },
+  { method: 'launcherStats', run: (c) => c.launcherStats(), command: 'launcher_stats', args: undefined },
+  {
+    method: 'runtimeStatus',
+    run: (c) => c.runtimeStatus('exe'),
+    command: 'runtime_status',
+    args: { leonidaExe: 'exe' },
+  },
+  {
+    method: 'installRuntimes',
+    run: (c) => c.installRuntimes('exe', null),
+    command: 'install_runtimes',
+    args: { leonidaExe: 'exe', id: null },
+  },
+  {
+    method: 'importRuntime',
+    run: (c) => c.importRuntime('exe', 'dlss', ['a.zip']),
+    command: 'import_runtime',
+    args: { leonidaExe: 'exe', id: 'dlss', files: ['a.zip'] },
+  },
+  {
+    method: 'removeRuntime',
+    run: (c) => c.removeRuntime('exe', 'dlss-nr'),
+    command: 'remove_runtime',
+    args: { leonidaExe: 'exe', id: 'dlss-nr' },
+  },
+  {
+    method: 'modsStatus',
+    run: (c) => c.modsStatus('exe'),
+    command: 'mods_status',
+    args: { leonidaExe: 'exe' },
+  },
+  {
+    method: 'installMod',
+    run: (c) => c.installMod('exe', 'vicehook'),
+    command: 'install_mod',
+    args: { leonidaExe: 'exe', id: 'vicehook' },
+  },
+  {
+    method: 'removeMod',
+    run: (c) => c.removeMod('exe', 'vicehook'),
+    command: 'remove_mod',
+    args: { leonidaExe: 'exe', id: 'vicehook' },
+  },
+  { method: 'playersNow', run: (c) => c.playersNow(), command: 'players_now', args: undefined },
+  { method: 'playtimeSeconds', run: (c) => c.playtimeSeconds(), command: 'playtime_seconds', args: undefined },
+  { method: 'resetPlaytime', run: (c) => c.resetPlaytime(), command: 'reset_playtime', args: undefined },
+  { method: 'gameDisplays', run: (c) => c.gameDisplays(), command: 'game_displays', args: undefined },
+  {
+    method: 'lookAtMod',
+    run: (c) => c.lookAtMod('exe', ['a.zip']),
+    command: 'look_at_mod',
+    args: { victoriaExe: 'exe', paths: ['a.zip'] },
+  },
+  {
+    method: 'importMod',
+    run: (c) => c.importMod('exe', 'abc'),
+    command: 'import_mod',
+    args: { victoriaExe: 'exe', digest: 'abc' },
+  },
+  {
+    method: 'adoptMod',
+    run: (c) => c.adoptMod('exe', ['a.dll']),
+    command: 'adopt_mod',
+    args: { victoriaExe: 'exe', files: ['a.dll'] },
+  },
+  {
+    method: 'switchMods',
+    run: (c) => c.switchMods('exe', ['a.dll'], false),
+    command: 'switch_mods',
+    args: { leonidaExe: 'exe', files: ['a.dll'], on: false },
+  },
+  {
+    method: 'modProfile',
+    run: (c) => c.modProfile('exe', { kind: 'select', name: 'Photos' }, 'Default'),
+    command: 'mod_profile',
+    args: { leonidaExe: 'exe', action: { kind: 'select', name: 'Photos' }, active: 'Default' },
+  },
+  {
+    method: 'checkModRelease',
+    run: (c) => c.checkModRelease('exe', 'a-mod'),
+    command: 'check_mod_release',
+    args: { leonidaExe: 'exe', id: 'a-mod' },
+  },
+  { method: 'openModPage', run: (c) => c.openModPage('vicehook'), command: 'open_mod_page', args: { id: 'vicehook' } },
+  {
+    method: 'findSaves',
+    run: (c) => c.findSaves('data', 'game', 'extra'),
+    command: 'find_saves',
+    args: { dataDir: 'data', gameDir: 'game', extra: 'extra' },
+  },
+  {
+    method: 'currentSave',
+    run: (c) => c.currentSave('data'),
+    command: 'current_save',
+    args: { dataDir: 'data' },
+  },
+  {
+    method: 'importSaves',
+    run: (c) => c.importSaves('src', 'data'),
+    command: 'import_saves',
+    args: { source: 'src', dataDir: 'data' },
+  },
+  {
+    method: 'usableSaveFolder',
+    run: (c) => c.usableSaveFolder('saves', 'data'),
+    command: 'usable_save_folder',
+    args: { savesDir: 'saves', dataDir: 'data' },
+  },
+  {
+    method: 'clearShaderCache',
+    run: (c) => c.clearShaderCache(config),
+    command: 'clear_shader_cache',
+    args: { config, native: false },
+  },
+  {
+    method: 'nativeEngine',
+    run: (c) => c.nativeEngine(config),
+    command: 'native_engine',
+    args: { config },
+  },
+  {
+    method: 'copyInfo',
+    run: (c) => c.copyInfo(config, false),
+    command: 'copy_info',
+    args: { config, diagnostic: false },
+  },
+  {
+    method: 'saveLogs',
+    run: (c) => c.saveLogs(config, true),
+    command: 'save_logs',
+    args: { config, diagnostic: true },
+  },
+  {
+    method: 'prepareReport',
+    run: (c) => c.prepareReport(config, false, true),
+    command: 'prepare_report',
+    args: { config, diagnostic: false, crash: true },
+  },
+  {
+    method: 'sendReport',
+    run: (c) => c.sendReport('driving'),
+    command: 'send_report',
+    args: { said: 'driving' },
+  },
+  {
+    method: 'saveReport',
+    run: (c) => c.saveReport('driving'),
+    command: 'save_report',
+    args: { said: 'driving' },
+  },
+  { method: 'myReports', run: (c) => c.myReports(true), command: 'my_reports', args: { ask: true } },
+  { method: 'myReportsSeen', run: (c) => c.myReportsSeen(), command: 'my_reports_seen', args: undefined },
+  {
+    method: 'writeBack',
+    run: (c) => c.writeBack(16, 'Which card?', 'yes'),
+    command: 'write_back',
+    args: { number: 16, answer: 'Which card?', said: 'yes' },
+  },
+  { method: 'openLogs', run: (c) => c.openLogs(), command: 'open_logs', args: undefined },
+  { method: 'openLink', run: (c) => c.openLink('site'), command: 'open_link', args: { name: 'site' } },
+  { method: 'dittoFound', run: (c) => c.dittoFound(config), command: 'ditto_found', args: { config } },
+  { method: 'fgTools', run: (c) => c.fgTools(config), command: 'fg_tools', args: { config } },
+  {
+    method: 'recommend',
+    run: (c) => c.recommend(config, 'read'),
+    command: 'recommend',
+    args: { config, action: 'read' },
+  },
+  {
+    method: 'createShortcuts',
+    run: (c) => c.createShortcuts(),
+    command: 'create_shortcuts',
+    args: undefined,
+  },
+  {
+    method: 'selfInstallTarget',
+    run: (c) => c.selfInstallTarget('D:\\Games'),
+    command: 'self_install_target',
+    args: { dir: 'D:\\Games' },
+  },
+  {
+    method: 'selfInstall',
+    run: (c) => c.selfInstall('D:\\Games'),
+    command: 'self_install',
+    args: { dir: 'D:\\Games' },
+  },
+  { method: 'finishSelfInstall', run: (c) => c.finishSelfInstall(), command: 'finish_self_install', args: undefined },
+  {
+    method: 'prepareStatus',
+    run: (c) => c.prepareStatus(config),
+    command: 'prepare_status',
+    args: { config },
+  },
+]
+
+function recorder(): { invoke: InvokeFn; calls: Call[] } {
+  const calls: Call[] = []
+  const invoke: InvokeFn = <T>(command: string, args?: Record<string, unknown>) => {
+    calls.push([command, args])
+    return Promise.resolve(undefined as T)
+  }
+  return { invoke, calls }
+}
+
+describe('commands', () => {
+  test('the table covers every command exactly once', () => {
+    expect(rows.map((r) => r.command).sort()).toEqual([...COMMAND_NAMES].sort())
+    expect(new Set(rows.map((r) => r.method)).size).toBe(rows.length)
+    expect(COMMAND_NAMES).toHaveLength(72)
+  })
+
+  test.each(rows)('$method sends $command with the exact arguments', async (row) => {
+    const { invoke, calls } = recorder()
+    await row.run(createCommands(invoke))
+    expect(calls).toHaveLength(1)
+    const [command, args] = calls[0]!
+    expect(command).toBe(row.command)
+    expect(args).toEqual(row.args)
+    if (row.args === undefined) expect(args).toBeUndefined()
+  })
+
+  test.each(rows)('$method rejects with a BackendError carrying the command and the message', async (row) => {
+    const invoke: InvokeFn = () => Promise.reject('Unknown theme')
+    const error = await row.run(createCommands(invoke)).then(
+      () => null,
+      (e: unknown) => e,
+    )
+    expect(error).toBeInstanceOf(BackendError)
+    expect((error as BackendError).message).toBe('Unknown theme')
+    expect((error as BackendError).command).toBe(row.command)
+  })
+
+  test('save_config names its command in the error', async () => {
+    const invoke: InvokeFn = () => Promise.reject('Unknown theme')
+    await expect(createCommands(invoke).saveConfig(config)).rejects.toMatchObject({
+      message: 'Unknown theme',
+      command: 'save_config',
+    })
+  })
+
+  test('an Error rejection keeps its message', async () => {
+    const invoke: InvokeFn = () => Promise.reject(new Error('boom'))
+    await expect(createCommands(invoke).stopProcess()).rejects.toMatchObject({
+      message: 'boom',
+      command: 'stop_process',
+    })
+  })
+
+  test('the resolved value is passed through', async () => {
+    const invoke: InvokeFn = <T>() => Promise.resolve({ state: 'prepared' } as T)
+    await expect(createCommands(invoke).prepareStatus(config)).resolves.toEqual({ state: 'prepared' })
+  })
+})

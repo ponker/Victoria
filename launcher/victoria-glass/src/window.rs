@@ -2,14 +2,15 @@
 
 //! The window's frame, which rust-glass leaves to Windows unless it is told otherwise.
 //!
-//! Our launcher draws its own: no title bar, thin lines in the corner to minimise and close, and a
-//! margin along the edges that resizes it. That needs winit's handle, which rust-glass does not
+//! Our launcher draws its own: no title bar, a small bar in the corner to minimise, go fullscreen
+//! or close, and a margin along the edges that resizes it. That needs winit's handle, which
+//! rust-glass does not
 //! expose â€” so we build against the copy in `launcher/rust-glass`, patched for `Context::window`.
 //! Everything here takes the handle from the context on the frame that asks for it; nothing is kept
 //! between frames beyond the parts of the frame being dragged.
 
 use rust_glass::prelude::*;
-use rust_glass::winit::window::{ResizeDirection, Window};
+use rust_glass::winit::window::{Fullscreen, ResizeDirection, Window};
 
 /// How far into the window a press starts a resize rather than a click.
 pub const EDGE: f32 = 6.0;
@@ -17,12 +18,11 @@ pub const EDGE: f32 = 6.0;
 /// stays clickable.
 const CORNER: f32 = 12.0;
 
-/// The shell identity shared by the launcher and the game it opens, so Windows puts both windows
-/// under one task bar button instead of two.
+/// Victoria's explicit shell identity for the glass launcher window.
 pub const TASKBAR_APP_ID: &str = "Victoria.Launcher.Glass";
 
-/// Gives this process the shared explicit shell identity. Must run before the launcher's first
-/// window is created. The game runtime sets the same identity at startup.
+/// Gives this process Victoria's explicit shell identity. Must run before the launcher's first
+/// window is created.
 #[cfg(windows)]
 pub fn claim_taskbar_identity() {
     #[link(name = "shell32")]
@@ -83,5 +83,38 @@ pub fn resize(window: Option<&Window>, direction: ResizeDirection) {
 pub fn minimise(window: Option<&Window>) {
     if let Some(window) = window {
         window.set_minimized(true);
+    }
+}
+
+/// True while the window fills its monitor.
+pub fn is_fullscreen(window: Option<&Window>) -> bool {
+    window.is_some_and(|window| window.fullscreen().is_some())
+}
+
+/// Fills the monitor, or returns to the windowed size the window had before.
+pub fn toggle_fullscreen(window: Option<&Window>) {
+    let Some(window) = window else { return };
+    if window.fullscreen().is_some() {
+        window.set_fullscreen(None);
+    } else {
+        window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_press_on_a_border_or_corner_asks_for_a_resize() {
+        let screen = Rect::from_min_size(Vec2::ZERO, vec2(1000.0, 600.0));
+        assert_eq!(edge_at(screen, Some(vec2(2.0, 300.0))), Some(ResizeDirection::West));
+        assert_eq!(edge_at(screen, Some(vec2(998.0, 300.0))), Some(ResizeDirection::East));
+        assert_eq!(edge_at(screen, Some(vec2(500.0, 1.0))), Some(ResizeDirection::North));
+        assert_eq!(edge_at(screen, Some(vec2(500.0, 599.0))), Some(ResizeDirection::South));
+        assert_eq!(edge_at(screen, Some(vec2(2.0, 2.0))), Some(ResizeDirection::NorthWest));
+        assert_eq!(edge_at(screen, Some(vec2(998.0, 598.0))), Some(ResizeDirection::SouthEast));
+        assert_eq!(edge_at(screen, Some(vec2(500.0, 300.0))), None);
+        assert_eq!(edge_at(screen, None), None);
     }
 }

@@ -1,0 +1,259 @@
+//! The card for the renderer's tests: a device, a direct queue, and buffers read and written through it.
+use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_1;
+use windows::Win32::Graphics::Direct3D12::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::core::Interface;
+
+pub(crate) struct Gpu {
+    pub(crate) device: ID3D12Device,
+    pub(crate) queue: ID3D12CommandQueue,
+}
+
+/// How many tests have the card now, or `ALONE`.
+static HAVE: (std::sync::Mutex<u32>, std::sync::Condvar) = (std::sync::Mutex::new(0), std::sync::Condvar::new());
+const ALONE: u32 = u32::MAX;
+
+/// A test's turn on the card: beside others, or alone ([`Gpu::alone`]). It is its thread's, and goes with it: some tests keep what they made, the device
+/// too, until the program ends.
+struct Turn(u32);
+
+thread_local! {
+    static TURN: std::cell::RefCell<Option<Turn>> = const { std::cell::RefCell::new(None) };
+}
+
+impl Turn {
+    fn take(alone: bool) {
+        TURN.with_borrow_mut(|mine| {
+            if mine.as_ref().is_some_and(|turn| turn.0 == ALONE || !alone) {
+                return;
+            }
+            // (Its own beside others would be one to wait for.)
+            *mine = None;
+            // Those beside others wait for one that is alone, not for one that would like to be: a test's second thread would wait for its first.
+            let busy = |have: &mut u32| if alone { *have > 0 } else { *have == ALONE };
+            let mut have = HAVE.1.wait_while(HAVE.0.lock().unwrap_or_else(|e| e.into_inner()), busy).unwrap_or_else(|e| e.into_inner());
+            *have = if alone { ALONE } else { *have + 1 };
+            *mine = Some(Turn(if alone { ALONE } else { 1 }));
+        });
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        *HAVE.0.lock().unwrap_or_else(|e| e.into_inner()) -= self.0;
+        HAVE.1.notify_all();
+    }
+}
+
+#[test]
+fn who_has_the_card_alone_has_it_alone() {
+    use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+    let now = &AtomicU32::new(0);
+    std::thread::scope(|s| {
+        for i in 0..12 {
+            s.spawn(move || {
+                let alone = i % 3 == 0;
+                // Twice is once, and who had it beside others may have it alone.
+                Turn::take(alone && i % 2 == 0);
+                Turn::take(alone);
+                let others = now.fetch_add(1, SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                if alone {
+                    assert_eq!((others, now.load(SeqCst)), (0, 1));
+                }
+                now.fetch_sub(1, SeqCst);
+            });
+        }
+    });
+    assert_eq!(now.load(SeqCst), 0);
+}
+
+pub(crate) fn committed(device: &ID3D12Device, heap: D3D12_HEAP_TYPE, bytes: u64, flags: D3D12_RESOURCE_FLAGS) -> ID3D12Resource {
+    let mut r: Option<ID3D12Resource> = None;
+    let desc = D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+        Width: bytes,
+        Height: 1,
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+        Flags: flags,
+        ..Default::default()
+    };
+    let state = match heap {
+        D3D12_HEAP_TYPE_READBACK => D3D12_RESOURCE_STATE_COPY_DEST,
+        D3D12_HEAP_TYPE_UPLOAD => D3D12_RESOURCE_STATE_GENERIC_READ,
+        _ => D3D12_RESOURCE_STATE_COMMON,
+    };
+    // SAFETY: a plain creation.
+    unsafe { device.CreateCommittedResource(&D3D12_HEAP_PROPERTIES { Type: heap, ..Default::default() }, D3D12_HEAP_FLAG_NONE, &desc, state, None, &mut r) }
+        .expect("a buffer");
+    r.expect("a buffer")
+}
+
+/// `VICKI_NATIVE_TEST_UNLOCKER`: MFG Unlocker's file, for an RTX 20 or 30. Before Streamline and the device.
+pub(crate) fn unlocker() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if let Some(file) = std::env::var_os("VICKI_NATIVE_TEST_UNLOCKER") {
+            println!("MFG Unlocker: {:?}", super::streamline::tests::unlock(file.as_ref()));
+        }
+    });
+}
+
+/// The test that loses the card is the one that fails, not only those behind it. (Declared first, this goes last: behind what the test made.)
+impl Drop for Gpu {
+    fn drop(&mut self) {
+        // SAFETY: a plain query.
+        let lost = unsafe { self.device.GetDeviceRemovedReason() };
+        assert!(std::thread::panicking() || lost.is_ok(), "this test lost the card: {lost:?}");
+    }
+}
+
+impl Gpu {
+    /// `None` without a card, or where it may not be used (the test passes by).
+    pub(crate) fn get() -> Option<Gpu> {
+        Gpu::with(false)
+    }
+
+    /// The same for a test that has the card wait until the test says so, and with nobody beside it: what others hand in stands in the card's line then, and
+    /// where Windows moves memory for them it waits for that line with the driver's lock held. The test that would let the card go on waits for that lock:
+    /// all stood still, once in some twenty runs.
+    pub(crate) fn alone() -> Option<Gpu> {
+        Gpu::with(true)
+    }
+
+    fn with(alone: bool) -> Option<Gpu> {
+        Turn::take(alone);
+        // SAFETY: plain creations.
+        unsafe {
+            if std::env::var("VICKI_NATIVE_D3D_DEBUG").is_ok_and(|v| v == "1") {
+                let mut debug: Option<ID3D12Debug1> = None;
+                if D3D12GetDebugInterface(&mut debug).is_ok()
+                    && let Some(d) = debug
+                {
+                    d.EnableDebugLayer();
+                }
+            }
+            unlocker();
+            let device = crate::d3d::tests::open(D3D_FEATURE_LEVEL_12_1)?;
+            super::cvv::tried(&device);
+            let queue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() }).ok()?;
+            Some(Gpu { device, queue })
+        }
+    }
+
+    /// The same for a test that needs the processor to see the card's memory: without Resizable BAR it says so and passes by.
+    pub(crate) fn seen() -> Option<Gpu> {
+        let gpu = Gpu::get()?;
+        if super::cvv::has(&gpu.device) {
+            return Some(gpu);
+        }
+        println!("skipped: no Resizable BAR");
+        None
+    }
+
+    /// Records with `f`, runs it and waits for it.
+    pub(crate) fn run(&self, f: impl FnOnce(&ID3D12GraphicsCommandList7)) {
+        // SAFETY: a list of our own, run to its end before its allocator goes.
+        unsafe {
+            let a: ID3D12CommandAllocator = self.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).expect("allocator");
+            let l: ID3D12GraphicsCommandList = self.device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &a, None).expect("list");
+            let l: ID3D12GraphicsCommandList7 = l.cast().expect("list 7");
+            f(&l);
+            l.Close().expect("the list closes");
+            self.execute(&l);
+        }
+    }
+
+    /// Runs a closed list and waits for it.
+    pub(crate) fn execute(&self, l: &ID3D12GraphicsCommandList7) {
+        // SAFETY: the caller's list; nothing goes before it has run.
+        super::mapper::tests::before(&self.device, &self.queue);
+        unsafe {
+            self.queue.ExecuteCommandLists(&[Some(l.cast().expect("a list"))]);
+            let fence: ID3D12Fence = self.device.CreateFence(0, D3D12_FENCE_FLAG_NONE).expect("fence");
+            self.queue.Signal(&fence, 1).expect("signal");
+            fence.SetEventOnCompletion(1, Default::default()).expect("wait");
+            self.device.GetDeviceRemovedReason().expect("the device is there");
+        }
+    }
+
+    /// What the debug layer has said since the last call (warnings and errors), and why the device went if it did. Empty without the layer.
+    pub(crate) fn complaints(&self) -> Vec<String> {
+        let mut all = Vec::new();
+        // SAFETY: plain queries of the info queue; a message is read into memory of the size it asks for, aligned for it.
+        unsafe {
+            if let Ok(q) = self.device.cast::<ID3D12InfoQueue>() {
+                for i in 0..q.GetNumStoredMessages() {
+                    let mut len = 0usize;
+                    let _ = q.GetMessage(i, None, &mut len);
+                    let mut memory = vec![0u64; len.div_ceil(8)];
+                    let m = memory.as_mut_ptr().cast::<D3D12_MESSAGE>();
+                    if q.GetMessage(i, Some(m), &mut len).is_ok() && (*m).Severity.0 <= D3D12_MESSAGE_SEVERITY_WARNING.0 {
+                        let said = std::slice::from_raw_parts((*m).pDescription, (*m).DescriptionByteLength.saturating_sub(1));
+                        all.push(String::from_utf8_lossy(said).chars().take(900).collect());
+                    }
+                }
+                q.ClearStoredMessages();
+            }
+            if let Err(e) = self.device.GetDeviceRemovedReason() {
+                all.push(format!("the device is gone: {e}"));
+            }
+        }
+        all
+    }
+
+    /// Copies rows of `pitch` bytes from a buffer into a texture at home, or from it.
+    pub(crate) fn copy_rows(&self, texture: &ID3D12Resource, buffer: &ID3D12Resource, format: DXGI_FORMAT, size: [u32; 2], pitch: u32, into: bool) {
+        self.run(|list| Gpu::records_rows(list, texture, buffer, format, size, pitch, into));
+    }
+
+    /// The same in an open list.
+    pub(crate) fn records_rows(list: &ID3D12GraphicsCommandList7, texture: &ID3D12Resource, buffer: &ID3D12Resource, format: DXGI_FORMAT, size: [u32; 2], pitch: u32, into: bool) {
+        let whole = |r: &ID3D12Resource, kind, what| D3D12_TEXTURE_COPY_LOCATION {
+            // SAFETY: a borrowed pointer nobody releases.
+            pResource: unsafe { std::mem::transmute_copy(r) },
+            Type: kind,
+            Anonymous: what,
+        };
+        let rows = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+            Offset: 0,
+            Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: format, Width: size[0], Height: size[1], Depth: 1, RowPitch: pitch },
+        };
+        let t = whole(texture, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 });
+        let b = whole(buffer, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: rows });
+        let (to, from) = if into { (&t, &b) } else { (&b, &t) };
+        // SAFETY: the caller's rows lie inside the buffer.
+        unsafe { list.CopyTextureRegion(to, 0, 0, 0, from, None) };
+    }
+
+    /// What the card has at an address of the engine's: also where the processor does not see its memory.
+    pub(crate) fn word_at(&self, space: &super::space::Space, address: u64) -> u32 {
+        let (window, at) = space.place(address).expect("memory of the card's");
+        u32::from_le_bytes(self.read_buffer(window, at, 4).try_into().unwrap())
+    }
+
+    pub(crate) fn read_buffer(&self, from: &ID3D12Resource, at: u64, len: u64) -> Vec<u8> {
+        let to = committed(&self.device, D3D12_HEAP_TYPE_READBACK, len, D3D12_RESOURCE_FLAG_NONE);
+        // SAFETY: a copy inside both buffers; read when it has run.
+        unsafe {
+            self.run(|l| l.CopyBufferRegion(&to, 0, from, at, len));
+            let mut p = std::ptr::null_mut();
+            to.Map(0, None, Some(&mut p)).expect("mapped");
+            std::slice::from_raw_parts(p.cast::<u8>(), len as usize).to_vec()
+        }
+    }
+
+    pub(crate) fn write_buffer(&self, to: &ID3D12Resource, at: u64, bytes: &[u8]) {
+        let from = committed(&self.device, D3D12_HEAP_TYPE_UPLOAD, bytes.len() as u64, D3D12_RESOURCE_FLAG_NONE);
+        // SAFETY: as above.
+        unsafe {
+            let mut p = std::ptr::null_mut();
+            from.Map(0, None, Some(&mut p)).expect("mapped");
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), p.cast::<u8>(), bytes.len());
+            self.run(|l| l.CopyBufferRegion(to, at, &from, 0, bytes.len() as u64));
+        }
+    }
+}

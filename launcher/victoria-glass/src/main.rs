@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Victoria's launcher on rust-glass. It runs from the repository root (beside `scripts/` and
-//! `assets/`) and keeps the same `%APPDATA%\Leonida\launcher.json` the Tk launcher writes.
+//! Victoria's glass launcher. It runs from the install folder: a shipped package beside
+//! `victoria.exe` and `assets/`, or a source checkout beside `apps/`, `mods/` and `menyooStuff/`.
+//! It keeps its settings in
+//! `%APPDATA%\Victoria\launcher.json`. When that file is missing it imports the old Mandy
+//! launcher's `%APPDATA%\app.mandy.launcher\launcher-config.json` settings.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -29,29 +32,76 @@ mod window;
 
 use std::path::PathBuf;
 
+/// The install root: a source checkout (`.victoria-root` and `apps/victoria`), or a shipped
+/// folder (the launcher and `victoria.exe` side by side).
+fn is_install_root(dir: &std::path::Path) -> bool {
+    (dir.join(".victoria-root").is_file()
+        && dir.join("apps").join("victoria").join("src").join("main.rs").is_file())
+        || (dir.join("victoria.exe").is_file() && dir.join("Victoria Launcher.exe").is_file())
+}
+
 fn repo_root() -> PathBuf {
     if let Some(dir) = std::env::var_os("VICTORIA_HOME") {
         let path = PathBuf::from(dir);
-        if path.join("scripts").join("play-larp.ps1").is_file() {
+        if is_install_root(&path) {
             return path;
         }
     }
     let exe = std::env::current_exe().unwrap_or_default();
     let mut dir = exe.parent().map(PathBuf::from).unwrap_or_default();
-    for _ in 0..6 {
-        if dir.join("scripts").join("play-larp.ps1").is_file() {
+    for _ in 0..8 {
+        if is_install_root(&dir) {
             return dir;
         }
         dir.pop();
     }
-    std::env::current_dir().unwrap_or_default()
+    let cwd = std::env::current_dir().unwrap_or_default();
+    if is_install_root(&cwd) {
+        return cwd;
+    }
+    cwd
+}
+
+#[cfg(test)]
+mod root_tests {
+    use super::is_install_root;
+    use std::fs;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("victoria-root-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_shipped_folder_is_a_root() {
+        let dir = scratch("shipped");
+        fs::write(dir.join("victoria.exe"), b"MZ").unwrap();
+        fs::write(dir.join("Victoria Launcher.exe"), b"MZ").unwrap();
+        assert!(is_install_root(&dir));
+        fs::remove_file(dir.join("Victoria Launcher.exe")).unwrap();
+        assert!(!is_install_root(&dir));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_source_checkout_is_a_root() {
+        let dir = scratch("checkout");
+        fs::create_dir_all(dir.join("apps").join("victoria").join("src")).unwrap();
+        fs::write(dir.join(".victoria-root"), b"").unwrap();
+        fs::write(dir.join("apps").join("victoria").join("src").join("main.rs"), b"").unwrap();
+        assert!(is_install_root(&dir));
+        fs::remove_file(dir.join(".victoria-root")).unwrap();
+        assert!(!is_install_root(&dir));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 fn main() -> Result<(), String> {
     use rust_glass::prelude::*;
 
-    // Before any window exists: share the Victoria shell identity with the game runtime, so the
-    // task bar shows one grouped button instead of separate launcher and game buttons.
+    // Before any window exists: give the launcher window Victoria's explicit shell identity.
     window::claim_taskbar_identity();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     // A launcher that dies instantly should say why, not vanish.
@@ -190,7 +240,7 @@ fn check_installs(repo: &std::path::Path, list: &str, dest: Option<&std::path::P
         let result = if entry.support() == catalog::Support::Vise {
             match mods::vise_install_dirs(repo) {
                 Ok(Some(dirs)) => app::run_install_vise(repo_of, &dirs.plugins_dir, &dirs.scripts_dir, &say),
-                Ok(None) => Err("VISE is not installed in bin.".into()),
+                Ok(None) => Err("VISE is not installed beside victoria.exe.".into()),
                 Err(why) => Err(format!("VISE: {why}")),
             }
         } else {

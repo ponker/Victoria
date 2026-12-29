@@ -21,6 +21,7 @@ use crate::{assets, fx, intro, pages, scene, theme, window};
 pub enum Page {
     Play,
     Settings,
+    GameSettings,
     Controls,
     Mods,
     Saves,
@@ -32,7 +33,8 @@ pub enum Page {
 pub enum Action {
     Stop,
     Diagnostic,
-    Tool(&'static str),
+    /// Turn the experimental native engine on for PLAY, after the first-time box.
+    NativeEngine,
 }
 
 pub struct Pending {
@@ -71,18 +73,41 @@ type InstallSlot = Arc<Mutex<Option<Install>>>;
 
 /// Live progress of the hidden shader and pipeline preload the launcher runs before PLAY.
 pub struct Preload {
+    pub stage: commands::PreloadStage,
     pub made: u64,
     pub total: u64,
     pub percent: u32,
+    /// True when the native engine's preparation runs in this window: its shader count is
+    /// programs, not kilobytes.
+    pub native: bool,
     pub started: Instant,
+    /// Morph between the small docked output window (0) and the large expanded one (1).
+    pub morph: Spring,
+    /// True while the large window is put away in its small home on the right rail.
+    pub minimized: bool,
 }
 
 impl Preload {
     fn new() -> Self {
-        Self { made: 0, total: 0, percent: 0, started: Instant::now() }
+        Self {
+            stage: commands::PreloadStage::Pipelines,
+            made: 0,
+            total: 0,
+            percent: 0,
+            native: false,
+            started: Instant::now(),
+            morph: Spring::new(0.0),
+            minimized: false,
+        }
+    }
+
+    /// The native engine's preparation: the same window, with its own shader count.
+    fn native() -> Self {
+        Self { native: true, ..Self::new() }
     }
 
     fn observe(&mut self, p: commands::PreloadProgress) {
+        self.stage = p.stage;
         self.made = p.made;
         self.total = p.total.max(p.made);
         self.percent = p.percent.min(100);
@@ -159,6 +184,27 @@ impl Pending {
             Action::Diagnostic,
         )
     }
+
+    /// The first-time box for the experimental native engine: what the first start costs, what it
+    /// needs, what is missing and where the copies of the saves are.
+    pub fn native_engine(missing: &[&str], copies: &std::path::Path) -> Self {
+        let mut body = String::from(
+            "The native engine is experimental and off until you turn it on. Only PLAY uses it: Victoria's usual \
+             preload (warm pipelines) is skipped, and its first start makes its shaders and pipelines ready, once \
+             for this card. This takes minutes and needs about 11 GB of free disk space in the cache folder. The \
+             game must be version 1.0.2.1, and the card needs shader model 6.6, mesh shaders and enhanced \
+             barriers. When something is missing, the usual engine starts and says why.\n\nBefore its first start \
+             your saves are copied to ",
+        );
+        body.push_str(&copies.display().to_string());
+        body.push('.');
+        if !missing.is_empty() {
+            body.push_str("\n\nMissing in the native folder: ");
+            body.push_str(&missing.join(", "));
+            body.push('.');
+        }
+        Self::new("Use the native engine (experimental)", body, "Use native engine", Action::NativeEngine)
+    }
 }
 
 pub struct Launcher {
@@ -170,11 +216,22 @@ pub struct Launcher {
     pub state: String,
     pub log: Vec<String>,
     pub preload: Option<Preload>,
+    /// Where the small output window sits in Home's box column this frame. The preload window
+    /// morphs from and back into this rectangle.
+    pub output_dock: Option<Rect>,
+    /// How far the window controls at the top-right corner are shown this frame (0 at rest, 1 in).
+    pub controls_open: f32,
+    /// The rail entry the sliding highlight sat on last, so it stays there while the info tab is
+    /// open and the button can return to it.
+    pub rail_at: usize,
     pub last_exit: Option<i32>,
     pub diagnostic: bool,
     /// The game's processes, as the process table last said: the title may run under a launch whose script has
     /// ended, or have been started from `Play-Victoria.cmd` by hand.
     pub game: crate::game::Watcher,
+    /// Whether the game's window was open at the last look, so the launcher minimises once when
+    /// it opens and not again after the user brings the launcher back.
+    game_window: bool,
     /// The window's large task bar icon, loaded from `victoria-icon.ico` once the window exists, so the task bar
     /// button carries Victoria's mark at both sizes (see `share_icons`).
     taskbar_icon: std::sync::OnceLock<usize>,
@@ -216,6 +273,30 @@ pub struct Launcher {
     started: Instant,
 }
 
+/// The text written to `launcher.log`: the output lines, or a state note when nothing ran.
+fn log_text(log: &[String], state: &str, last_switches: &str) -> String {
+    let mut text = log.join("\n");
+    if text.is_empty() {
+        text = format!("Victoria Launcher log\nState: {state}\nLast command: {last_switches}\n");
+    }
+    text.push('\n');
+    text
+}
+
+/// Writes `text` to `launcher.log` in `dir`, making the folder when it is missing.
+fn write_launcher_log(dir: &std::path::Path, text: &str) {
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(dir.join("launcher.log"), text);
+}
+
+/// Adds the job's buffered output lines to the activity clock and the output view.
+fn collect_output(job: &Job, activity: &mut Activity, log: &mut Vec<String>) {
+    for line in job.drain() {
+        activity.observe(&line);
+        log.push(line);
+    }
+}
+
 impl Launcher {
     pub fn new(repo: PathBuf) -> Self {
         Self {
@@ -227,9 +308,13 @@ impl Launcher {
             state: String::new(),
             log: Vec::new(),
             preload: None,
+            output_dock: None,
+            controls_open: 0.0,
+            rail_at: 0,
             last_exit: None,
             diagnostic: false,
             game: crate::game::Watcher::new(),
+            game_window: false,
             taskbar_icon: std::sync::OnceLock::new(),
             small_icon: std::sync::OnceLock::new(),
             note: None,
@@ -286,7 +371,14 @@ impl Launcher {
         }
     }
 
+    /// Writes the launcher and runtime output to `launcher.log` in the logs folder.
+    fn save_log(&self) {
+        write_launcher_log(&settings::logs_dir(), &log_text(&self.log, &self.state, &self.settings.last_switches));
+    }
+
+    /// Writes the launcher and runtime output to `launcher.log` in the logs folder, then opens it.
     pub fn open_logs(&mut self) {
+        self.save_log();
         self.open_folder(settings::logs_dir());
     }
 
@@ -307,16 +399,7 @@ impl Launcher {
             self.log.clear();
         }
         self.log.push(format!("> {}", command.join(" ")));
-        // A custom mods folder in Settings is passed to the runtime first in load order.
-        let mut envs: Vec<(String, String)> = if matches!(kind, Kind::Game | Kind::Preload)
-            && !self.settings.mods_dir.trim().is_empty()
-        {
-            let dir = settings::mods_dir_of(&self.settings, &self.repo);
-            vec![("LARP_MODS_DIR".to_string(), dir.to_string_lossy().into_owned())]
-        } else {
-            Vec::new()
-        };
-        envs.extend(extra_env.iter().cloned());
+        let envs: Vec<(String, String)> = extra_env.to_vec();
         match Job::spawn_with_env(label.to_string(), kind, &command, &self.repo, &envs) {
             Ok(job) => {
                 self.job = Some(job);
@@ -341,14 +424,24 @@ impl Launcher {
             return;
         }
         self.diagnostic = diagnostic;
+        // Each PLAY starts a fresh output buffer, so launcher.log holds one run's output.
+        self.log.clear();
         // Shaders and pipelines warm in the launcher's own hidden preload job; the game
-        // starts after it succeeds. With preload off, start the game directly.
-        if self.settings.precompile {
-            let command = commands::larp_preload_command(&self.settings, &self.repo, diagnostic);
+        // starts after it succeeds. With preload off, start the game directly. The native engine
+        // has its own preparation (`victoria-native.exe`), so the Classic preload is skipped.
+        if self.settings.precompile && !commands::native_chosen(&self.settings) {
+            let command = match commands::preload_command(&self.settings, &self.repo) {
+                Ok(command) => command,
+                Err(why) => {
+                    self.state = "Could not start".to_string();
+                    self.flash(why);
+                    return;
+                }
+            };
             self.settings.last_switches = command.join(" ");
             let _ = self.settings.save();
             self.preload = Some(Preload::new());
-            let env = [(commands::PRELOAD_HIDE_ENV.to_string(), "1".to_string())];
+            let env = commands::preload_env(&self.settings, &self.repo, diagnostic);
             self.spawn_job("preload", Kind::Preload, command, "Preparing pipelines", true, &env);
             if self.job.is_none() {
                 self.preload = None;
@@ -360,17 +453,19 @@ impl Launcher {
 
     /// Starts the playable game launch, after the hidden preload has finished (or with preload off).
     fn start_game_job(&mut self, diagnostic: bool) {
-        let command = commands::larp_play_command(&self.settings, &self.repo, diagnostic);
+        let preloaded = self.settings.precompile && !commands::native_chosen(&self.settings);
+        let command = match commands::play_command(&self.settings, &self.repo, preloaded) {
+            Ok(command) => command,
+            Err(why) => {
+                self.state = "Could not start".to_string();
+                self.flash(why);
+                return;
+            }
+        };
         self.settings.last_switches = command.join(" ");
         let _ = self.settings.save();
-        let env = commands::runtime_ab_env(&self.settings);
+        let env = commands::base_env(&self.settings, &self.repo, diagnostic);
         self.spawn_job("the game", Kind::Game, command, "Starting", false, &env);
-    }
-
-    pub fn run_tool(&mut self, name: &'static str) -> Result<(), String> {
-        let command = commands::tool_command(name, &self.repo)?;
-        self.spawn_job(name, Kind::Tool, command, "Working", false, &[]);
-        Ok(())
     }
 
     pub fn save(&mut self) {
@@ -464,19 +559,17 @@ impl Launcher {
     /// launch looks like for its first half minute, and treating that as the end cleared the job, cut its output
     /// off and left the play button saying LAUNCH STORY until the title finally appeared.
     fn settle_game(&mut self) {
-        let Some(job) = self.job.as_mut() else { return };
-        if job.kind != crate::runner::Kind::Game {
-            return;
-        }
-        job.poll();
-        let lines = job.drain();
-        let finished = job.finished;
-        let code = job.exit;
+        let native = commands::native_chosen(&self.settings);
+        let (finished, code, lines) = {
+            let Some(job) = self.job.as_mut() else { return };
+            if job.kind != crate::runner::Kind::Game {
+                return;
+            }
+            job.poll();
+            (job.finished, job.exit, job.drain())
+        };
         let running = self.game.running();
-        for line in lines {
-            self.activity.observe(&line);
-            self.log.push(line);
-        }
+        self.game_lines(native, lines);
         // Still warming pipelines or starting the title: the launch goes on.
         if !finished {
             return;
@@ -485,6 +578,15 @@ impl Launcher {
         if running {
             return;
         }
+        // The last lines can still sit in the pipes just after the title leaves the process table:
+        // wait for the readers, then take what they sent.
+        let lines = {
+            let Some(job) = self.job.as_mut() else { return };
+            job.join_output();
+            job.drain()
+        };
+        self.game_lines(native, lines);
+        self.preload = None;
         self.activity.checkpoint(true);
         self.last_exit = code;
         self.state = match code {
@@ -496,8 +598,55 @@ impl Launcher {
         self.diagnostic = false;
         self.job = None;
         self.game.forget();
+        // Every run leaves its output (frame line and frame-time percentiles included) in launcher.log.
         if opened {
             self.open_logs();
+        } else {
+            self.save_log();
+        }
+    }
+
+    /// Takes one frame's lines of the playable launch: the activity clock, the log, and (with the
+    /// native engine) its progress and state lines. Its preparation is not the usual preload's.
+    fn game_lines(&mut self, native: bool, lines: Vec<String>) {
+        for line in lines {
+            self.activity.observe(&line);
+            if native {
+                if let Some(progress) = commands::preload_progress(&line) {
+                    let preload = self.preload.get_or_insert_with(Preload::native);
+                    preload.observe(progress);
+                    self.state = match preload.stage {
+                        commands::PreloadStage::Shaders => format!(
+                            "Preparing shaders - {} of {} programs ({}%)",
+                            preload.made, preload.total, preload.percent
+                        ),
+                        commands::PreloadStage::Pipelines => format!(
+                            "Preparing pipelines - {} of {} ({}%)",
+                            preload.made, preload.total, preload.percent
+                        ),
+                    };
+                }
+                if let Some(said) = commands::native_said(&line) {
+                    match said {
+                        commands::NativeSaid::Asked => self.state = "Starting game".to_string(),
+                        commands::NativeSaid::Prepares => {
+                            let _ = self.preload.get_or_insert_with(Preload::native);
+                            self.state = "Preparing shaders".to_string();
+                        }
+                        commands::NativeSaid::Begins => {
+                            self.preload = None;
+                            self.state = "Running".to_string();
+                        }
+                        commands::NativeSaid::Ended { .. } => {}
+                        commands::NativeSaid::Unused(why) => {
+                            self.preload = None;
+                            self.state = "Starting game".to_string();
+                            self.flash(format!("Native engine not used: {why}. The usual engine starts."));
+                        }
+                    }
+                }
+            }
+            self.log.push(line);
         }
     }
 
@@ -515,10 +664,16 @@ impl Launcher {
             if let Some(progress) = commands::preload_progress(&line) {
                 if let Some(preload) = self.preload.as_mut() {
                     preload.observe(progress);
-                    self.state = format!(
-                        "Preparing pipelines - {} of {} ({}%)",
-                        preload.made, preload.total, preload.percent
-                    );
+                    self.state = match preload.stage {
+                        commands::PreloadStage::Shaders => format!(
+                            "Preparing shaders - {} of {} KB ({}%)",
+                            preload.made, preload.total, preload.percent
+                        ),
+                        commands::PreloadStage::Pipelines => format!(
+                            "Preparing pipelines - {} of {} ({}%)",
+                            preload.made, preload.total, preload.percent
+                        ),
+                    };
                 }
             }
             self.log.push(line);
@@ -560,14 +715,23 @@ impl Launcher {
                 self.flash(why);
             }
         }
+        if kind == Some(Kind::Game) {
+            if let Some(job) = &mut self.job {
+                job.join_output();
+                collect_output(job, &mut self.activity, &mut self.log);
+            }
+        }
         self.game.forget();
         if matches!(kind, Some(crate::runner::Kind::Game) | Some(crate::runner::Kind::Preload)) {
-            if kind == Some(crate::runner::Kind::Preload) {
-                self.preload = None;
-            }
+            // The native engine's preparation shows in the same window, tied to the game job.
+            self.preload = None;
             self.state = "Stopped".to_string();
             self.last_exit = None;
             self.job = None;
+            // A stopped run saves what it printed so far.
+            if kind == Some(Kind::Game) {
+                self.save_log();
+            }
         }
     }
     /// Collects what the child said, and notices when it ended.
@@ -618,7 +782,7 @@ impl Launcher {
             match crate::mods::vise_install_dirs(&self.repo) {
                 Ok(Some(dirs)) => Some((dirs.plugins_dir, dirs.scripts_dir)),
                 Ok(None) => {
-                    self.flash("VISE is not installed in bin. Install VISE to add plugins and scripts.");
+                    self.flash("VISE is not installed beside victoria.exe. Install VISE to add plugins and scripts.");
                     return;
                 }
                 Err(why) => {
@@ -755,6 +919,7 @@ impl App for Launcher {
     fn close_requested(&mut self, _ctx: &mut Context) -> bool {
         // Closing the window ends what the launcher started, as its own close button does: the launch, and the
         // game itself wherever it was started from, so no window and no task bar button is left behind.
+        let game_job = matches!(self.job.as_ref().map(|job| job.kind), Some(Kind::Game));
         if let Some(job) = &mut self.job {
             job.stop();
         }
@@ -762,6 +927,14 @@ impl App for Launcher {
         let pids = game.pids();
         if !pids.is_empty() {
             let _ = crate::game::end_game(&pids);
+        }
+        // A run cut short by closing the launcher still leaves its output in launcher.log.
+        if game_job {
+            if let Some(job) = &mut self.job {
+                job.join_output();
+                collect_output(job, &mut self.activity, &mut self.log);
+            }
+            self.save_log();
         }
         true
     }
@@ -780,6 +953,14 @@ impl App for Launcher {
         self.settle_preload();
         // The game's processes are remembered after the launch settles: see `settle_game`.
         self.settle_game();
+        // The launcher steps out of the title's way: when the game's window opens, it goes to
+        // the task bar, where the runtime's matching task bar identity puts it under one icon
+        // with the game. It stays up once the user brings it back while the game runs.
+        let game_window = self.game.window_open();
+        if game_window && !self.game_window {
+            window::minimise(ctx.window);
+        }
+        self.game_window = game_window;
 
         // The intro overlay sits above the whole launcher. While it is up, page input is muted so
         // a click that dismisses the intro can never also press a control underneath.
@@ -805,12 +986,18 @@ impl App for Launcher {
         }
 
         let mut page = self.page;
-        let body = shell::header(ctx, &mut Header { page: &mut page, glow: self.glow });
+        let mut header = Header { page: &mut page, glow: self.glow, controls_open: 0.0, rail_at: self.rail_at };
+        let body = shell::header(ctx, &mut header);
+        self.controls_open = header.controls_open;
+        self.rail_at = header.rail_at;
         self.page = page;
 
+        // Only Home lays the dock out; other pages must not reuse the rect it left behind.
+        self.output_dock = None;
         match self.page {
             Page::Play => pages::play(self, ctx, body),
             Page::Settings => pages::settings(self, ctx, body),
+            Page::GameSettings => pages::game_settings(self, ctx, body),
             Page::Controls => pages::controls(self, ctx, body),
             Page::Mods => pages::mods(self, ctx, body),
             Page::Saves => pages::saves(self, ctx, body),
@@ -834,3 +1021,49 @@ impl App for Launcher {
         ctx.request_repaint_after(Duration::from_millis((1000.0 / fps) as u64));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{log_text, write_launcher_log};
+
+    #[test]
+    fn launcher_log_keeps_the_run_output() {
+        let log = vec![
+            "> victoria.exe run game.exe".to_string(),
+            "frame times over 5.0 s, 98 frames: median 48.1 ms, 95th percentile 70.0, 99th 96.2, longest 107.4; \
+             2 over 100 ms, 0 over 1 s; host pipelines 0 queued, 0.0 made a second; commit left 7.1 GB"
+                .to_string(),
+        ];
+        let text = log_text(&log, "Finished", "victoria.exe run game.exe");
+        assert_eq!(text, format!("{}\n", log.join("\n")));
+    }
+
+    #[test]
+    fn launcher_log_without_output_names_the_state() {
+        assert_eq!(
+            log_text(&[], "Finished", "victoria.exe run game.exe"),
+            "Victoria Launcher log\nState: Finished\nLast command: victoria.exe run game.exe\n\n"
+        );
+    }
+
+    #[test]
+    fn launcher_log_is_written_into_its_folder() {
+        let dir = std::env::temp_dir().join(format!("victoria-glass-log-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let log = vec![
+            "> victoria.exe run game.exe".to_string(),
+            "frame times over 5.0 s, 98 frames: median 48.1 ms, 95th percentile 70.0, 99th 96.2, longest 107.4; \
+             2 over 100 ms, 0 over 1 s; host pipelines 0 queued, 0.0 made a second; commit left 7.1 GB"
+                .to_string(),
+        ];
+        write_launcher_log(&dir, &log_text(&log, "Finished", ""));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("launcher.log")).unwrap(),
+            format!("{}\n", log.join("\n"))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+
+

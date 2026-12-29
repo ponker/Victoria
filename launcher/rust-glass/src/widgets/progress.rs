@@ -6,24 +6,27 @@ use crate::accessibility::Role;
 use crate::animation::Tuning;
 use crate::color::Color;
 use crate::context::{Response, Sense};
-use crate::geometry::{Rect, Vec2, vec2};
+use crate::geometry::{Rect, Vec2, smoothstep, vec2};
 use crate::material::Corner;
+use crate::paint::Painter;
 use crate::text::{TextStyle, Weight};
 use crate::ui::{Ui, Widget};
 
-/// A bar that fills from left to right: a flat capsule in one color on a
-/// quiet track, as on iOS. Progress bars are not glass.
+/// A bar that fills from left to right: a capsule in one color on a quiet
+/// track, as on iOS. With [`ProgressBar::bubbles`] it becomes a live liquid fill.
+/// Progress bars are not glass.
 pub struct ProgressBar {
     value: f32,
     height: f32,
     tint: Option<Color>,
     track: Option<Color>,
+    bubbles: bool,
 }
 
 impl ProgressBar {
     /// Creates a bar filled to `value`, from 0 to 1.
     pub fn new(value: f32) -> Self {
-        Self { value, height: 6.0, tint: None, track: None }
+        Self { value, height: 6.0, tint: None, track: None, bubbles: false }
     }
     /// Sets the height in points. The default is 6.
     pub fn height(mut self, height: f32) -> Self {
@@ -41,6 +44,12 @@ impl ProgressBar {
         self.track = Some(color);
         self
     }
+    /// Adds a live bubble effect to the filled part of the bar. Use it for
+    /// long jobs that should feel alive.
+    pub fn bubbles(mut self, on: bool) -> Self {
+        self.bubbles = on;
+        self
+    }
 }
 
 impl Widget for ProgressBar {
@@ -53,6 +62,10 @@ impl Widget for ProgressBar {
         let v = ui.ctx.animate(r.id, self.value.clamp(0.0, 1.0), Tuning::new(0.5, 1.0));
         let fill = self.tint.unwrap_or(ui.ctx.theme.accent);
         let track = self.track.unwrap_or(ui.surface.strong_fill_color());
+        let time = ui.ctx.time as f32;
+        if self.bubbles {
+            ui.ctx.request_repaint();
+        }
         let mut p = ui.painter();
         p.fill(r.rect, Corner::Capsule, track);
         if v > 0.0005 {
@@ -62,10 +75,71 @@ impl Widget for ProgressBar {
             let h = self.height.min(fw.max(self.height * 0.5));
             let bar =
                 Rect::from_min_size(vec2(r.rect.min.x, r.rect.center().y - h * 0.5), vec2(fw.max(h), h));
-            p.fill(bar, Corner::Capsule, fill);
+            if self.bubbles {
+                // Liquid fill: lighter at the top, with bubbles drifting along it.
+                p.gradient(bar, Corner::Capsule, fill.lerp(Color::WHITE, 0.30), fill, vec2(0.0, 1.0));
+                draw_bubbles(&mut p, time, bar, h, fill, 1.0);
+                let gloss_w = (bar.width() - h * 0.9).max(0.0);
+                if gloss_w > 2.0 {
+                    let gloss = Rect::from_min_size(
+                        vec2(bar.min.x + h * 0.45, bar.min.y + h * 0.14),
+                        vec2(gloss_w, h * 0.24),
+                    );
+                    p.fill(gloss, Corner::Capsule, Color::white(0.20));
+                }
+            } else {
+                p.fill(bar, Corner::Capsule, fill);
+            }
+        } else if self.bubbles {
+            // Before the first progress report, a quiet drift on the empty track
+            // keeps the bar alive while the job starts.
+            draw_bubbles(&mut p, time, r.rect, self.height, fill, 0.45);
         }
         r
     }
+}
+
+/// Paints small glassy bubbles that flow along `bar`, bobbing as they go and
+/// fading in and out near its round ends. `strength` scales their opacity.
+fn draw_bubbles(p: &mut Painter, time: f32, bar: Rect, h: f32, tint: Color, strength: f32) {
+    let edge = h * 0.5;
+    let span = (bar.width() - edge * 2.0).max(0.0);
+    if span < 4.0 || h < 5.0 {
+        return;
+    }
+    let count = ((span / 18.0).floor() as u32).clamp(3, 14);
+    let center_y = bar.center().y;
+    for i in 0..count {
+        let seed = i + 1;
+        let speed = 0.14 + 0.22 * hash(seed, 11);
+        let phase = (time * speed + hash(seed, 23)).fract();
+        // Fade and grow in, then shrink and pop out, so bubbles never jump at the ends.
+        let alive = smoothstep(0.0, 0.14, phase) * (1.0 - smoothstep(0.86, 1.0, phase));
+        if alive <= 0.01 {
+            continue;
+        }
+        let wobble = (time * (2.2 + 2.6 * hash(seed, 37)) + hash(seed, 41) * TAU).sin();
+        let radius = h * (0.13 + 0.13 * hash(seed, 53)) * (0.65 + 0.35 * alive);
+        let x = bar.min.x + edge + phase * span;
+        let y = center_y + wobble * h * 0.15;
+        let circle = Rect::from_center_size(vec2(x, y), Vec2::splat(radius * 2.0));
+        p.fill(circle, Corner::Radius(radius), tint.lerp(Color::WHITE, 0.78).alpha(0.24 * alive * strength));
+        p.stroke(circle, Corner::Radius(radius), 0.8, Color::white(0.48 * alive * strength));
+        let glint = Rect::from_center_size(
+            vec2(x - radius * 0.32, y - radius * 0.32),
+            Vec2::splat(radius * 0.58),
+        );
+        p.fill(glint, Corner::Radius(radius * 0.32), Color::white(0.70 * alive * strength));
+    }
+}
+
+/// Deterministic 0..1 noise for bubble paths.
+fn hash(a: u32, b: u32) -> f32 {
+    let mut h = a.wrapping_mul(0x27d4_eb2d) ^ b.wrapping_mul(0x1656_67b1) ^ 0x9e37_79b9;
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x85eb_ca6b);
+    h ^= h >> 13;
+    (h & 0xffff) as f32 / 65535.0
 }
 
 /// A ring that fills clockwise, with a short label in the middle.

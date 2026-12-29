@@ -36,6 +36,10 @@ fn plain_line(bytes: &[u8]) -> String {
     String::from_utf8_lossy(&plain).into_owned()
 }
 
+fn is_victoria_var(key: &std::ffi::OsStr) -> bool {
+    key.to_string_lossy().to_ascii_uppercase().starts_with("VICKI_")
+}
+
 fn forward_lines(mut reader: impl BufRead, tx: Sender<String>) {
     let mut line = Vec::new();
     while let Ok(1..) = reader.read_until(b'\n', &mut line) {
@@ -63,6 +67,8 @@ pub struct Job {
     pub exit: Option<i32>,
     child: Child,
     rx: Receiver<String>,
+    /// The stdout and stderr readers; joined once the child and its tree have ended.
+    readers: Vec<thread::JoinHandle<()>>,
     /// PLAY's job object: the game's whole process tree belongs to the launcher and ends with it.
     #[cfg(windows)]
     _tree: Option<tree::Tree>,
@@ -89,6 +95,13 @@ impl Job {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // Like Mandy's old launcher: never let a VICKI_* variable left in the user's
+        // shell override the bench defaults or the launcher's own values.
+        for (key, _) in std::env::vars_os() {
+            if is_victoria_var(&key) {
+                cmd.env_remove(&key);
+            }
+        }
         for (name, value) in envs {
             cmd.env(name, value);
         }
@@ -104,12 +117,13 @@ impl Job {
         #[cfg(windows)]
         let tree = matches!(kind, Kind::Game | Kind::Preload).then(|| tree::Tree::hold(&child)).flatten();
         let (tx, rx) = channel();
+        let mut readers = Vec::new();
         if let Some(out) = child.stdout.take() {
             let tx = tx.clone();
-            thread::spawn(move || forward_lines(BufReader::new(out), tx));
+            readers.push(thread::spawn(move || forward_lines(BufReader::new(out), tx)));
         }
         if let Some(err) = child.stderr.take() {
-            thread::spawn(move || forward_lines(BufReader::new(err), tx));
+            readers.push(thread::spawn(move || forward_lines(BufReader::new(err), tx)));
         }
         Ok(Self {
             label,
@@ -119,6 +133,7 @@ impl Job {
             exit: None,
             child,
             rx,
+            readers,
             #[cfg(windows)]
             _tree: tree,
         })
@@ -127,6 +142,13 @@ impl Job {
     /// The lines that arrived since the last call, in order.
     pub fn drain(&self) -> Vec<String> {
         self.rx.try_iter().collect()
+    }
+
+    /// Waits for the output readers to finish, once the child and everything it started have ended.
+    pub fn join_output(&mut self) {
+        for reader in self.readers.drain(..) {
+            let _ = reader.join();
+        }
     }
 
     /// Checks whether the child ended; returns the exit code the first time it did.
@@ -173,7 +195,7 @@ impl Job {
 }
 
 /// A Windows job object that kills what is in it when its last handle closes: the launcher's, when it exits or
-/// crashes. Whatever the child starts (PowerShell's `leonida.exe`, the game) is in it too.
+/// crashes. Whatever the child starts (PowerShell's `victoria.exe`, the game) is in it too.
 #[cfg(windows)]
 mod tree {
     use std::os::windows::io::AsRawHandle;
@@ -258,5 +280,15 @@ mod output_tests {
         let (tx, rx) = channel();
         forward_lines(&b"bad \xff\r\nnext line"[..], tx);
         assert_eq!(rx.into_iter().collect::<Vec<_>>(), ["bad �", "next line"]);
+    }
+
+    #[test]
+    fn inherited_victoria_variables_are_cleared() {
+        use std::ffi::OsStr;
+        assert!(is_victoria_var(OsStr::new("VICKI_MENU")));
+        assert!(is_victoria_var(OsStr::new("vicki_cache_dir")));
+        assert!(!is_victoria_var(OsStr::new("MANDY_LAUNCHER")));
+        assert!(!is_victoria_var(OsStr::new("victoria_cache_dir")));
+        assert!(!is_victoria_var(OsStr::new("NO_COLOR")));
     }
 }

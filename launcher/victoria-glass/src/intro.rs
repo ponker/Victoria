@@ -221,7 +221,7 @@ pub fn paint(
     let fallback_style = TextStyle::new(52.0).weight(Weight::Bold);
 
     let small = layout_tracked(ctx, "WELCOME TO", &small_style, 4.2);
-    let title = layout_tracked(ctx, "LEONIDA STATE", &title_style, 5.0);
+    let title = layout_tracked(ctx, "VICTORIA STATE", &title_style, 5.0);
     let build = layout_tracked(ctx, &format!("BUILD {}", env!("CARGO_PKG_VERSION")), &build_style, 2.4);
     let hint = ctx.text.layout("CLICK OR PRESS ANY KEY", &hint_style);
     let fallback = layout_tracked(ctx, "VICTORIA", &fallback_style, 8.0);
@@ -421,7 +421,7 @@ pub fn paint(
         );
     }
 
-    // "WELCOME TO" and the big pink "LEONIDA STATE" line.
+    // "WELCOME TO" and the big pink "VICTORIA STATE" line.
     paint_tracked_centered(
         &mut p,
         &small,

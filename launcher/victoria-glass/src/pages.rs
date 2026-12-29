@@ -1,339 +1,859 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The seven pages, laid out as the reference: the hero column on the left, one tall rail down the
-//! right, and the cards along the bottom.
+//! The eight pages. Home is the reference layout: the hero column on the left, two pills at the top
+//! right, six glass boxes down the right side that spring open under the pointer, and the startup
+//! report pill at the foot of the left column. The other pages lay out inside the frame's body
+//! rectangle: Launcher settings, Game settings, Controls, Mods, Saves, Tools and About.
+
+use std::rc::Rc;
 
 use rust_glass::accessibility::Role;
+use rust_glass::context::Cursor;
 use rust_glass::prelude::*;
+use rust_glass::text::TextLayout;
+use rust_glass::Painter;
 
 use crate::app::{Action, CatalogState, Launcher, Page, Pending};
+use crate::commands;
 use crate::catalog::{self, Support};
 use crate::fx;
 use crate::settings::{self, Settings as LauncherSettings, EXPECTED_EXE};
-use crate::{cards, mods, saves, theme};
+use crate::{cards, mods, saves, shell, theme};
 
 /// The gap between everything on a page.
 const GAP: f32 = 16.0;
-/// The rail's width, as the reference has it.
-const RAIL: f32 = 300.0;
-/// How tall the cards along the bottom are.
-const CARD: f32 = 152.0;
 
-/// A glass block of known height, laid out by hand inside an explicit rect.
-///
-/// `ui.glass_panel` tries to size itself to its content, but it paints the glass from the height it
-/// remembered on the *previous* frame: the box is drawn short on the first frame and the content
-/// spills past its edge. A `Panel` takes the rect up front and draws in the same frame, so the
-/// content can never outgrow the box. Callers come back through `ui.space(GAP)`.
-fn block(ui: &mut Ui, title: &str, note: &str, height: f32, f: impl FnOnce(&mut Ui)) {
-    let at = Rect::from_min_size(ui.next_pos(), vec2(ui.available_width(), height));
-    Panel::new(("block", title), at).padding(18.0).show(ui.ctx, |ui| {
-        ui.styled_text(title, TextStyle::new(11.0).weight(Weight::Semibold), Color::white(0.62));
-        if !note.is_empty() {
-            ui.styled_text(note, TextStyle::new(11.0), Color::white(0.42));
+/// The engine row: Victoria's usual Classic engine, or the experimental native engine. Shown only
+/// when `native\victoria-native.exe` lies in its folder. Returns true when the player picked Native
+/// and the first-time box must be shown first.
+fn engine_row(ui: &mut Ui, engine: &mut String, native_there: bool) -> bool {
+    let native = engine.as_str() == commands::NATIVE;
+    // Also shown when Native is chosen but its program is gone, so the usual engine can be
+    // chosen again instead of every PLAY falling back.
+    if !native_there && !native {
+        return false;
+    }
+    let mut ask_native = false;
+    ui.horizontal(|ui| {
+        ui.styled_text("ENGINE", TextStyle::new(10.0).weight(Weight::Semibold), Color::white(0.52));
+        let usual = if native { Button::new("Usual").small() } else { Button::new("Usual").small().prominent() };
+        if ui.add(usual).clicked() {
+            *engine = commands::USUAL.to_string();
         }
-        ui.space(6.0);
-        f(ui);
-        // The panel clips to its rect, so anything past the reserved height is silently lost rather
-        // than spilling. Keep these heights honest when editing the rows inside a block.
-        debug_assert!(
-            ui.max_rect.height() >= height - 36.0,
-            "block `{title}` reserved {height} but lay out more than that",
-        );
+        let second = if native {
+            Button::new("Native (experimental)").small().prominent()
+        } else {
+            Button::new("Native (experimental)").small()
+        };
+        if ui.add(second).clicked() && !native && native_there {
+            ask_native = true;
+        }
     });
-    ui.space(height);
+    if native_there {
+        ui.caption("Usual: Victoria's Classic engine. Native (experimental): the second engine in native\\victoria-native.exe. It stays off until you turn it on; only PLAY uses it, and its first start makes its own shaders and pipelines ready.");
+    } else {
+        ui.caption("The native engine's program (native\\victoria-native.exe) is not in its folder: PLAY falls back to the usual engine and says why. Pick Usual to stop asking for it.");
+    }
+    ask_native
 }
 
-/// Home: the wordmark, what this start will be, the buttons, and the rail of launch settings.
-pub fn play(app: &mut Launcher, ctx: &mut Context, body: Rect) {
-    let left = body.width() - RAIL - GAP;
-    let (hero, rail) = split(body, left);
+/// The first-time box for the native engine, built from the current settings.
+fn native_pending(settings: &LauncherSettings, repo: &std::path::Path) -> Pending {
+    let missing = commands::native_missing(settings, repo);
+    let copies = settings.data_root().join("7952987A").join("saves-before-native");
+    Pending::native_engine(&missing, &copies)
+}
 
-    // The hero and the rail share the top of the page; the cards run under both.
-    let cards_top = body.bottom() - CARD;
-    let top_h = (cards_top - GAP - body.top()).max(0.0);
-    let rail_rect = Rect::from_min_size(rail.min, vec2(RAIL, top_h));
+// ---------------------------------------------------------------------------------------------
+// Home
+// ---------------------------------------------------------------------------------------------
 
-    // The hero group starts well below the bar, as the old launcher drops it (`ui.add_space(150.0)`). It rides
-    // its own region, so the space genuinely reserves height instead of being skipped by the clip.
-    const DROP: f32 = 196.0;
-    let hero_rect = Rect::from_min_size(vec2(hero.min.x, hero.min.y + DROP), vec2(left, (top_h - DROP).max(0.0)));
+/// How many glass boxes sit down Home's right side: the five of the reference layout plus the
+/// engine swap block at the foot of the stack.
+const BOXES: usize = 6;
+/// Their design geometry: width, the top of the first, height, the gap between them, and the
+/// margin from the window's right edge.
+const BOX_W: f32 = 245.0;
+const BOX_TOP: f32 = 110.0;
+const BOX_H: f32 = 76.0;
+const BOX_GAP: f32 = 12.0;
+const BOX_RIGHT: f32 = 23.0;
+const BOX_RADIUS: f32 = 14.0;
+/// What each box of the stack is called.
+const BOX_TITLES: [&str; BOXES] = [
+    "PROFILE",
+    "UPSCALER & FG",
+    "PIPELINE PRELOAD",
+    "TRAINER & MODS",
+    "DLC ENTITLEMENTS",
+    "ENGINE",
+];
+/// The hero column's left edge, in design points from the window's left edge.
+const HERO_X: f32 = 95.0;
+/// The startup report pill: under the hero, at the foot of the left column. It rests off the left
+/// edge and springs out when the pointer goes to its slot.
+const LOGS_W: f32 = 168.0;
+const LOGS_H: f32 = 29.0;
+const LOGS_TOP: f32 = 550.0;
 
-    region(ctx, "hero", hero_rect, |ui| {
-        // A slow ambient bloom behind the wordmark so the hero feels lit from within.
-        if let Some(glow) = app.glow() {
-            let time = ui.ctx.time as f32;
-            let pulse = fx::pulse(time, 0.75, 0.0);
-            let mut p = ui.painter();
+/// The small mark at the left of a box's bottom chip.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChipMark {
+    Target,
+    Gear,
+    List,
+    Check,
+}
+
+/// The place box `i` occupies on Home: one of the six slots down the right side of the window.
+fn home_slot(screen: Rect, i: usize) -> Rect {
+    let k = shell::scale(screen);
+    Rect::from_min_size(
+        vec2(
+            screen.right() - (BOX_RIGHT + BOX_W) * k,
+            screen.top() + (BOX_TOP + i as f32 * (BOX_H + BOX_GAP)) * k,
+        ),
+        vec2(BOX_W * k, BOX_H * k),
+    )
+}
+
+/// The place the startup report pill occupies: under the hero, at the foot of the left column.
+fn logs_slot(screen: Rect) -> Rect {
+    let k = shell::scale(screen);
+    Rect::from_min_size(
+        vec2(screen.left() + HERO_X * k, screen.top() + LOGS_TOP * k),
+        vec2(LOGS_W * k, LOGS_H * k),
+    )
+}
+
+/// The engine box's swap control: the outer capsule and its two halves, Classic (left) and Native
+/// (right), at the box's top right.
+fn engine_swap(rect: Rect, k: f32) -> (Rect, [Rect; 2]) {
+    let outer = Rect::from_min_size(
+        vec2(rect.right() - (13.0 + 94.0) * k, rect.min.y + 11.0 * k),
+        vec2(94.0 * k, 20.0 * k),
+    );
+    let inner = outer.shrink(2.0 * k);
+    let split_x = inner.min.x + inner.width() * 0.52;
+    (
+        outer,
+        [
+            Rect { min: inner.min, max: vec2(split_x, inner.max.y) },
+            Rect { min: vec2(split_x, inner.min.y), max: inner.max },
+        ],
+    )
+}
+
+/// Home: the live beach behind the hero column on the left and a stack of glass boxes on the right.
+///
+/// Each box waits off the right edge in its own slot. When the pointer goes to the place a box
+/// sits, that box alone springs open; when the pointer leaves, its spring settles it back. The
+/// startup report pill at the foot of the left column works the same way, from the left edge. The
+/// hero buttons and the two top pills light up under the pointer.
+pub fn play(app: &mut Launcher, ctx: &mut Context, _body: Rect) {
+    let screen = ctx.screen;
+    let pointer = ctx.input.pointer;
+    // Which slot the pointer is in, if any. Each block has its own spring, so they move one at a time.
+    let hot = pointer.and_then(|p| (0..BOXES).find(|&i| home_slot(screen, i).contains(p)));
+    let mut open = [0.0f32; BOXES];
+    for i in 0..BOXES {
+        open[i] = ctx.animate(
+            Id::new(("home-box", i)),
+            if hot == Some(i) { 1.0 } else { 0.0 },
+            Tuning::new(0.42, 0.56),
+        );
+    }
+    let hot_logs = pointer.is_some_and(|p| logs_slot(screen).contains(p));
+    let logs_open = ctx.animate(Id::new("home-logs-open"), if hot_logs { 1.0 } else { 0.0 }, Tuning::new(0.42, 0.56));
+    let glow = app.glow();
+    region(ctx, "home", screen, |ui| {
+        let k = shell::scale(screen);
+        let time = ui.ctx.time as f32;
+        home_hero(app, ui, screen, k, glow, time);
+        home_pills(app, ui, screen, k, glow);
+        home_boxes(app, ui, screen, k, glow, pointer, hot, open);
+        home_logs(app, ui, screen, k, glow, logs_open, hot_logs);
+    });
+}
+
+/// The box line nobody changes: what the hidden preload job uses, as the reference states it.
+const PRELOAD_LINE: &str = "8 Workers · 32 GB RAM Allocation";
+
+/// The left column: the wordmark, the runtime line, the key hints, PLAY and SAFE MODE, and the
+/// launcher's state underneath.
+fn home_hero(app: &mut Launcher, ui: &mut Ui, screen: Rect, k: f32, glow: Option<ImageId>, time: f32) {
+    let hero_x = screen.left() + HERO_X * k;
+    let cy = screen.center().y;
+    let pulse = fx::pulse(time, 0.8, 0.0);
+    let running = app.game_up();
+
+    // The wordmark, 259 design points wide, sits over the subtitle with its middle on the hero's.
+    let mark_w = 259.0 * k;
+    let mark_h = mark_w * 657.0 / 1200.0;
+    let mark_top = cy - 132.5 * k;
+    {
+        let mut p = ui.painter();
+        if let Some(gl) = glow {
             fx::glow(
                 &mut p,
-                glow,
-                vec2(hero_rect.min.x + 220.0, hero_rect.min.y + 178.0),
-                vec2(560.0, 300.0),
-                Color::rgba(1.0, 0.32, 0.62, 0.11 + 0.05 * pulse),
-            );
-            fx::glow(
-                &mut p,
-                glow,
-                vec2(hero_rect.min.x + 330.0, hero_rect.min.y + 262.0),
-                vec2(380.0, 190.0),
-                Color::rgba(1.0, 0.60, 0.44, 0.06 + 0.03 * pulse),
+                gl,
+                vec2(hero_x + mark_w * 0.42, mark_top + mark_h * 0.58),
+                vec2(mark_w * 1.35, mark_h * 2.1),
+                Color::rgba(1.0, 0.32, 0.62, 0.13 + 0.05 * pulse),
             );
         }
         if let Some(wordmark) = app.wordmark() {
-            let height = 160.0;
-            let width = height * 1200.0 / 657.0;
-            ui.image(wordmark, vec2(width, height), 0.0);
-        } else {
-            ui.heading("VICTORIA");
+            p.image(
+                Rect::from_min_size(vec2(hero_x, mark_top), vec2(mark_w, mark_h)),
+                0.0,
+                wordmark,
+                Rect::from_min_size(Vec2::ZERO, vec2(1.0, 1.0)),
+                Color::WHITE,
+            );
         }
-        // The old launcher rules the wordmark off from the text under it. It also keeps the fine print
-        // legible over the bright building tops behind it.
-        ui.space(12.0);
-        ui.separator();
-        ui.space(6.0);
+    }
 
-        // The quiet line of facts, then the eyebrow, stacked under the logo.
-        let seconds = app.activity.seconds();
-        let last = app.activity.last_started().map_or("never".to_string(), |at| {
-            chrono::DateTime::from_timestamp(at as i64, 0)
-                .map(|t| t.with_timezone(&chrono::Local).format("%b %e, %H:%M").to_string())
-                .unwrap_or_default()
-        });
-        let saved = app
-            .saves
-            .as_deref()
-            .and_then(|rows| rows.iter().max_by_key(|c| c.modified))
-            .map_or("none".to_string(), |c| saves::time_text(c.modified));
-        ui.styled_text(
-            &format!(
-                "Last played {last}  -  Launcher playtime {}h {:02}m  -  Saved {saved}",
-                seconds / 3600,
-                (seconds % 3600) / 60,
-            ),
-            TextStyle::new(11.5),
-            Color::white(0.46),
-        );
-        ui.space(6.0);
-        ui.styled_text(
-            &format!(
-                "{} - SINGLE-PLAYER CAMPAIGN",
-                if app.settings.series_s { "LEONIDA STATE - XBOX SERIES S" } else { "LEONIDA STATE - XBOX SERIES X" },
-            ),
-            TextStyle::new(11.0).weight(Weight::Semibold),
-            Color::white(0.66),
-        );
-        ui.space(18.0);
+    let subtitle = ui.layout_text(
+        "Victoria Runtime · GTA VI (Xbox Series)",
+        &TextStyle::new(17.2 * k).weight(Weight::Bold),
+    );
+    let body_style = TextStyle::new(13.6 * k);
+    let hints: Vec<_> = [
+        "Direct layer execution of Grand Theft Auto VI via Victoria.",
+        "Press [F1] Settings, [F3] Performance Stats, [F9] Toggle HUD,",
+        "or [F4] Menyoo Trainer.",
+    ]
+    .iter()
+    .map(|line| ui.layout_text(line, &body_style))
+    .collect();
+    {
+        let mut p = ui.painter();
+        p.text(vec2(hero_x, cy + 7.0 * k), &subtitle, Color::WHITE);
+        for (i, line) in hints.iter().enumerate() {
+            p.text(vec2(hero_x, cy + (47.0 + 18.5 * i as f32) * k), line, Color::white(0.80));
+        }
+    }
 
-        // Three pills: launch, resume the newest save, or open the settings.
-        ui.horizontal(|ui| {
-            // STOP is for the game: the launch's script can end while the title it started runs on. It goes up as
-            // soon as this launcher has a launch of its own, so a cold pipeline cache is a STOP with "Preparing
-            // pipelines" under it rather than a LAUNCH STORY that looks like it did nothing.
-            if app.game_up() {
-                if ui.add(Button::new("STOP").icon(Icon::Pause).tinted(Color::RED)).clicked() {
-                    app.pending = Some(Pending::stop());
-                    app.asking = true;
-                }
-            } else if ui.add(Button::new("LAUNCH STORY").icon(Icon::Play).prominent()).clicked() {
-                app.start_play(false);
-            }
-            let has_save = app.saves.as_deref().is_some_and(|rows| !rows.is_empty());
-            if ui.add_enabled(has_save, |ui| ui.add(Button::new("RESUME LAST SAVE"))).clicked() {
-                app.page = Page::Saves;
-            }
-            if ui.add(Button::new("OPTIONS").icon(Icon::Gear)).clicked() {
-                app.page = Page::Settings;
-            }
-        });
+    // PLAY (or STOP while the game is up) and SAFE MODE, side by side under the hints.
+    let play_rect = Rect::from_min_size(vec2(hero_x, cy + 127.5 * k), vec2(100.0 * k, 42.0 * k));
+    let safe_rect = Rect::from_min_size(vec2(hero_x + 119.0 * k, cy + 127.5 * k), vec2(126.0 * k, 42.0 * k));
+    let play_label = ui.layout_text(
+        if running { "STOP" } else { "PLAY" },
+        &TextStyle::new(14.2 * k).weight(Weight::Bold),
+    );
+    let safe_label = ui.layout_text("SAFE MODE", &TextStyle::new(13.2 * k).weight(Weight::Bold));
 
-        ui.space(12.0);
-        // What the launcher is doing, in one line: the state of the job, or what it is waiting for.
-        let has_exe = settings::game_exe_present(&app.settings.game_dir);
-        let running = app.game_up();
-        let (line, tone) = if !has_exe {
-            (
-                format!("Choose the game folder: {EXPECTED_EXE} is not there"),
-                theme::WARN,
-            )
-        } else if running {
-            (app.state.clone(), theme::PINK)
+    let play_resp = ui.interact(ui.make_id("home-play"), play_rect, Sense::Click);
+    let play_hover = ui.ctx.animate_bool(ui.make_id("home-play-hover"), play_resp.hovered, Tuning::SNAP);
+    let play_held = ui.ctx.animate_bool(ui.make_id("home-play-held"), play_resp.held, Tuning::PRESS);
+    if play_resp.hovered {
+        ui.ctx.cursor = Cursor::Pointer;
+    }
+    let play_rect = Rect::from_center_size(play_rect.center(), play_rect.size() * (1.0 - 0.035 * play_held));
+    {
+        let corner = Corner::Capsule;
+        let r = play_rect;
+        let mut p = ui.painter();
+        if let Some(gl) = glow {
+            if running {
+                fx::glow(&mut p, gl, r.center(), vec2(r.width() * 1.7, r.height() * 2.6), Color::rgba(1.0, 0.30, 0.34, 0.34 + 0.18 * play_hover));
+            } else {
+                // The rim's light: cool on the left, pink on the right, as the reference has it.
+                fx::glow(&mut p, gl, vec2(r.min.x + r.width() * 0.26, r.center().y), vec2(r.width() * 1.45, r.height() * 2.6), Color::rgba(0.42, 0.86, 1.0, 0.30 + 0.20 * play_hover));
+                fx::glow(&mut p, gl, vec2(r.min.x + r.width() * 0.74, r.center().y), vec2(r.width() * 1.45, r.height() * 2.6), Color::rgba(1.0, 0.36, 0.74, 0.36 + 0.22 * play_hover));
+            }
+        }
+        if running {
+            p.fill(r, corner, Color::rgba(0.32, 0.07, 0.10, 0.86));
+            p.stroke(r.shrink(0.6), corner, 1.4, Color::rgba(1.0, 0.52, 0.54, 0.90));
         } else {
-            ("Ready to play".to_string(), Color::from_hsv(145.0, 0.55, 0.95))
+            p.fill(r, corner, Color::rgb(0.90, 0.94, 1.0));
+            p.gradient(
+                r,
+                corner,
+                Color::rgba(0.84, 0.93, 1.0, 0.98),
+                Color::rgba(1.0, 0.87, 0.96, 0.98),
+                vec2(1.0, 0.20),
+            );
+            if play_hover > 0.01 {
+                p.fill(r, corner, Color::white(0.14 * play_hover));
+            }
+            p.stroke(r.shrink(0.65), corner, 1.5, Color::rgba(0.84, 0.72, 1.0, 0.92));
+        }
+        let (label, icon, ink) = if running {
+            (&play_label, Icon::Pause, Color::WHITE)
+        } else {
+            (&play_label, Icon::Play, Color::rgb(0.07, 0.06, 0.17))
         };
-        let time = ui.ctx.time as f32;
-        status_pill(ui, &line, tone, app.glow(), time);
-        if let Some(note) = app.note() {
-            ui.caption(note);
-        }
-    });
+        let icon_sz = 15.0 * k;
+        let gap = 7.0 * k;
+        let start = r.center().x - (icon_sz + gap + label.size.x) * 0.5;
+        p.icon(vec2(start + icon_sz * 0.5, r.center().y), icon_sz, icon, ink);
+        p.text(vec2(start + icon_sz + gap, r.center().y - label.size.y * 0.5 - 0.6 * k), label, ink);
+    }
 
-    // The right rail is one rounded glass box, the same panel as the cards along the bottom, holding the
-    // story progression, the save slots and, at its foot, the output window.
-    Panel::new("rail panel", rail_rect).padding(18.0).show(ctx, |ui| {
-        // Story progression. The save format keeps no readable chapter or completion count, so the
-        // steps list what this launcher can actually see: the profile, and which containers exist.
-        // Wiring in real chapter names is a data question, not a layout one.
-        if app.saves.is_none() {
-            app.saves = Some(saves::scan(&saves::saves_root(&app.settings.data_root())));
+    let safe_resp = ui.interact(ui.make_id("home-safe"), safe_rect, Sense::Click);
+    let safe_hover = ui.ctx.animate_bool(ui.make_id("home-safe-hover"), safe_resp.hovered, Tuning::SNAP);
+    if safe_resp.hovered {
+        ui.ctx.cursor = Cursor::Pointer;
+    }
+    {
+        let corner = Corner::Capsule;
+        let r = safe_rect;
+        let mut p = ui.painter();
+        if let Some(gl) = glow {
+            fx::glow(&mut p, gl, r.center(), vec2(r.width() * 1.30, r.height() * 1.9), Color::rgba(1.0, 0.84, 0.95, 0.12 + 0.20 * safe_hover));
         }
-        let rows = app.saves.as_deref().unwrap_or(&[]);
-        let has = |prefix: &str| rows.iter().any(|c| c.folder.starts_with(prefix));
+        p.fill(r, corner, Color::rgba(0.080, 0.075, 0.110, 0.64 + 0.08 * safe_hover));
+        p.stroke(r.shrink(0.5), corner, 1.0, Color::white(0.30 + 0.32 * safe_hover));
+        let icon_sz = 15.5 * k;
+        let gap = 6.5 * k;
+        let start = r.center().x - (icon_sz + gap + safe_label.size.x) * 0.5;
+        glyph_shield(&mut p, vec2(start + icon_sz * 0.5, r.center().y), icon_sz, Color::white(0.94));
+        p.text(
+            vec2(start + icon_sz + gap, r.center().y - safe_label.size.y * 0.5 - 0.5 * k),
+            &safe_label,
+            Color::white(0.95),
+        );
+    }
 
-        let small = TextStyle::new(11.0).weight(Weight::Semibold);
-        ui.styled_text("STORY PROGRESSION", small.clone(), Color::white(0.66));
-        ui.space(6.0);
-
-        let steps = [
-            ("Profile created", has("Player~")),
-            ("Progress saved", has("SARC0001~") || has("SARC0015~")),
-            ("Settings profile saved", has("SettingsProfileSettings~")),
-        ];
-        for (i, (label, done)) in steps.iter().enumerate() {
-            let row = ui.allocate(vec2(ui.available_width(), 18.0));
-            ui.in_rect(("step", i), row, |ui| {
-                // The dot; the line below it ties this step to the next, as the reference does.
-                // Labels are placed at a fixed offset so they share one baseline column.
-                let dot = ui.allocate(vec2(18.0, 18.0));
-                let fill = if *done { Color::white(0.92) } else { Color::white(0.18) };
-                ui.painter().fill(Rect::from_center_size(dot.center(), vec2(8.0, 8.0)), 4.0, fill);
-                if i + 1 < steps.len() {
-                    let line = Rect::from_min_size(vec2(dot.center().x - 0.5, dot.center().y + 5.0), vec2(1.0, 18.0));
-                    ui.painter().fill(line, 0.0, Color::white(0.14));
-                }
-                let colour = if *done { Color::white(0.86) } else { Color::white(0.42) };
-                let text = Rect::from_min_size(
-                    vec2(row.min.x + 29.0, row.center().y - 9.0),
-                    vec2((row.width() - 29.0).max(0.0), 18.0),
-                );
-                ui.in_rect(("label", i), text, |ui| {
-                    ui.styled_text(label, TextStyle::new(12.0), colour);
-                });
-            });
+    if play_resp.clicked {
+        if running {
+            app.pending = Some(Pending::stop());
+            app.asking = true;
+        } else {
+            app.start_play(false);
         }
+    }
+    if safe_resp.clicked {
+        app.start_play(true);
+    }
 
-        ui.space(10.0);
-        ui.separator();
-        ui.space(6.0);
-        ui.styled_text("SAVE SLOTS", small.clone(), Color::white(0.66));
-        ui.space(2.0);
-        if rows.is_empty() {
-            ui.caption("No saves found");
+    // One line under the buttons: what the launcher is doing, and any short note it has for you.
+    let has_exe = settings::game_exe_present(&app.settings.game_dir);
+    let (line, tone) = if !has_exe {
+        (format!("Choose the game folder in Launcher settings: {EXPECTED_EXE} is not there"), theme::WARN)
+    } else if running {
+        (app.state.clone(), theme::PINK)
+    } else {
+        ("Ready to play".to_string(), Color::from_hsv(145.0, 0.55, 0.95))
+    };
+    let note = app.note().map(str::to_string);
+    let line_layout = ui.layout_text(&line, &TextStyle::new(11.6 * k));
+    let note_layout = note.as_ref().map(|text| ui.layout_text(text, &TextStyle::new(11.2 * k)));
+    {
+        let mut p = ui.painter();
+        let y = cy + 181.0 * k;
+        let dot = vec2(hero_x + 4.0 * k, y + line_layout.size.y * 0.5);
+        let pulse2 = 0.5 + 0.5 * (time * 2.0).sin();
+        if let Some(gl) = glow {
+            fx::glow(&mut p, gl, dot, Vec2::splat(20.0 * k), tone.alpha(0.32 + 0.16 * pulse2));
         }
-        for container in rows.iter().take(2) {
-            ui.caption(&container.display);
-            ui.caption(&saves::size_text(container.size));
+        p.fill(Rect::from_center_size(dot, Vec2::splat(6.5 * k)), Corner::Radius(3.25 * k), tone.alpha(0.85 + 0.15 * pulse2));
+        p.text(vec2(hero_x + 14.0 * k, y), &line_layout, Color::white(0.84));
+        if let Some(layout) = &note_layout {
+            let nx = hero_x + 14.0 * k + line_layout.size.x + 16.0 * k;
+            p.text(vec2(nx, y + 1.0 * k), layout, Color::white(0.62));
         }
-        ui.space(4.0);
-        if ui.add(Button::new("Open saves").small()).clicked() {
-            app.page = Page::Saves;
-        }
+    }
+}
 
-        // The output window: what the scripts and the runtime have said, newest kept in view. It takes
-        // whatever height the panel has left, so the box reaches the same bottom as the cards.
-        ui.space(12.0);
-        ui.separator();
-        ui.space(6.0);
-        ui.styled_text("OUTPUT", small, Color::white(0.66));
-        ui.space(4.0);
-        let room = ui.available_height().max(48.0);
-        ScrollArea::new().id("rail-output").height(room).fade(10.0, 10.0).stick_bottom().show(ui, |ui| {
-            if app.log.is_empty() {
-                ui.caption("Nothing yet. Press LAUNCH STORY.");
-            }
-            for line in &app.log {
-                let st = TextStyle::new(10.5).mono();
-                ui.styled_text(line, st, Color::white(0.70));
-            }
-        });
-    });
+/// The two glass pills at the top right: the preload and intro state, and the console profile.
+/// Both open Settings.
+fn home_pills(app: &mut Launcher, ui: &mut Ui, screen: Rect, k: f32, glow: Option<ImageId>) {
+    let preload = if app.settings.precompile { "PRELOAD READY" } else { "PRELOAD OFF" };
+    let intro = if app.settings.skip_intro { "SKIP INTRO" } else { "INTRO PLAYS" };
+    let profile = if app.settings.series_s { "SERIES S" } else { "SERIES X" };
+    let style = TextStyle::new(11.2 * k).weight(Weight::Semibold);
+    let l1 = ui.layout_text(&format!("{preload} · {intro}"), &style);
+    let l2 = ui.layout_text(&format!("VICTORIA · {profile} PROFILE"), &style);
+    let h = 32.0 * k;
+    let y = screen.top() + 19.0 * k;
+    let w2 = 12.0 * k + 16.0 * k + 7.0 * k + l2.size.x + 14.0 * k;
+    let w1 = 12.0 * k + 16.0 * k + 7.0 * k + l1.size.x + 14.0 * k;
+    let r2 = Rect::from_min_size(vec2(screen.right() - 24.0 * k - w2, y), vec2(w2, h));
+    let r1 = Rect::from_min_size(vec2(r2.min.x - 11.0 * k - w1, y), vec2(w1, h));
+    // The window controls slide in over the profile pill's corner; the pill fades out from under
+    // them while they are there, and takes no clicks until they have gone.
+    let profile_shown = 1.0 - app.controls_open.clamp(0.0, 1.0);
+    let mut go_settings = false;
+    for (i, (rect, layout)) in [(r1, &l1), (r2, &l2)].into_iter().enumerate() {
+        let vis = if i == 1 { profile_shown } else { 1.0 };
+        let live = vis >= 0.5;
+        let resp = ui.interact(ui.make_id(("home-pill", i)), rect, if live { Sense::Click } else { Sense::Hover });
+        if !live {
+            continue;
+        }
+        let hov = ui.ctx.animate_bool(ui.make_id(("home-pill-hover", i)), resp.hovered, Tuning::SNAP);
+        if resp.hovered {
+            ui.ctx.cursor = Cursor::Pointer;
+        }
+        let corner = Corner::Capsule;
+        let mut p = ui.painter();
+        p.opacity = vis;
+        if let Some(gl) = glow {
+            fx::glow(&mut p, gl, rect.center(), vec2(rect.width() * 1.15, rect.height() * 2.4), Color::rgba(1.0, 0.44, 0.74, 0.08 + 0.20 * hov));
+        }
+        p.fill(rect, corner, Color::rgba(0.105, 0.100, 0.135, 0.44 + 0.12 * hov));
+        p.gradient(rect, corner, Color::white(0.07 + 0.08 * hov), Color::rgba(1.0, 1.0, 1.0, 0.0), vec2(0.0, 1.0));
+        p.stroke(rect.shrink(0.5), corner, 1.0, Color::white(0.24 + 0.32 * hov));
+        let ic = vec2(rect.min.x + 20.0 * k, rect.center().y);
+        let green = Color::rgb(0.36, 0.78, 0.50);
+        if i == 0 {
+            // A green disc with a tick when the preload is ready; a dim ring when it is off.
+            let (fill, tick) = if app.settings.precompile {
+                (green, Color::WHITE)
+            } else {
+                (Color::rgba(0.45, 0.46, 0.52, 0.85), Color::white(0.75))
+            };
+            p.fill(Rect::from_center_size(ic, Vec2::splat(15.0 * k)), Corner::Radius(7.5 * k), fill);
+            p.icon(ic, 10.5 * k, Icon::Check, tick);
+        } else {
+            p.icon(ic, 16.0 * k, Icon::Gear, green);
+        }
+        p.text(vec2(ic.x + 8.0 * k + 7.0 * k, rect.center().y - layout.size.y * 0.5), layout, Color::white(0.96));
+        if resp.clicked {
+            go_settings = true;
+        }
+    }
+    if go_settings {
+        app.page = Page::GameSettings;
+    }
+}
 
-    // The three cards along the bottom, sharing the width between them. Each carries an emblem tile
-    // on the left, as the reference's cards do, then a small heading and its one line of substance.
-    let card_w = (body.width() - GAP * 2.0) / 3.0;
-    let small = TextStyle::new(10.5).weight(Weight::Semibold);
-    let cards: [(&str, Icon, String, Page); 3] = [
-        ("RESUME STORY", Icon::Play, resume_text(app), Page::Saves),
-        ("MODS", Icon::Layers, mods_text(app), Page::Mods),
-        ("TOOLS", Icon::Gear, "Diagnostics, OptiScaler and the logs folder.".to_string(), Page::Tools),
+/// The stack of six glass boxes on Home's right side. Each one is hidden off the right edge in
+/// its own slot until the pointer goes there, then springs open and shows its own live state.
+#[allow(clippy::too_many_arguments)]
+fn home_boxes(
+    app: &mut Launcher,
+    ui: &mut Ui,
+    screen: Rect,
+    k: f32,
+    glow: Option<ImageId>,
+    pointer: Option<Vec2>,
+    hot: Option<usize>,
+    open: [f32; BOXES],
+) {
+    let corner = Corner::Radius(BOX_RADIUS * k);
+    let pad = 15.0 * k;
+    let title_style = TextStyle::new(14.2 * k).weight(Weight::Bold);
+    let line_style = TextStyle::new(12.6 * k);
+    let chip_style = TextStyle::new(9.5 * k).weight(Weight::Semibold);
+
+    // Everything the boxes say, taken from the launcher once so the drawing below is read-only.
+    let s = &app.settings;
+    let series_s = s.series_s;
+    // While a preload job runs the bar follows its live percent; at rest it says whether the preload
+    // is switched on, not a made-up number.
+    let (preload_frac, preload_label) = match &app.preload {
+        Some(pre) => (pre.percent as f32 / 100.0, format!("{}%", pre.percent)),
+        None if s.precompile => (1.0, "READY".to_string()),
+        None => (0.0, "OFF".to_string()),
+    };
+    let scripts = script_count(app);
+    let upscaler = upscaler_line(s);
+    let auto_on = s.dlss || s.frame_gen > 0 || s.fsr_frame_gen;
+    let native_on = s.engine == commands::NATIVE;
+
+    // The engine box's swap control: which half the pointer is on, and how far the lit half has
+    // slid towards Native. Stepped every frame, so it never jumps when the box opens.
+    let (_, engine_segs) = engine_swap(home_slot(screen, 5), k);
+    let engine_hovering = [
+        open[5] > 0.55 && pointer.is_some_and(|q| engine_segs[0].contains(q)),
+        open[5] > 0.55 && pointer.is_some_and(|q| engine_segs[1].contains(q)),
     ];
-    let glow = app.glow();
-    let mut x = body.left();
-    // Laid out by hand instead of stacked in the panel: a card has a fixed height, and its content
-    // has to end inside it rather than push past the edge.
-    for (title, icon, text, page) in cards {
-        let rect = Rect::from_min_size(vec2(x, cards_top), vec2(card_w, CARD));
-        let inner = rect.shrink(18.0);
-        Panel::new(("card", title), rect).padding(0.0).show(ctx, |ui| {
-            let hovered = ui.ctx.input.pointer.is_some_and(|p| rect.contains(p));
-            let hover = ui.ctx.animate_bool(ui.make_id("card-hover"), hovered, Tuning::SNAP);
-            let accent = ui.ctx.theme.accent;
-            let time = ui.ctx.time as f32;
-            let pulse = fx::pulse(time, 1.7, 0.0);
-            if let Some(g) = glow {
-                let mut p = ui.painter();
+    let engine_hov = [
+        ui.ctx.animate_bool(Id::new(("home-engine-hover", 0usize)), engine_hovering[0], Tuning::SNAP),
+        ui.ctx.animate_bool(Id::new(("home-engine-hover", 1usize)), engine_hovering[1], Tuning::SNAP),
+    ];
+    let engine_t = ui.ctx.animate_bool(Id::new("home-engine-swap"), native_on, Tuning::SMOOTH);
+    let engine_style = TextStyle::new(8.4 * k).weight(Weight::Semibold);
+    let mut engine_pick: Option<bool> = None;
+
+    for i in 0..BOXES {
+        let o = open[i];
+        let alpha = o.clamp(0.0, 1.0);
+        let rest = home_slot(screen, i);
+        // Hidden: the box rests just past the right edge. Open: fully in its slot.
+        let slide = (1.0 - o) * (rest.width() + 34.0 * k);
+        let rect = Rect::from_min_size(vec2(rest.min.x + slide, rest.min.y), rest.size());
+
+        // While a box rests, a small handle at the window's right edge marks where it lives.
+        let sliver = (1.0 - alpha) * if hot == Some(i) { 0.0 } else { 1.0 };
+        if sliver > 0.01 {
+            let c = vec2(screen.right() - 6.0 * k, rest.center().y);
+            let mut p = ui.painter();
+            p.fill(Rect::from_center_size(c, vec2(3.4 * k, 26.0 * k)), Corner::Capsule, Color::white(0.30 * sliver));
+        }
+        if alpha <= 0.01 {
+            continue;
+        }
+
+        let hovered = pointer.is_some_and(|q| rect.contains(q));
+        let hover = ui.ctx.animate_bool(Id::new(("home-box-hover", i)), hovered, Tuning::SNAP);
+        let opens = matches!(i, 0 | 1 | 3);
+        // The box's own hit area comes first so the toggle and the bar below it win where they sit.
+        let resp = ui.interact(
+            Id::new(("home-box-hit", i)),
+            rect,
+            if opens { Sense::Click } else { Sense::Hover },
+        );
+        if resp.hovered {
+            ui.ctx.cursor = Cursor::Pointer;
+        }
+
+        let mut g = Glass::new(rect, corner, ui.ctx.theme.regular);
+        let _ = ui.ctx.prepare_glass(Id::new(("home-box-glass", i)), &mut g, false);
+        {
+            let mut p = ui.painter();
+            p.opacity = alpha;
+            if let Some(gl) = glow {
                 fx::glow(
                     &mut p,
-                    g,
-                    vec2(inner.min.x + 20.0, inner.min.y + 20.0),
-                    vec2(84.0 + 20.0 * hover, 84.0 + 20.0 * hover),
-                    accent.alpha(0.07 + 0.05 * pulse + 0.22 * hover),
+                    gl,
+                    rect.center(),
+                    vec2(rect.width() * 1.30, rect.height() * 1.75),
+                    Color::rgba(1.0, 0.42, 0.72, 0.06 + 0.14 * hover),
                 );
             }
-            let tile = Rect::from_min_size(inner.min, vec2(40.0, 40.0));
-            ui.in_rect("tile", tile, |ui| {
-                let base = Color::white(0.10).lerp(Color::rgba(1.0, 0.32, 0.62, 0.26), hover);
-                ui.painter().fill(tile, 12.0, base);
-                if hover > 0.01 {
-                    ui.painter().stroke(tile, 12.0, 1.0, accent.alpha(0.42 * hover));
+            p.shadow(rect, corner, 12.0 * k, Color::black(0.22));
+            p.glass(&g);
+            p.fill(rect, corner, Color::rgba(0.10, 0.095, 0.125, 0.24 + 0.05 * hover));
+            p.gradient(rect, corner, Color::white(0.10 + 0.05 * hover), Color::rgba(1.0, 1.0, 1.0, 0.0), vec2(0.0, 1.0));
+            p.stroke(rect.shrink(0.5), corner, 1.0, Color::white(0.26 + 0.28 * hover));
+        }
+
+        let title = ui.layout_text(BOX_TITLES[i], &title_style);
+        let (line_text, chip_text, mark) = match i {
+            0 => {
+                let line = if series_s {
+                    "Xbox Series S / Series X Switcher"
+                } else {
+                    "Xbox Series X / Series S Switcher"
+                };
+                let chip = format!("ACTIVE: {} TARGET", if series_s { "SERIES S" } else { "SERIES X" });
+                (line.to_string(), chip, ChipMark::Target)
+            }
+            1 => (
+                upscaler.clone(),
+                if auto_on { "AUTO-UPSCALING ENABLED".to_string() } else { "AUTO-UPSCALING OFF".to_string() },
+                ChipMark::Gear,
+            ),
+            2 => (PRELOAD_LINE.to_string(), String::new(), ChipMark::Target),
+            3 => (
+                "Victoria Menyoo - [F4] - bin/mods loaded".to_string(),
+                format!("{scripts} {} ACTIVE", if scripts == 1 { "SCRIPT" } else { "SCRIPTS" }),
+                ChipMark::List,
+            ),
+            4 => (
+                "Ultimate + Vintage Vice City Pack".to_string(),
+                "VERIFIED & MOUNTED".to_string(),
+                ChipMark::Check,
+            ),
+            _ => {
+                let line = if native_on {
+                    "Native engine · Experimental build"
+                } else {
+                    "Classic engine · Victoria Runtime"
+                };
+                let chip = format!("ACTIVE: {} ENGINE", if native_on { "NATIVE" } else { "CLASSIC" });
+                (line.to_string(), chip, ChipMark::Target)
+            }
+        };
+        let line = ui.layout_text(&line_text, &line_style);
+        // Long lines (a fuller upscaler setting, for one) shrink to stay inside the box's padding.
+        let line_scale = ((rect.width() - pad * 2.0) / line.size.x.max(1.0)).min(1.0);
+        let chip = ui.layout_text(&chip_text, &chip_style);
+        let pre_label = ui.layout_text(&preload_label, &TextStyle::new(10.8 * k).weight(Weight::Semibold));
+        // The engine box's swap control and its two labels.
+        let swap = if i == 5 {
+            let (outer, segs) = engine_swap(rect, k);
+            Some((outer, segs, ui.layout_text("CLASSIC", &engine_style), ui.layout_text("NATIVE", &engine_style)))
+        } else {
+            None
+        };
+        let x = rect.min.x + pad;
+        {
+            let mut p = ui.painter();
+            p.opacity = alpha;
+            p.text(vec2(x, rect.min.y + 8.5 * k), &title, Color::white(0.97));
+            let line_at = vec2(x, rect.min.y + 26.5 * k);
+            p.text_scaled(line_at, &line, Color::white(0.90), line_scale, line_at);
+            if i == 2 {
+                // The preload bar: its fill follows the job live; its label sits on the right.
+                let bar = Rect::from_min_size(
+                    vec2(x, rect.min.y + 51.0 * k),
+                    vec2((rect.width() - (15.0 + 50.0) * k).max(24.0), 6.5 * k),
+                );
+                let cap = Corner::Capsule;
+                p.fill(bar, cap, Color::rgba(0.06, 0.055, 0.08, 0.50));
+                p.stroke(bar.shrink(0.4), cap, 0.8, Color::white(0.16));
+                let frac = preload_frac.clamp(0.0, 1.0);
+                if frac > 0.0 {
+                    let w = (bar.width() * frac).max(bar.height());
+                    p.gradient(
+                        Rect::from_min_size(bar.min, vec2(w, bar.height())),
+                        cap,
+                        Color::rgb(1.0, 0.96, 0.98),
+                        Color::rgb(1.0, 0.80, 0.90),
+                        vec2(1.0, 0.0),
+                    );
                 }
-                ui.painter().icon(tile.center(), 19.0, icon, Color::white(0.82 + 0.14 * hover));
-            });
+                p.text(
+                    vec2(rect.right() - 13.0 * k - pre_label.size.x, bar.center().y - pre_label.size.y * 0.5),
+                    &pre_label,
+                    Color::white(0.92),
+                );
+            } else {
+                let chip_w = 10.0 * k + 11.0 * k + 4.0 * k + chip.size.x + 9.0 * k;
+                let chip_rect = Rect::from_min_size(vec2(x, rect.min.y + 48.5 * k), vec2(chip_w, 17.5 * k));
+                draw_chip(&mut p, chip_rect, k, mark, &chip);
+            }
+            if let Some((outer, segs, classic, native)) = &swap {
+                // The engine swap: a two-part capsule whose lit half slides to the engine in use.
+                let cap = Corner::Capsule;
+                p.fill(*outer, cap, Color::rgba(0.06, 0.055, 0.08, 0.55));
+                p.stroke(outer.shrink(0.4), cap, 0.8, Color::white(0.18));
+                let hl = Rect {
+                    min: vec2(
+                        segs[0].min.x + (segs[1].min.x - segs[0].min.x) * engine_t,
+                        segs[0].min.y,
+                    ),
+                    max: vec2(
+                        segs[0].max.x + (segs[1].max.x - segs[0].max.x) * engine_t,
+                        segs[0].max.y,
+                    ),
+                };
+                let sel_hov = if native_on { engine_hov[1] } else { engine_hov[0] };
+                p.fill(hl, cap, Color::white(0.24 + 0.05 * sel_hov));
+                p.stroke(hl.shrink(0.3), cap, 0.8, Color::white(0.20 + 0.20 * sel_hov));
+                for (j, (seg, layout)) in [(&segs[0], classic), (&segs[1], native)].into_iter().enumerate() {
+                    let selected = (j == 1) == native_on;
+                    let a = if selected { 0.98 } else { 0.58 + 0.24 * engine_hov[j] };
+                    p.text_centered(*seg, layout, Color::white(a), 1.0);
+                }
+            }
+        }
 
-            // The title sits level with the tile's middle, the line of substance under it.
-            let head = Rect::from_min_size(vec2(inner.min.x + 52.0, tile.center().y - 8.0), vec2(inner.width() - 52.0, 16.0));
-            ui.in_rect("head", head, |ui| {
-                ui.styled_text(title, small.clone(), Color::white(0.62));
-            });
-            let body = Rect::from_min_size(vec2(inner.min.x, tile.max.y + 12.0), vec2(inner.width(), 20.0));
-            ui.in_rect("body", body, |ui| {
-                ui.styled_text(&text, TextStyle::new(12.5), Color::white(0.90));
-            });
-
-            let action = Rect::from_min_size(
-                vec2(inner.min.x, inner.max.y - 26.0),
-                vec2(96.0, 26.0),
+        // The profile box carries the Series X/S toggle at its top right.
+        let mut toggle_clicked = false;
+        if i == 0 {
+            let track = Rect::from_min_size(
+                vec2(rect.right() - (13.0 + 30.0) * k, rect.min.y + 18.0 * k),
+                vec2(30.0 * k, 17.0 * k),
             );
-            ui.in_rect("open", action, |ui| {
-                if ui.add(Button::new("Open").small()).clicked() {
-                    app.page = page;
+            let r = ui.interact(Id::new("home-series-toggle"), track.expand(7.0 * k), Sense::Click);
+            let th = ui.ctx.animate_bool(Id::new("home-series-toggle-hover"), r.hovered, Tuning::SNAP);
+            let on = ui.ctx.animate_bool(Id::new("home-series-toggle-on"), series_s, Tuning::SMOOTH);
+            if r.hovered {
+                ui.ctx.cursor = Cursor::Pointer;
+            }
+            {
+                let mut p = ui.painter();
+                p.opacity = alpha;
+                let off = Color::rgba(0.34, 0.34, 0.40, 0.62);
+                let lit = Color::rgb(1.0, 0.46, 0.74);
+                p.fill(track, Corner::Capsule, fx::mix(off, lit, on).lerp(Color::WHITE, 0.12 * th));
+                p.stroke(track.shrink(0.4), Corner::Capsule, 0.9, Color::white(0.28 + 0.26 * th));
+                let kr = 6.4 * k;
+                let kx = track.min.x + 2.1 * k + kr + (track.width() - 4.2 * k - kr * 2.0) * on;
+                p.fill(
+                    Rect::from_center_size(vec2(kx, track.center().y), Vec2::splat(kr * 2.0)),
+                    Corner::Radius(kr),
+                    Color::white(0.97),
+                );
+            }
+            if r.clicked && o > 0.55 {
+                toggle_clicked = true;
+            }
+        }
+        if toggle_clicked {
+            app.settings.series_s = !app.settings.series_s;
+            app.save();
+        }
+        // The engine box's two halves take clicks ahead of the box's own hover area.
+        if i == 5 {
+            let (_, segs) = engine_swap(rect, k);
+            for (j, native_side) in [(0usize, false), (1usize, true)] {
+                let r = ui.interact(Id::new(("home-engine-seg", j)), segs[j], Sense::Click);
+                if r.hovered {
+                    ui.ctx.cursor = Cursor::Pointer;
                 }
-            });
-        });
-        x += card_w + GAP;
+                if r.clicked && o > 0.55 {
+                    engine_pick = Some(native_side);
+                }
+            }
+        }
+        if opens && resp.clicked && o > 0.55 {
+            app.page = match i {
+                0 | 1 => Page::GameSettings,
+                _ => Page::Mods,
+            };
+        }
+    }
+    if let Some(native) = engine_pick {
+        if native && !native_on {
+            if commands::native_there(&app.settings, &app.repo) {
+                // First switch to Native asks first, as the Game settings page does.
+                app.pending = Some(native_pending(&app.settings, &app.repo));
+                app.asking = true;
+            } else {
+                app.flash("Native engine not installed: native\\victoria-native.exe is not in its folder.");
+            }
+        } else if !native && native_on {
+            app.settings.engine = commands::USUAL.to_string();
+            app.save();
+        }
     }
 }
 
-fn profile_rows(app: &Launcher) -> [(&'static str, String); 6] {
-    let s = &app.settings;
-    [
-        ("Console", if s.series_s { "Series S".into() } else { "Series X".into() }),
-        ("Resolution", if s.resolution.is_empty() { "Native".into() } else { s.resolution.clone() }),
-        ("Upscaling", s.runtime_value_for("upscaler").filter(|v| !v.is_empty()).unwrap_or_else(|| if s.dlss { "DLSS".into() } else { "Off".into() })),
-        ("Frame generation", s.runtime_value_for("frame_generation").filter(|v| !v.is_empty()).unwrap_or_else(|| format!("x{}", s.frame_gen.max(0)))),
-        ("Frame rate", if s.runtime_value_for("frame_rate").is_some() { s.runtime_value_for("frame_rate").unwrap() } else { "Game default".into() }),
-        ("Pipeline preload", if s.precompile { "On".into() } else { "Off".into() }),
-    ]
+/// The bottom line of a box: a small mark and a capitalised fact in a faint capsule.
+fn draw_chip(p: &mut Painter, rect: Rect, k: f32, mark: ChipMark, text: &Rc<TextLayout>) {
+    let cap = Corner::Capsule;
+    p.fill(rect, cap, Color::white(0.11));
+    p.stroke(rect.shrink(0.4), cap, 0.8, Color::white(0.14));
+    let ic = vec2(rect.min.x + 14.5 * k, rect.center().y);
+    let ink = Color::white(0.82);
+    match mark {
+        ChipMark::Target => {
+            let tau = std::f32::consts::TAU;
+            p.arc(ic, 4.6 * k, 1.1 * k, 0.0, tau, ink, ink);
+            p.fill(Rect::from_center_size(ic, Vec2::splat(3.0 * k)), Corner::Radius(1.5 * k), ink);
+        }
+        ChipMark::Gear => p.icon(ic, 10.5 * k, Icon::Gear, ink),
+        ChipMark::List => p.icon(ic, 10.5 * k, Icon::Layers, ink),
+        ChipMark::Check => p.icon(ic, 10.5 * k, Icon::Check, Color::white(0.88)),
+    }
+    p.text(
+        vec2(rect.min.x + 10.0 * k + 11.0 * k + 4.0 * k, rect.center().y - text.size.y * 0.5),
+        text,
+        Color::white(0.84),
+    );
 }
 
-fn resume_text(app: &Launcher) -> String {
-    match app.saves.as_deref().and_then(|rows| rows.first()) {
-        Some(c) => format!("{}  -  {}", c.display, saves::time_text(c.modified)),
-        None => "No local profile found".to_string(),
+/// The startup report pill at the foot of the left column: it rests off the left edge as a small
+/// handle and springs out when the pointer goes to its slot. A click opens the report in the logs
+/// folder.
+#[allow(clippy::too_many_arguments)]
+fn home_logs(
+    app: &mut Launcher,
+    ui: &mut Ui,
+    screen: Rect,
+    k: f32,
+    glow: Option<ImageId>,
+    open: f32,
+    hot: bool,
+) {
+    let rest = logs_slot(screen);
+    let alpha = open.clamp(0.0, 1.0);
+    // While it rests, a small handle at the window's left edge marks where it lives.
+    let sliver = (1.0 - alpha) * if hot { 0.0 } else { 1.0 };
+    if sliver > 0.01 {
+        let c = vec2(screen.left() + 6.0 * k, rest.center().y);
+        let mut p = ui.painter();
+        p.fill(Rect::from_center_size(c, vec2(3.4 * k, 26.0 * k)), Corner::Capsule, Color::white(0.30 * sliver));
+    }
+    if alpha <= 0.01 {
+        return;
+    }
+    // Hidden: just off the left edge. Open: fully in its slot under the hero.
+    let slide = -(1.0 - open) * (rest.width() + rest.min.x - screen.left() + 24.0 * k);
+    let rect = Rect::from_min_size(vec2(rest.min.x + slide, rest.min.y), rest.size());
+    let layout = ui.layout_text("STARTUP REPORT LOGS", &TextStyle::new(11.0 * k).weight(Weight::Semibold));
+    // The fixed slot width leaves 123 design points for the label, between the left padding and
+    // the chevron; a wider label shrinks to fit.
+    let fit = ((rect.width() - (14.0 + 7.0 + 11.0 + 13.0) * k) / layout.size.x.max(1.0)).min(1.0);
+    let resp = ui.interact(ui.make_id("home-logs"), rect, Sense::Click);
+    let hov = ui.ctx.animate_bool(ui.make_id("home-logs-hover"), resp.hovered, Tuning::SNAP);
+    if resp.hovered {
+        ui.ctx.cursor = Cursor::Pointer;
+    }
+    {
+        let cap = Corner::Capsule;
+        let mut p = ui.painter();
+        p.opacity = alpha;
+        if let Some(gl) = glow {
+            fx::glow(&mut p, gl, rect.center(), vec2(rect.width() * 1.25, rect.height() * 2.3), Color::rgba(1.0, 0.44, 0.74, 0.10 + 0.20 * hov));
+        }
+        p.fill(rect, cap, Color::rgba(0.080, 0.075, 0.100, 0.58 + 0.10 * hov));
+        p.stroke(rect.shrink(0.5), cap, 1.0, Color::white(0.30 + 0.32 * hov));
+        let label_at = vec2(rect.min.x + 14.0 * k, rect.center().y - layout.size.y * 0.5 * fit);
+        p.text_scaled(label_at, &layout, Color::white(0.94), fit, label_at);
+        let cx = rect.right() - 13.0 * k - 5.5 * k + 2.5 * k * hov;
+        p.icon(vec2(cx, rect.center().y), 11.0 * k, Icon::ChevronRight, Color::white(0.90));
+    }
+    if resp.clicked && open > 0.55 {
+        app.open_logs();
     }
 }
 
-fn mods_text(app: &Launcher) -> String {
+/// The status line's shield: an outline with a small keyhole mark inside it.
+fn glyph_shield(p: &mut Painter, c: Vec2, size: f32, color: Color) {
+    let u = |x: f32, y: f32| vec2(c.x + (x / 24.0 - 0.5) * size, c.y + (y / 24.0 - 0.5) * size);
+    let w = (1.9 / 24.0 * size).max(1.0);
+    let pts = [
+        (12.0, 3.0),
+        (19.2, 5.9),
+        (19.0, 11.4),
+        (17.6, 14.9),
+        (15.0, 18.0),
+        (12.0, 20.6),
+        (9.0, 18.0),
+        (6.4, 14.9),
+        (5.0, 11.4),
+        (4.8, 5.9),
+    ];
+    for i in 0..pts.len() {
+        let a = pts[i];
+        let b = pts[(i + 1) % pts.len()];
+        p.line(u(a.0, a.1), u(b.0, b.1), w, color);
+    }
+    p.line(u(12.0, 7.6), u(12.0, 12.4), w, color);
+    p.fill(
+        Rect::from_center_size(u(12.0, 15.4), Vec2::splat(size * 2.6 / 24.0)),
+        Corner::Radius(size * 1.3 / 24.0),
+        color,
+    );
+}
+
+/// The upscaler and frame generation line, from the launcher's settings.
+fn upscaler_line(s: &LauncherSettings) -> String {
+    let up = if s.dlss {
+        match s.dlss_mode.as_str() {
+            "quality" => "DLSS Quality",
+            "balanced" => "DLSS Balanced",
+            "performance" => "DLSS Performance",
+            "ultra" => "DLSS Ultra Perf",
+            _ => "DLSS",
+        }
+    } else {
+        "No DLSS"
+    };
+    let fg = if s.no_frame_gen {
+        "No FG".to_string()
+    } else if s.fsr_frame_gen {
+        "FSR FG".to_string()
+    } else {
+        match s.frame_gen {
+            0 => "No FG".to_string(),
+            n => format!("MFG {n}x"),
+        }
+    };
+    format!("OptiScaler v0.9.5 · {up} / {fg}")
+}
+
+/// How many mod scripts are active: native mods, VISE plugins and scripts, and Lua mods. The
+/// folders are read at most once every two seconds, so the live backdrop never waits on a scan.
+fn script_count(app: &Launcher) -> usize {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static CACHE: Mutex<Option<(Instant, usize)>> = Mutex::new(None);
+    if let Ok(guard) = CACHE.lock()
+        && let Some((at, n)) = *guard
+        && at.elapsed() < Duration::from_secs(2)
+    {
+        return n;
+    }
     let dir = settings::mods_dir_of(&app.settings, &app.repo);
     let (rows, _) = mods::list(&dir);
     let custom = if app.settings.mods_dir.trim().is_empty() { None } else { Some(dir.as_path()) };
@@ -341,17 +861,16 @@ fn mods_text(app: &Launcher) -> String {
     let native_on = native.mods.iter().filter(|m| m.enabled && !m.shadowed).count();
     let vise_on = mods::scan_vise(&app.repo)
         .filter(|v| v.enabled())
-        .map(|v| {
-            v.plugins.iter().filter(|i| i.enabled).count()
-                + v.scripts.iter().filter(|i| i.enabled).count()
-        })
+        .map(|v| v.plugins.iter().filter(|i| i.enabled).count() + v.scripts.iter().filter(|i| i.enabled).count())
         .unwrap_or(0);
-    if vise_on > 0 {
-        format!("{native_on} native, {vise_on} VISE, {} Lua mods", rows.len())
-    } else {
-        format!("{native_on} native, {} Lua mods", rows.len())
+    let n = native_on + vise_on + rows.len();
+    if let Ok(mut guard) = CACHE.lock() {
+        *guard = Some((Instant::now(), n));
     }
+    n
 }
+
+
 
 /// A small status line with a gently pulsing dot, used for the launcher's current state.
 fn status_inline(ui: &mut Ui, text: &str, tone: Color, glow: Option<ImageId>, strong: bool) {
@@ -448,23 +967,13 @@ fn summary_chip(ui: &mut Ui, text: &str, glow: Option<ImageId>, tone: Color, tim
 
 fn settings_summary_chips(ui: &mut Ui, s: &LauncherSettings, glow: Option<ImageId>, time: f32) {
     let console = if s.series_s { "SERIES S" } else { "SERIES X" };
-    let upscaler = s
-        .runtime_value_for("upscaler")
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| if s.dlss { "DLSS".into() } else { "AUTO".into() });
-    let frame_gen = s
-        .runtime_value_for("frame_generation")
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| format!("X{}", s.frame_gen.max(0)));
-    let reflex = s
-        .runtime_value_for("reflex")
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "AUTO".into());
+    let preload = if s.precompile { "ON" } else { "OFF" };
+    let intro = if s.skip_intro { "SKIPPED" } else { "PLAYS" };
     ui.horizontal_with_gap(8.0, |ui| {
         summary_chip(ui, console, glow, Color::from_hsv(330.0, 0.55, 0.98), time);
-        summary_chip(ui, &format!("UPSCALER {upscaler}"), glow, Color::rgb(0.62, 0.78, 1.0), time);
-        summary_chip(ui, &format!("FRAME GEN {frame_gen}"), glow, Color::rgb(1.0, 0.72, 0.52), time);
-        summary_chip(ui, &format!("REFLEX {reflex}"), glow, Color::from_hsv(145.0, 0.55, 0.95), time);
+        summary_chip(ui, &format!("PIPELINES {preload}"), glow, Color::rgb(0.62, 0.78, 1.0), time);
+        summary_chip(ui, &format!("INTRO {intro}"), glow, Color::rgb(1.0, 0.72, 0.52), time);
+        summary_chip(ui, "TRAINER MENYOO F4", glow, Color::from_hsv(145.0, 0.55, 0.95), time);
     });
 }
 
@@ -921,81 +1430,106 @@ fn glass_preview(ui: &mut Ui, glow: Option<ImageId>, g: &settings::GlassSettings
 }
 
 /// Settings: every preference the launcher keeps, grouped into cards with a sticky save bar.
+/// The sticky summary hero shared by Launcher settings and Game settings: the title and copy on
+/// the left above the current-settings chips, the Save button and the live note on the right.
+/// Returns true when Save was pressed.
+#[allow(clippy::too_many_arguments)]
+fn settings_hero(
+    ui: &mut Ui,
+    material: Material,
+    title: &str,
+    copy: &str,
+    s: &LauncherSettings,
+    note: Option<&str>,
+    glow: Option<ImageId>,
+    time: f32,
+) -> bool {
+    let mut save = false;
+    ui.glass_panel(material, |ui| {
+        let pulse = fx::pulse(time, 0.9, 0.0);
+        {
+            let hero = ui.used();
+            let mut p = ui.painter();
+            if let Some(g) = glow {
+                fx::glow(
+                    &mut p,
+                    g,
+                    vec2(hero.right() - 80.0, hero.min.y + 58.0),
+                    vec2(420.0, 170.0),
+                    Color::rgba(1.0, 0.32, 0.64, 0.10 + 0.045 * pulse),
+                );
+                fx::glow(
+                    &mut p,
+                    g,
+                    vec2(hero.min.x + 120.0, hero.min.y + 92.0),
+                    vec2(330.0, 130.0),
+                    Color::rgba(0.60, 0.40, 1.0, 0.065),
+                );
+            }
+        }
+        // The hero row is laid out by hand inside fixed rects: the left block holds the title,
+        // copy and summary chips, the right block holds the sticky Save button and live status.
+        let hero_w = ui.available_width();
+        let row = ui.allocate(vec2(hero_w, 108.0));
+        let left_w = ((hero_w - 24.0) * 0.64).max(300.0);
+        let right_w = (hero_w - 24.0 - left_w).max(190.0);
+        let left_rect = Rect::from_min_size(row.min, vec2(left_w, 108.0));
+        let right_rect = Rect::from_min_size(vec2(row.min.x + left_w + 24.0, row.min.y), vec2(right_w, 108.0));
+        ui.in_rect("settings-hero-left", left_rect, |ui| {
+            ui.heading(title);
+            ui.secondary(copy);
+            ui.space(4.0);
+            if left_w > 520.0 {
+                settings_summary_chips(ui, s, glow, time);
+            } else {
+                let text = format!(
+                    "{}  ·  Pipelines {}  ·  Intro {}  ·  Menyoo F4",
+                    if s.series_s { "Series S" } else { "Series X" },
+                    if s.precompile { "On" } else { "Off" },
+                    if s.skip_intro { "Skipped" } else { "Plays" },
+                );
+                ui.styled_text(&text, TextStyle::new(10.5).weight(Weight::Semibold), Color::white(0.66));
+            }
+        });
+        ui.in_rect("settings-hero-right", right_rect, |ui| {
+            ui.horizontal_right(|ui| {
+                if ui.add(Button::new("Save settings").icon(Icon::Check).prominent().width(168.0)).clicked() {
+                    save = true;
+                }
+            });
+            ui.space(6.0);
+            ui.horizontal_right(|ui| {
+                let (line, tone) = match note {
+                    Some(n) => (n.to_string(), Color::from_hsv(145.0, 0.50, 0.95)),
+                    None => ("Changes preview live".to_string(), Color::rgba(1.0, 0.62, 0.78, 0.92)),
+                };
+                status_pill(ui, &line, tone, glow, time);
+            });
+        });
+    });
+    save
+}
+
 pub fn settings(app: &mut Launcher, ctx: &mut Context, body: Rect) {
     let material = ctx.theme.thick;
     let glow = app.glow();
     let note = app.note().map(str::to_string);
     let bottom_note = note.clone();
+    let default_data = settings::victoria_data_root();
+    let default_cache = commands::cache_dir(&app.settings, &app.repo);
     region(ctx, "settings", body, |ui| {
         let time = ui.ctx.time as f32;
-        let mut save_hero = false;
 
-        // Sticky summary hero: always visible no matter how far down the runtime options you are.
-        ui.glass_panel(material, |ui| {
-            let pulse = fx::pulse(time, 0.9, 0.0);
-            {
-                let hero = ui.used();
-                let mut p = ui.painter();
-                if let Some(g) = glow {
-                    fx::glow(
-                        &mut p,
-                        g,
-                        vec2(hero.right() - 80.0, hero.min.y + 58.0),
-                        vec2(420.0, 170.0),
-                        Color::rgba(1.0, 0.32, 0.64, 0.10 + 0.045 * pulse),
-                    );
-                    fx::glow(
-                        &mut p,
-                        g,
-                        vec2(hero.min.x + 120.0, hero.min.y + 92.0),
-                        vec2(330.0, 130.0),
-                        Color::rgba(0.60, 0.40, 1.0, 0.065),
-                    );
-                }
-            }
-            // The hero row is laid out by hand inside fixed rects: the left block holds the title,
-            // copy and summary chips, the right block holds the sticky Save button and live status.
-            let hero_w = ui.available_width();
-            let row = ui.allocate(vec2(hero_w, 108.0));
-            let left_w = ((hero_w - 24.0) * 0.64).max(300.0);
-            let right_w = (hero_w - 24.0 - left_w).max(190.0);
-            let left_rect = Rect::from_min_size(row.min, vec2(left_w, 108.0));
-            let right_rect = Rect::from_min_size(vec2(row.min.x + left_w + 24.0, row.min.y), vec2(right_w, 108.0));
-            ui.in_rect("settings-hero-left", left_rect, |ui| {
-                ui.heading("Settings");
-                ui.secondary("Tune the launcher, your profile and the runtime's in-game options. F10 changes the same options while playing.");
-                ui.space(4.0);
-                if left_w > 520.0 {
-                    settings_summary_chips(ui, &app.settings, glow, time);
-                } else {
-                    let s = &app.settings;
-                    let text = format!(
-                        "{}  ·  {}  ·  FG {}  ·  Reflex {}",
-                        if s.series_s { "Series S" } else { "Series X" },
-                        s.runtime_value_for("upscaler").unwrap_or_else(|| if s.dlss { "DLSS".into() } else { "Auto".into() }),
-                        s.runtime_value_for("frame_generation").unwrap_or_else(|| format!("x{}", s.frame_gen.max(0))),
-                        s.runtime_value_for("reflex").unwrap_or_else(|| "Auto".into()),
-                    );
-                    ui.styled_text(&text, TextStyle::new(10.5).weight(Weight::Semibold), Color::white(0.66));
-                }
-            });
-            ui.in_rect("settings-hero-right", right_rect, |ui| {
-                ui.horizontal_right(|ui| {
-                    if ui.add(Button::new("Save settings").icon(Icon::Check).prominent().width(168.0)).clicked() {
-                        save_hero = true;
-                    }
-                });
-                ui.space(6.0);
-                ui.horizontal_right(|ui| {
-                    let (line, tone) = match &note {
-                        Some(n) => (n.clone(), Color::from_hsv(145.0, 0.50, 0.95)),
-                        None => ("Changes preview live".to_string(), Color::rgba(1.0, 0.62, 0.78, 0.92)),
-                    };
-                    status_pill(ui, &line, tone, glow, time);
-                });
-            });
-        });
-        if save_hero {
+        if settings_hero(
+            ui,
+            material,
+            "Launcher settings",
+            "Tune the launcher: the game folder, folders and the glass look. Game options live under Game settings.",
+            &app.settings,
+            note.as_deref(),
+            glow,
+            time,
+        ) {
             app.save();
         }
 
@@ -1010,142 +1544,66 @@ pub fn settings(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                         section_header(
                             ui,
                             Icon::Folder,
-                            "GAME & CONSOLE",
-                            "Where the game lives and which console profile it loads.",
+                            "GAME FOLDER",
+                            "Where the game lives. PLAY starts the game from this folder.",
                             Color::rgb(1.0, 0.38, 0.68),
                             glow,
                             None,
                         );
-                        let width = ui.available_width();
-                        let gap = 28.0;
-                        if width >= 660.0 {
-                            let col_w = (width - gap) * 0.5;
-                            let game_dir = &mut s.game_dir;
-                            let series_s = &mut s.series_s;
-                            let row = ui.allocate(vec2(width, 178.0));
-                            let left_rect = Rect::from_min_size(row.min, vec2(col_w, 178.0));
-                            let right_rect = Rect::from_min_size(vec2(row.min.x + col_w + gap, row.min.y), vec2(col_w, 178.0));
-                            ui.in_rect("game-console-left", left_rect, |ui| game_folder_block(ui, game_dir, glow));
-                            ui.in_rect("game-console-right", right_rect, |ui| console_profile_block(ui, series_s, glow));
-                        } else {
-                            game_folder_block(ui, &mut s.game_dir, glow);
-                            ui.space(14.0);
-                            console_profile_block(ui, &mut s.series_s, glow);
-                        }
+                        let field_w = ui.available_width().min(660.0);
+                        let row = ui.allocate(vec2(field_w, 118.0));
+                        let rect = Rect::from_min_size(row.min, vec2(field_w, 118.0));
+                        ui.in_rect("game-folder", rect, |ui| game_folder_block(ui, &mut s.game_dir, glow));
                     });
 
                     ui.space(GAP);
                     ui.glass_panel(material, |ui| {
                         section_header(
                             ui,
-                            Icon::Flash,
-                            "STARTUP & PIPELINES",
-                            "How Victoria prepares the runtime before the story starts.",
-                            Color::rgb(1.0, 0.68, 0.48),
+                            Icon::Folder,
+                            "FOLDERS & ADVANCED",
+                            "Override Victoria's folders and pass VICKI_* variables. Blank folders use the defaults below.",
+                            Color::rgb(0.64, 0.76, 1.0),
                             glow,
                             None,
                         );
-                        let width = ui.available_width();
-                        let gap = 28.0;
-                        if width >= 620.0 {
-                            let col_w = (width - gap) * 0.5;
-                            let row = ui.allocate(vec2(width, 162.0));
-                            let left_rect = Rect::from_min_size(row.min, vec2(col_w, 162.0));
-                            let right_rect = Rect::from_min_size(vec2(row.min.x + col_w + gap, row.min.y), vec2(col_w, 162.0));
-                            let precompile = &mut s.precompile;
-                            let workers = &mut s.use_eight_pipeline_workers;
-                            let skip_intro = &mut s.skip_intro;
-                            ui.in_rect("startup-left", left_rect, |ui| {
-                                ui.checkbox(precompile, "Warm pipelines before play");
-                                ui.caption("Compiles graphics pipelines up front so the opening minutes do not hitch.");
-                                ui.space(8.0);
-                                ui.checkbox(workers, "Use 8 pipeline workers (32 GB RAM)");
-                                ui.caption("Splits pipeline compilation across more threads. Needs 32 GB of memory.");
-                            });
-                            ui.in_rect("startup-right", right_rect, |ui| {
-                                ui.checkbox(skip_intro, "Skip the intro video");
-                                ui.caption("Starts straight into the story and skips the game's opening sequence.");
-                                ui.space(12.0);
-                                status_pill(
-                                    ui,
-                                    if *precompile { "PIPELINES PREWARMED" } else { "COLD PIPELINE START" },
-                                    if *precompile { Color::from_hsv(145.0, 0.50, 0.95) } else { Color::white(0.55) },
-                                    glow,
-                                    time,
-                                );
-                                ui.space(6.0);
-                                status_pill(
-                                    ui,
-                                    if *skip_intro { "INTRO VIDEO SKIPPED" } else { "INTRO VIDEO PLAYS" },
-                                    Color::rgb(0.64, 0.76, 1.0),
-                                    glow,
-                                    time,
-                                );
-                            });
-                        } else {
-                            ui.checkbox(&mut s.precompile, "Warm pipelines before play");
-                            ui.caption("Compiles graphics pipelines up front so the opening minutes do not hitch.");
-                            ui.checkbox(&mut s.use_eight_pipeline_workers, "Use 8 pipeline workers (32 GB RAM)");
-                            ui.caption("Splits pipeline compilation across more threads. Needs 32 GB of memory.");
-                            ui.checkbox(&mut s.skip_intro, "Skip the intro video");
-                            ui.caption("Starts straight into the story and skips the game's opening sequence.");
-                        }
-                    });
-
-                    ui.space(GAP);
-                    ui.glass_panel(material, |ui| {
-                        let reset = section_header(
-                            ui,
-                            Icon::Sliders,
-                            "RUNTIME A/B (TEMPORARY)",
-                            "Temporary A/B switches. Each one sets a runtime environment variable for the next launch only, so in-game settings and F10 stay untouched. Press F9 in game for raw FPS; turn a switch off, save and relaunch to compare.",
-                            Color::rgb(0.64, 0.92, 0.72),
-                            glow,
-                            Some("Turn all on"),
+                        let field_w = ui.available_width().min(660.0);
+                        ui.styled_text("DATA FOLDER", TextStyle::new(10.5).weight(Weight::Semibold), Color::white(0.72));
+                        ui.add(
+                            TextEdit::new(&mut s.data_dir)
+                                .hint("Default: %LOCALAPPDATA%\\Victoria\\data")
+                                .width(field_w),
                         );
-                        if reset {
-                            s.ab_alias_share = true;
-                            s.ab_pack_copies = true;
-                            s.ab_kept_mips = true;
-                            s.ab_driver_cache_trim = true;
-                            s.ab_record_priority = true;
+                        ui.caption(&format!(
+                            "Saves live in <data>\\7952987A\\saves. Default: {}",
+                            default_data.display()
+                        ));
+                        ui.space(8.0);
+                        ui.styled_text("MODS FOLDER", TextStyle::new(10.5).weight(Weight::Semibold), Color::white(0.72));
+                        ui.add(
+                            TextEdit::new(&mut s.mods_dir)
+                                .hint("Default: the mods folder beside victoria.exe")
+                                .width(field_w),
+                        );
+                        ui.caption("Used for Lua mods (folders with mod.json). Native DLL/ASI mods load from the mods folder beside victoria.exe and %LOCALAPPDATA%\\Victoria\\mods.");
+                        ui.space(8.0);
+                        ui.styled_text("ADVANCED VICKI_* VARIABLES", TextStyle::new(10.5).weight(Weight::Semibold), Color::white(0.72));
+                        ui.add(
+                            TextEdit::new(&mut s.advanced)
+                                .hint("VICKI_CACHE_DIR=D:\\Victoria\\cache")
+                                .rows(3)
+                                .width(field_w),
+                        );
+                        ui.caption("One NAME=value per line or separated by ;. Names must start with VICKI_. These are passed last and win over the launcher's own values. Inherited VICKI_* variables from the shell are not passed.");
+                        let wrong = commands::parse_advanced(&s.advanced).1;
+                        if !wrong.is_empty() {
+                            ui.styled_text(
+                                &format!("Ignored entries: {}", wrong.join("; ")),
+                                TextStyle::new(10.5).wrap(ui.available_width()),
+                                theme::WARN,
+                            );
                         }
-                        let width = ui.available_width();
-                        let gap = 28.0;
-                        if width >= 620.0 {
-                            let col_w = (width - gap) * 0.5;
-                            let row = ui.allocate(vec2(width, 206.0));
-                            let left_rect = Rect::from_min_size(row.min, vec2(col_w, 206.0));
-                            let right_rect = Rect::from_min_size(vec2(row.min.x + col_w + gap, row.min.y), vec2(col_w, 206.0));
-                            ui.in_rect("runtime-ab-left", left_rect, |ui| {
-                                ui.checkbox(&mut s.ab_alias_share, "Alias share (saves VRAM)");
-                                ui.caption("LARP_ALIAS_SHARE=1. Shares one image copy between views.");
-                                ui.space(8.0);
-                                ui.checkbox(&mut s.ab_pack_copies, "Drop pack copies (saves RAM)");
-                                ui.caption("LARP_PACK_COPIES=1. Keeps one copy of packed shaders.");
-                                ui.space(8.0);
-                                ui.checkbox(&mut s.ab_kept_mips, "Mip cache 256 MB (saves VRAM)");
-                                ui.caption("LARP_KEPT_MIPS_MB=256. Lower than the default cache.");
-                            });
-                            ui.in_rect("runtime-ab-right", right_rect, |ui| {
-                                ui.checkbox(&mut s.ab_driver_cache_trim, "Trim driver cache (saves RAM)");
-                                ui.caption("LARP_DRIVER_CACHE_TRIM=1. Trims mapped NVIDIA DXCache pages out of RAM.");
-                                ui.space(8.0);
-                                ui.checkbox(&mut s.ab_record_priority, "Recording thread priority A/B (CPU)");
-                                ui.caption("LARP_OPT_RECORD_PRIORITY=ab. Raises recording thread priority on alternating log lines.");
-                            });
-                        } else {
-                            ui.checkbox(&mut s.ab_alias_share, "Alias share (saves VRAM)");
-                            ui.caption("LARP_ALIAS_SHARE=1. Shares one image copy between views.");
-                            ui.checkbox(&mut s.ab_pack_copies, "Drop pack copies (saves RAM)");
-                            ui.caption("LARP_PACK_COPIES=1. Keeps one copy of packed shaders.");
-                            ui.checkbox(&mut s.ab_kept_mips, "Mip cache 256 MB (saves VRAM)");
-                            ui.caption("LARP_KEPT_MIPS_MB=256. Lower than the default cache.");
-                            ui.checkbox(&mut s.ab_driver_cache_trim, "Trim driver cache (saves RAM)");
-                            ui.caption("LARP_DRIVER_CACHE_TRIM=1. Trims mapped NVIDIA DXCache pages out of RAM.");
-                            ui.checkbox(&mut s.ab_record_priority, "Recording thread priority A/B (CPU)");
-                            ui.caption("LARP_OPT_RECORD_PRIORITY=ab. Raises recording thread priority on alternating log lines.");
-                        }
+                        ui.caption(&format!("Cache folder: {}. Set VICKI_CACHE_DIR above to move it.", default_cache.display()));
                     });
 
                     ui.space(GAP);
@@ -1203,8 +1661,141 @@ pub fn settings(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                         s.glass = glass;
                     });
 
+                }
+                ui.space(GAP);
+                let mut open_about = false;
+                ui.horizontal(|ui| {
+                    if ui.add(Button::new("Save settings").icon(Icon::Check).prominent().width(174.0)).clicked() {
+                        save_bottom = true;
+                    }
+                    if ui.add(Button::new("About Victoria").icon(Icon::Info)).clicked() {
+                        open_about = true;
+                    }
+                    if let Some(n) = &bottom_note {
+                        ui.caption(n);
+                    } else {
+                        ui.caption("Changes preview live. Save writes the launcher settings.");
+                    }
+                });
+                if open_about {
+                    app.page = Page::About;
+                }
+                if save_bottom {
+                    app.save();
+                }
+            });
+    });
+}
+
+/// Game settings: the options that change how the game starts and what it shows. The console
+/// profile, the engine and the startup options (pipeline prewarm and intro skip) live here; the
+/// launcher's own folders and glass live on Launcher settings.
+pub fn game_settings(app: &mut Launcher, ctx: &mut Context, body: Rect) {
+    let material = ctx.theme.thick;
+    let glow = app.glow();
+    let note = app.note().map(str::to_string);
+    let bottom_note = note.clone();
+    region(ctx, "game-settings", body, |ui| {
+        let time = ui.ctx.time as f32;
+
+        if settings_hero(
+            ui,
+            material,
+            "Game settings",
+            "Choose how Victoria starts the game and which console profile it loads. The game's own menus stay in the game: F1 settings and F4 Menyoo DX12.",
+            &app.settings,
+            note.as_deref(),
+            glow,
+            time,
+        ) {
+            app.save();
+        }
+
+        ui.space(GAP);
+        ScrollArea::new()
+            .id("game-settings-scroll")
+            .show(ui, |ui| {
+                let mut save_bottom = false;
+                let native_there = commands::native_there(&app.settings, &app.repo);
+                let native_chosen = app.settings.engine == commands::NATIVE;
+                let mut ask_native = false;
+                {
+                    let s = &mut app.settings;
+                    ui.glass_panel(material, |ui| {
+                        section_header(
+                            ui,
+                            Icon::Window,
+                            "CONSOLE PROFILE & ENGINE",
+                            "Which console Victoria mimics and which engine runs the game.",
+                            Color::rgb(1.0, 0.38, 0.68),
+                            glow,
+                            None,
+                        );
+                        let width = ui.available_width().min(660.0);
+                        let row = ui.allocate(vec2(width, 124.0));
+                        let rect = Rect::from_min_size(row.min, vec2(width, 124.0));
+                        ui.in_rect("console-profile", rect, |ui| console_profile_block(ui, &mut s.series_s, glow));
+                        if native_there || native_chosen {
+                            ui.space(10.0);
+                            ask_native |= engine_row(ui, &mut s.engine, native_there);
+                        }
+                    });
+
                     ui.space(GAP);
-                    runtime_settings_panel(ui, material, &mut app.settings, glow);
+                    ui.glass_panel(material, |ui| {
+                        section_header(
+                            ui,
+                            Icon::Flash,
+                            "STARTUP & PIPELINES",
+                            "How the launcher prepares Victoria before the story starts. Menyoo DX12 is the F4 menu.",
+                            Color::rgb(1.0, 0.68, 0.48),
+                            glow,
+                            None,
+                        );
+                        let width = ui.available_width();
+                        let gap = 28.0;
+                        if width >= 620.0 {
+                            let col_w = (width - gap) * 0.5;
+                            let row = ui.allocate(vec2(width, 162.0));
+                            let left_rect = Rect::from_min_size(row.min, vec2(col_w, 162.0));
+                            let right_rect = Rect::from_min_size(vec2(row.min.x + col_w + gap, row.min.y), vec2(col_w, 162.0));
+                            let precompile = &mut s.precompile;
+                            let skip_intro = &mut s.skip_intro;
+                            ui.in_rect("startup-left", left_rect, |ui| {
+                                ui.checkbox(precompile, "Warm pipelines before play");
+                                ui.caption("Runs Victoria's first-start (shaders and pipelines) in a hidden job with progress before the story starts. When off, Victoria runs its first-start at launch in the console window.");
+                                ui.space(8.0);
+                                ui.caption("F4 opens the Victoria Menyoo DX12 menu. The built-in F4 trainer is off by default.");
+                            });
+                            ui.in_rect("startup-right", right_rect, |ui| {
+                                ui.checkbox(skip_intro, "Skip the intro video");
+                                ui.caption("Starts straight into the story and skips the game's opening sequence.");
+                                ui.space(12.0);
+                                status_pill(
+                                    ui,
+                                    if *precompile { "PIPELINES PREWARMED" } else { "FIRST-START AT LAUNCH" },
+                                    if *precompile { Color::from_hsv(145.0, 0.50, 0.95) } else { Color::white(0.55) },
+                                    glow,
+                                    time,
+                                );
+                                ui.space(6.0);
+                                status_pill(
+                                    ui,
+                                    if *skip_intro { "INTRO VIDEO SKIPPED" } else { "INTRO VIDEO PLAYS" },
+                                    Color::rgb(0.64, 0.76, 1.0),
+                                    glow,
+                                    time,
+                                );
+                            });
+                        } else {
+                            ui.checkbox(&mut s.precompile, "Warm pipelines before play");
+                            ui.caption("Runs Victoria's first-start (shaders and pipelines) in a hidden job with progress before the story starts. When off, Victoria runs its first-start at launch in the console window.");
+                            ui.checkbox(&mut s.skip_intro, "Skip the intro video");
+                            ui.caption("Starts straight into the story and skips the game's opening sequence.");
+                            ui.caption("F4 opens the Victoria Menyoo DX12 menu. The built-in F4 trainer is off by default.");
+                        }
+                    });
+
                 }
                 ui.space(GAP);
                 ui.horizontal(|ui| {
@@ -1214,388 +1805,18 @@ pub fn settings(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                     if let Some(n) = &bottom_note {
                         ui.caption(n);
                     } else {
-                        ui.caption("Changes preview live. Save writes the launcher and runtime settings.");
+                        ui.caption("Changes preview live. Save writes the launcher settings.");
                     }
                 });
                 if save_bottom {
                     app.save();
                 }
-            });
-    });
-}
-
-/// The same options the game's F10 menu offers, written to the runtime's settings files when
-/// Save is pressed. Every row defaults to "Default" (the value the game itself has stored).
-fn runtime_settings_panel(
-    ui: &mut Ui,
-    material: Material,
-    s: &mut LauncherSettings,
-    glow: Option<ImageId>,
-) {
-    let time = ui.ctx.time as f32;
-    ui.glass_panel(material, |ui| {
-        let reset = section_header(
-            ui,
-            Icon::Sliders,
-            "IN-GAME SETTINGS (F10)",
-            "The same options as the F10 menu in game. Leave a row on Default to keep the game's saved value; Save writes settings.ini and menu_style.ini for the next launch.",
-            Color::rgb(0.64, 0.72, 1.0),
-            glow,
-            Some("Reset F10 settings"),
-        );
-        if reset {
-            s.runtime = settings::RuntimeSettings::default();
-        }
-        let sections: &[(&str, &[&str])] = &[
-            ("PICTURE", &[
-                "frame_rate", "upscaler", "upscaler_mode", "upscaler_sharpening", "ray_reconstruction",
-                "frame_generation", "frame_generator", "fg_backend", "mfg_unlocker", "reflex", "antilag2",
-                "texture_detail", "draw_scale", "nvapi_cvv", "exposure", "hdr", "hdr_paper_white",
-                "hdr_peak_nits", "hud_placement", "hud_scale", "first_person_on_foot",
-                "first_person_vehicle", "fov_third_on_foot", "fov_third_vehicle", "fov_first_on_foot",
-                "fov_first_vehicle", "vignette", "film_grain", "lens_flares", "weather_fix",
-                "scaling_mode", "taa", "motion_blur", "motion_blur_limit", "motion_blur_scale",
-                "gamma", "sync_interval",
-            ]),
-            ("DISPLAY AND HUD", &[
-                "display_mode", "stretch", "runtime_resolution", "runtime_language", "stream_budget",
-                "card_budget", "perf_overlay", "advisor", "panel_scale", "panel_corner",
-                "panel_opacity", "panel_color", "panel_small_detail",
-            ]),
-            ("CONTROLS", &[
-                "controls", "prompts", "ds_triggers", "ds_trigger_strength", "ds_lightbar",
-                "ds_haptics", "haptics_gain", "sensitivity", "invert_y", "wheel_invert",
-                "vehicle_auto_center",
-            ]),
-            ("QUALITY", &[
-                "graphics_quality_preset", "directional_shadow_quality", "global_illumination_quality",
-                "lighting_quality", "local_shadow_quality", "mirror_quality", "particle_quality",
-                "reflection_quality", "subsurface_scatter_quality", "tessellation", "texture_quality",
-                "volumetrics_quality", "water_quality", "async_compute_enabled", "alpha_transmission",
-                "bvh_quality", "damage_models_enabled", "decal_quality", "decoration_texture_shift",
-                "deepsurface_quality", "directional_screen_space_shadow_quality", "fur_display_quality",
-                "hair_gpu_memory_budget", "hair_simulation_quality", "grass_lod", "object_detail_distance",
-                "texture_distance_all", "texture_distance_high_mat", "texture_distance_medium_mat",
-                "texture_distance_low_mat", "texture_distance_buildings", "texture_distance_objects",
-                "texture_distance_hd_models", "texture_distance_lone_hd", "texture_distance_distant",
-                "texture_distance_far_1", "texture_distance_far_2", "texture_distance_far_3",
-                "texture_distance_far_4", "small_cull_threshold", "texture_upgrades_a_frame",
-                "texture_streaming_quality", "lens_flares_screen_res_div_exponent", "people_texture_limit",
-                "people_props_texture_limit", "pom_quality", "rt_directional_shadows", "rt_local_shadows",
-                "rt_lod_light_shadows", "rt_dynamic_shadows", "shadow_alpha_shadow_quality",
-                "shadow_alpha_tinted_shadows", "shadow_grass_shadows", "shadow_long_shadows",
-                "shadow_particle_shadows", "shadow_soft_shadows", "sharpen_intensity",
-                "ssro_sample_count", "transfer_queues_enabled", "tree_quality",
-                "tree_tessellation_enabled", "imposter_quality", "vehicle_lod_bias",
-                "vehicle_texture_limit", "vehicle_hd_count", "volumetrics_lighting_quality",
-                "volumetrics_raymarch_resolution_unclamped", "water_lighting_quality",
-                "water_reflection_res_x", "water_reflection_res_y", "water_reflection_ssr",
-                "water_simulation_quality", "water_surface_wave_sim_quality",
-                "water_tessellation_quality", "weapon_texture_limit", "world_height_shadow_quality",
-                "map_msaa", "vrs_enabled", "timecycle_quality", "texture_level_bias",
-            ]),
-        ];
-        for (title, keys) in sections {
-            let overrides = keys
-                .iter()
-                .filter(|k| s.runtime.value(k).is_some_and(|v| !v.trim().is_empty()))
-                .count();
-            section_strip(ui, title, overrides, glow, time);
-            runtime_grid(ui, keys, s, glow, time);
-            ui.space(8.0);
-        }
-    });
-}
-
-fn section_strip(ui: &mut Ui, title: &str, overrides: usize, glow: Option<ImageId>, time: f32) {
-    let width = ui.available_width();
-    let rect = ui.allocate(vec2(width, 26.0));
-    let title_layout = ui.layout_text(title, &TextStyle::new(10.0).weight(Weight::Semibold));
-    let count_text = if overrides == 0 {
-        "ALL DEFAULT".to_string()
-    } else {
-        format!("{overrides} CUSTOM")
-    };
-    let count_layout = ui.layout_text(&count_text, &TextStyle::new(9.5).weight(Weight::Semibold));
-    let custom = overrides > 0;
-    let tone = if custom { Color::rgb(1.0, 0.68, 0.82) } else { Color::white(0.44) };
-    let pulse = fx::pulse(time, 1.8, 0.0);
-    let mut p = ui.painter();
-    p.fill(rect, Corner::Radius(8.0), Color::white(0.045));
-    p.fill(
-        Rect::from_min_size(rect.min, vec2(3.0, rect.height())),
-        Corner::Radius(1.5),
-        if custom { Color::rgba(1.0, 0.38, 0.68, 0.88) } else { Color::white(0.20) },
-    );
-    if custom {
-        if let Some(g) = glow {
-            fx::glow(
-                &mut p,
-                g,
-                vec2(rect.max.x - 24.0, rect.center().y),
-                Vec2::splat(38.0),
-                Color::rgba(1.0, 0.38, 0.68, 0.18 + 0.06 * pulse),
-            );
-        }
-    }
-    p.text(
-        vec2(rect.min.x + 12.0, rect.center().y - title_layout.size.y * 0.5),
-        &title_layout,
-        Color::white(0.82),
-    );
-    p.text(
-        vec2(rect.max.x - 12.0 - count_layout.size.x, rect.center().y - count_layout.size.y * 0.5),
-        &count_layout,
-        tone,
-    );
-    ui.space(4.0);
-}
-
-fn runtime_grid(
-    ui: &mut Ui,
-    keys: &[&str],
-    s: &mut LauncherSettings,
-    glow: Option<ImageId>,
-    time: f32,
-) {
-    let avail = ui.available_width();
-    let cols: usize = if avail >= 1120.0 {
-        4
-    } else if avail >= 840.0 {
-        3
-    } else if avail >= 560.0 {
-        2
-    } else {
-        1
-    };
-    let gap = 16.0;
-    let col_w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).max(130.0);
-    let keys: Vec<&str> = keys
-        .iter()
-        .copied()
-        .filter(|k| settings::runtime_choices(k).len() > 1)
-        .collect();
-    if keys.is_empty() {
-        return;
-    }
-    let row_h = 82.0;
-    let rows = keys.len().div_ceil(cols);
-    let grid = ui.allocate(vec2(avail, rows as f32 * row_h));
-    for (r, chunk) in keys.chunks(cols).enumerate() {
-        for (c, key) in chunk.iter().enumerate() {
-            let rect = Rect::from_min_size(
-                vec2(grid.min.x + c as f32 * (col_w + gap), grid.min.y + r as f32 * row_h),
-                vec2(col_w, row_h),
-            );
-            let cell_id = Id::new(("rt-cell", *key));
-            ui.interact(cell_id, rect, Sense::Hover);
-            let hovered = ui.ctx.input.pointer.is_some_and(|p| rect.contains(p));
-            let hover = ui.ctx.animate_bool(ui.make_id(cell_id), hovered, Tuning::SNAP);
-            let custom = s.runtime.value(key).is_some_and(|v| !v.trim().is_empty());
-            if let Some(g) = glow {
-                let mut p = ui.painter();
-                fx::glow(
-                    &mut p,
-                    g,
-                    vec2(rect.min.x + 24.0, rect.min.y + 8.0),
-                    vec2(col_w * 0.7, 52.0),
-                    if custom {
-                        Color::rgba(1.0, 0.38, 0.68, 0.08 + 0.05 * fx::pulse(time, 1.6, 0.0))
-                    } else {
-                        Color::rgba(0.65, 0.55, 1.0, 0.03 + 0.05 * hover)
-                    },
-                );
-            }
-            ui.in_rect(("rt", *key), rect, |ui| {
-                ui.space(8.0);
-                let label_layout = ui.layout_text(
-                    runtime_label(key),
-                    &TextStyle::new(10.5).weight(Weight::Semibold).wrap(col_w - 12.0),
-                );
-                let label_rect = ui.allocate(vec2(col_w, 18.0));
-                let mut p = ui.painter();
-                if custom {
-                    p.fill(
-                        Rect::from_center_size(vec2(label_rect.min.x + 4.0, label_rect.center().y), Vec2::splat(5.0)),
-                        Corner::Radius(2.5),
-                        Color::rgba(1.0, 0.42, 0.72, 0.72 + 0.28 * fx::pulse(time, 1.9, 0.0)),
-                    );
+                if ask_native {
+                    app.pending = Some(native_pending(&app.settings, &app.repo));
+                    app.asking = true;
                 }
-                p.text(
-                    vec2(label_rect.min.x + 12.0, label_rect.center().y - label_layout.size.y * 0.5),
-                    &label_layout,
-                    if custom { Color::rgb(1.0, 0.76, 0.88) } else { Color::white(0.80) },
-                );
-                ui.space(8.0);
-                runtime_row(ui, key, s, col_w);
             });
-        }
-    }
-}
-
-fn runtime_row(ui: &mut Ui, key: &str, s: &mut LauncherSettings, width: f32) {
-    let choices = settings::runtime_choices(key);
-    if choices.len() <= 1 {
-        return;
-    }
-    let current = s.runtime.value(key).unwrap_or("").to_string();
-    let custom = !current.is_empty();
-    let mut selected = choices.iter().position(|c| *c == current).unwrap_or(0);
-    let shown: Vec<&str> = choices.iter().map(|c| if c.is_empty() { "Default" } else { c }).collect();
-    if ComboBox::new(&mut selected, &shown).width(width).show(ui) {
-        let value = choices.get(selected).copied().unwrap_or("");
-        if let Some(slot) = s.runtime.value_mut(key) {
-            *slot = value.to_string();
-        }
-    }
-}
-
-fn runtime_label(key: &str) -> &'static str {
-    match key {
-        "frame_rate" => "Frame rate limit",
-        "upscaler" => "Upscaler",
-        "upscaler_mode" => "Upscaler quality",
-        "upscaler_sharpening" => "Upscaler sharpening",
-        "ray_reconstruction" => "Ray reconstruction",
-        "frame_generation" => "Frame generation",
-        "frame_generator" => "Frame generator",
-        "fg_backend" => "Frame generation backend",
-        "mfg_unlocker" => "MFG unlocker",
-        "reflex" => "NVIDIA Reflex",
-        "antilag2" => "AMD Anti-Lag 2",
-        "texture_detail" => "Texture detail",
-        "draw_scale" => "Render scale",
-        "nvapi_cvv" => "NVIDIA CVV",
-        "exposure" => "Exposure",
-        "hdr" => "HDR",
-        "hdr_paper_white" => "HDR paper white",
-        "hdr_peak_nits" => "HDR peak brightness",
-        "hud_placement" => "HUD placement",
-        "hud_scale" => "HUD scale",
-        "first_person_on_foot" => "First person on foot",
-        "first_person_vehicle" => "First person in vehicle",
-        "fov_third_on_foot" => "Third person FOV on foot",
-        "fov_third_vehicle" => "Third person FOV in vehicle",
-        "fov_first_on_foot" => "First person FOV on foot",
-        "fov_first_vehicle" => "First person FOV in vehicle",
-        "vignette" => "Vignette",
-        "film_grain" => "Film grain",
-        "lens_flares" => "Lens flares",
-        "weather_fix" => "Weather fix",
-        "scaling_mode" => "Scaling mode",
-        "taa" => "TAA",
-        "motion_blur" => "Motion blur",
-        "motion_blur_limit" => "Motion blur limit",
-        "motion_blur_scale" => "Motion blur strength",
-        "gamma" => "Gamma",
-        "sync_interval" => "Sync interval",
-        "display_mode" => "Display mode",
-        "stretch" => "Stretch",
-        "runtime_resolution" => "Resolution",
-        "runtime_language" => "Language",
-        "stream_budget" => "Streaming budget (MB)",
-        "card_budget" => "VRAM budget (MB)",
-        "perf_overlay" => "Performance overlay",
-        "advisor" => "Advisor",
-        "panel_scale" => "Panel scale",
-        "panel_corner" => "Panel corner",
-        "panel_opacity" => "Panel opacity",
-        "panel_color" => "Panel colour",
-        "panel_small_detail" => "Panel small detail",
-        "controls" => "Controls",
-        "prompts" => "Button prompts",
-        "ds_triggers" => "DualSense triggers",
-        "ds_trigger_strength" => "Trigger strength",
-        "ds_lightbar" => "Lightbar",
-        "ds_haptics" => "DualSense haptics",
-        "haptics_gain" => "Haptics gain",
-        "sensitivity" => "Look sensitivity",
-        "invert_y" => "Invert Y",
-        "wheel_invert" => "Invert steering",
-        "vehicle_auto_center" => "Vehicle auto centre",
-        "graphics_quality_preset" => "Graphics preset",
-        "directional_shadow_quality" => "Directional shadow quality",
-        "global_illumination_quality" => "Global illumination",
-        "lighting_quality" => "Lighting quality",
-        "local_shadow_quality" => "Local shadow quality",
-        "mirror_quality" => "Mirror quality",
-        "particle_quality" => "Particle quality",
-        "reflection_quality" => "Reflection quality",
-        "subsurface_scatter_quality" => "Subsurface scattering",
-        "tessellation" => "Tessellation",
-        "texture_quality" => "Texture quality",
-        "volumetrics_quality" => "Volumetrics quality",
-        "water_quality" => "Water quality",
-        "async_compute_enabled" => "Async compute",
-        "alpha_transmission" => "Alpha transmission",
-        "bvh_quality" => "BVH quality",
-        "damage_models_enabled" => "Damage models",
-        "decal_quality" => "Decal quality",
-        "decoration_texture_shift" => "Decoration texture shift",
-        "deepsurface_quality" => "Deep surface quality",
-        "directional_screen_space_shadow_quality" => "Directional screen-space shadows",
-        "fur_display_quality" => "Fur display quality",
-        "hair_gpu_memory_budget" => "Hair GPU memory budget",
-        "hair_simulation_quality" => "Hair simulation quality",
-        "grass_lod" => "Grass LOD",
-        "object_detail_distance" => "Object detail distance",
-        "texture_distance_all" => "Texture distance (all)",
-        "texture_distance_high_mat" => "Texture distance (high)",
-        "texture_distance_medium_mat" => "Texture distance (medium)",
-        "texture_distance_low_mat" => "Texture distance (low)",
-        "texture_distance_buildings" => "Texture distance (buildings)",
-        "texture_distance_objects" => "Texture distance (objects)",
-        "texture_distance_hd_models" => "Texture distance (HD models)",
-        "texture_distance_lone_hd" => "Texture distance (lone HD)",
-        "texture_distance_distant" => "Texture distance (distant)",
-        "texture_distance_far_1" => "Texture distance far 1",
-        "texture_distance_far_2" => "Texture distance far 2",
-        "texture_distance_far_3" => "Texture distance far 3",
-        "texture_distance_far_4" => "Texture distance far 4",
-        "small_cull_threshold" => "Small cull threshold",
-        "texture_upgrades_a_frame" => "Texture upgrades per frame",
-        "texture_streaming_quality" => "Texture streaming quality",
-        "lens_flares_screen_res_div_exponent" => "Lens flare resolution",
-        "people_texture_limit" => "People texture limit",
-        "people_props_texture_limit" => "People props texture limit",
-        "pom_quality" => "POM quality",
-        "rt_directional_shadows" => "RT directional shadows",
-        "rt_local_shadows" => "RT local shadows",
-        "rt_lod_light_shadows" => "RT LOD light shadows",
-        "rt_dynamic_shadows" => "RT dynamic shadows",
-        "shadow_alpha_shadow_quality" => "Alpha shadow quality",
-        "shadow_alpha_tinted_shadows" => "Tinted alpha shadows",
-        "shadow_grass_shadows" => "Grass shadows",
-        "shadow_long_shadows" => "Long shadows",
-        "shadow_particle_shadows" => "Particle shadows",
-        "shadow_soft_shadows" => "Soft shadows",
-        "sharpen_intensity" => "Sharpen intensity",
-        "ssro_sample_count" => "SSR sample count",
-        "transfer_queues_enabled" => "Transfer queues",
-        "tree_quality" => "Tree quality",
-        "tree_tessellation_enabled" => "Tree tessellation",
-        "imposter_quality" => "Imposter quality",
-        "vehicle_lod_bias" => "Vehicle LOD bias",
-        "vehicle_texture_limit" => "Vehicle texture limit",
-        "vehicle_hd_count" => "Vehicle HD count",
-        "volumetrics_lighting_quality" => "Volumetrics lighting quality",
-        "volumetrics_raymarch_resolution_unclamped" => "Volumetrics raymarch unclamped",
-        "water_lighting_quality" => "Water lighting quality",
-        "water_reflection_res_x" => "Water reflection X",
-        "water_reflection_res_y" => "Water reflection Y",
-        "water_reflection_ssr" => "Water reflection SSR",
-        "water_simulation_quality" => "Water simulation quality",
-        "water_surface_wave_sim_quality" => "Water wave simulation",
-        "water_tessellation_quality" => "Water tessellation",
-        "weapon_texture_limit" => "Weapon texture limit",
-        "world_height_shadow_quality" => "World height shadow quality",
-        "map_msaa" => "Map MSAA",
-        "vrs_enabled" => "Variable rate shading",
-        "timecycle_quality" => "Timecycle quality",
-        "texture_level_bias" => "Texture level bias",
-        "desired_fps" => "Desired FPS",
-        _ => "Setting",
-    }
+    });
 }
 
 pub fn controls(_app: &mut Launcher, ctx: &mut Context, body: Rect) {
@@ -1607,7 +1828,7 @@ pub fn controls(_app: &mut Launcher, ctx: &mut Context, body: Rect) {
     ui.cursor.y -= scroll.y;
 
     ui.heading("Controls");
-    ui.secondary("Open F10, then Controls in game to edit your bindings. These are the defaults this launcher ships with.");
+    ui.secondary("Victoria's in-game options are in its F1 menu. These are the controller defaults shown for reference.");
     ui.space(GAP);
     // Two columns of blocks: on foot, and behind the wheel. The page had a short list and then
     // empty space, so each binding now says what it does rather than only naming a button.
@@ -1811,8 +2032,7 @@ pub fn mods(app: &mut Launcher, ctx: &mut Context, body: Rect) {
     let custom = if app.settings.mods_dir.trim().is_empty() { None } else { Some(dir.clone()) };
     let native = mods::scan_native(&repo, custom.as_deref());
     let vise = mods::scan_vise(&repo);
-    let vise_dirs = mods::vise_install_dirs(&repo);
-    let vise_ready = matches!(vise_dirs, Ok(Some(_)));
+    let vise_ready = matches!(mods::vise_install_dirs(&repo), Ok(Some(_)));
     let (lua_rows, lua_errors) = mods::list(&dir);
 
     let native_on = native.mods.iter().filter(|m| m.enabled).count();
@@ -1845,8 +2065,8 @@ pub fn mods(app: &mut Launcher, ctx: &mut Context, body: Rect) {
             ui.glass_panel(material, |ui| {
                 ui.heading("Mods");
                 ui.secondary(
-                    "Native DLL and ASI mods, VISE plugins and scripts, and Lua mods. \
-                     Changes take effect the next time you launch.",
+                    "Native DLL and ASI mods (including Menyoo DX12), VISE plugins and scripts, \
+                     and Lua mods. Changes take effect the next time you launch.",
                 );
                 ui.space(6.0);
                 let vise_chip = match &vise {
@@ -1884,7 +2104,7 @@ pub fn mods(app: &mut Launcher, ctx: &mut Context, body: Rect) {
             });
 
             ui.space(12.0);
-            let tabs = ["Overview", "Native", "VISE", "Lua", "Browse"];
+            let tabs = ["Overview", "Native", "VISE", "Lua"];
             let mut tab = app.mods_tab.min(tabs.len() - 1);
             ui.add(
                 Segmented::new(&mut tab, &tabs)
@@ -1987,7 +2207,7 @@ pub fn mods(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                                             app.open_folder(cfg.scripts_dir.clone());
                                         }
                                     });
-                                } else if ui.add(Button::new("Open bin folder").small()).clicked() {
+                                } else if ui.add(Button::new("Open VISE folder").small()).clicked() {
                                     app.open_folder(v.dir.clone());
                                 }
                             }
@@ -2001,7 +2221,10 @@ pub fn mods(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                                     badge(ui, "NOT INSTALLED", off_gray());
                                 });
                                 ui.styled_text(
-                                    &format!("Install VISE in {}. See the VISE tab for details.", repo.join("bin").display()),
+                                    &format!(
+                                        "Install VISE in {}. See the VISE tab for details.",
+                                        mods::vise_dir(&repo).display()
+                                    ),
                                     TextStyle::new(10.5).wrap(ui.available_width()),
                                     Color::white(0.42),
                                 );
@@ -2031,14 +2254,6 @@ pub fn mods(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                             Color::white(0.40),
                         );
                         ui.space(4.0);
-                        ui.horizontal(|ui| {
-                            if ui.add(Button::new("Browse mods").small()).clicked() {
-                                app.mods_tab = 4;
-                            }
-                            if let Some(catalog) = &app.catalog {
-                                ui.caption(&format!("{} catalogued mods", catalog.entries.len()));
-                            }
-                        });
                     });
                     ui.space(GAP);
 
@@ -2053,9 +2268,9 @@ pub fn mods(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                             None,
                         );
                         for line in [
-                            "Native: enabled .dll and .asi files load from the custom mods folder (if set), then mods, bin/mods, and %LOCALAPPDATA%\\larp\\mods. A later duplicate of an enabled name is shadowed.",
-                            "ViceHook: bundled as bin/mods/ViceHook.dll; enabled .asi files beside it load through ViceHook itself.",
-                            "VISE: bundled in bin; plugins (.asi) and scripts (.luau) toggle in place, and VISE attaches through xinput1_4.dll in bin.",
+                            "Native: enabled .dll and .asi files load from the mods folder beside victoria.exe, then %LOCALAPPDATA%\\Victoria\\mods. A later duplicate of an enabled name is shadowed.",
+                            "Menyoo DX12: mods/MenyooDX12.dll with menyooStuff is the Victoria F4 menu; toggle it here, then restart the game.",
+                            "VISE: installed in the install folder beside victoria.exe; plugins (.asi) and scripts (.luau) toggle in place, and VISE attaches through xinput1_4.dll.",
                             "Lua: folders with mod.json are read from the selected mods folder.",
                             "Restart the game after changing mods.",
                         ] {
@@ -2154,7 +2369,7 @@ pub fn mods(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                                 ui,
                                 Icon::Flash,
                                 "VISE",
-                                "Runs from the runner's bin folder. VISE loads plugins (.asi) and scripts (.luau) when attached through xinput1_4.dll.",
+                                "Runs beside victoria.exe in the install folder. VISE loads plugins (.asi) and scripts (.luau) when attached through xinput1_4.dll.",
                                 Color::rgb(0.62, 0.78, 1.0),
                                 glow,
                                 None,
@@ -2214,7 +2429,7 @@ pub fn mods(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                                 );
                             }
                             ui.styled_text(
-                                "VISE-native .asi plugins and .luau scripts live here. ViceHook-API .asi plugins belong in bin/mods beside ViceHook.dll, which hosts them itself.",
+                                "VISE-native .asi plugins and .luau scripts live here: drop .asi files into the plugins folder and .luau scripts into the scripts folder. ViceHook-API .asi plugins belong in mods\\ beside ViceHook.dll, which hosts them itself.",
                                 TextStyle::new(10.2).wrap(ui.available_width()),
                                 Color::white(0.46),
                             );
@@ -2227,11 +2442,11 @@ pub fn mods(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                                     if ui.add(Button::new("Open scripts folder").small()).clicked() {
                                         app.open_folder(cfg.scripts_dir.clone());
                                     }
-                                    if ui.add(Button::new("Open bin folder").small()).clicked() {
+                                    if ui.add(Button::new("Open VISE folder").small()).clicked() {
                                         app.open_folder(v.dir.clone());
                                     }
                                 });
-                            } else if ui.add(Button::new("Open bin folder").small()).clicked() {
+                            } else if ui.add(Button::new("Open VISE folder").small()).clicked() {
                                 app.open_folder(v.dir.clone());
                             }
                         });
@@ -2318,18 +2533,21 @@ pub fn mods(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                                 ui,
                                 Icon::Info,
                                 "VISE IS NOT INSTALLED",
-                                "VISE is not required for native DLL/ASI mods or Lua mods. To run VISE mods, install VISE beside the runner executable.",
+                                "VISE is not required for native DLL/ASI mods or Lua mods. To run VISE mods, install VISE beside victoria.exe.",
                                 Color::rgb(0.62, 0.78, 1.0),
                                 glow,
                                 None,
                             );
                             ui.styled_text(
-                                &format!("Expected location: {}", repo.join("bin").join(mods::VISE_CORE).display()),
+                                &format!(
+                                    "Expected location: {}",
+                                    mods::vise_dir(&repo).join(mods::VISE_CORE).display()
+                                ),
                                 TextStyle::new(11.0).wrap(ui.available_width()),
                                 Color::white(0.62),
                             );
                             ui.styled_text(
-                                "VISE ships vise_core.dll, xinput1_4.dll, vise.ini, plugins/ and scripts/ in bin.",
+                                "VISE ships vise_core.dll, xinput1_4.dll, vise.ini, plugins/ and scripts/ in the install folder beside victoria.exe.",
                                 TextStyle::new(10.5).wrap(ui.available_width()),
                                 Color::white(0.42),
                             );
@@ -2343,8 +2561,8 @@ pub fn mods(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                                 if ui.add(Button::new("Open VISE on GitHub").icon(Icon::Link).small()).clicked() {
                                     app.open_url(mods::VISE_URL);
                                 }
-                                if ui.add(Button::new("Open bin folder").small()).clicked() {
-                                    app.open_folder(repo.join("bin"));
+                                if ui.add(Button::new("Open install folder").small()).clicked() {
+                                    app.open_folder(mods::vise_dir(&repo));
                                 }
                             });
                         });
@@ -2394,7 +2612,7 @@ pub fn mods(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                         if items.is_empty() {
                             ui.styled_text(
                                 if query.is_empty() {
-                                    "No Lua mods found. Add a folder with mod.json, or install one from Browse."
+                                    "No Lua mods found. Add a folder with mod.json to the mods folder."
                                 } else {
                                     "No Lua mods match the search."
                                 },
@@ -2429,7 +2647,7 @@ fn support_note(entry: &catalog::Entry, vise_ready: bool) -> (String, bool) {
             if vise_ready {
                 ("VISE: runs via VISE; plugins and scripts install under VISE".to_string(), true)
             } else {
-                ("VISE: install VISE in bin first; VISE manages its own plugins and scripts".to_string(), false)
+                ("VISE: install VISE beside victoria.exe first; VISE manages its own plugins and scripts".to_string(), false)
             }
         }
         Support::Elsewhere(what) => (format!("Needs {what}, which Victoria does not run"), false),
@@ -2559,8 +2777,9 @@ fn browse(ui: &mut Ui, app: &mut Launcher, vise_ready: bool) {
 
 pub fn saves(app: &mut Launcher, ctx: &mut Context, body: Rect) {
     // Like Controls, the panels need the context to themselves, so the page is placed from `body`.
-    let root = saves::saves_root(&app.settings.data_root());
-    let legacy = app.settings.data_root().join("data").join("7952987A");
+    let data = app.settings.data_root();
+    let root = saves::saves_root(&data);
+    let config = settings::config_path();
     let rows = saves::scan(&root);
     let layer = ctx.layer(Id::new("saves-layer"), Order::Content);
     let scroll = ctx.scroll_area(Id::new("saves-scroll"), body, layer);
@@ -2604,9 +2823,9 @@ pub fn saves(app: &mut Launcher, ctx: &mut Context, body: Rect) {
 
     Panel::new("saves where", where_at).padding(18.0).show(ctx, |ui| {
         ui.caption("WHERE THEY LIVE");
-        ui.secondary("The launcher reads the live LARP profile. The legacy tree is what Victoria used before, kept in case you still want to migrate from it.");
+        ui.secondary("The launcher reads Victoria's live data folder (VICKI_DATA_DIR). Saves sit under <data>/7952987A/saves.");
         ui.space(10.0);
-        for (title, path) in [("LARP profile", &root), ("Legacy Victoria", &legacy)] {
+        for (title, path) in [("Victoria saves", &root), ("Launcher settings", &config)] {
             ui.styled_text(title, TextStyle::new(11.0).weight(Weight::Semibold), Color::white(0.70));
             ui.styled_text(&path.display().to_string(), TextStyle::new(10.5).mono(), Color::white(0.42));
             ui.space(10.0);
@@ -2617,11 +2836,11 @@ pub fn saves(app: &mut Launcher, ctx: &mut Context, body: Rect) {
     let layer = ctx.layer(Id::new("saves-buttons"), Order::Content);
     let mut ui = Ui::new(ctx, layer, Id::new("saves-buttons-row"), buttons_at);
     ui.horizontal(|ui| {
-        if ui.add(Button::new("Open LARP profile")).clicked() {
-            app.open_folder(settings::larp_data_root().join("7952987A"));
+        if ui.add(Button::new("Open saves folder")).clicked() {
+            app.open_folder(root.clone());
         }
-        if ui.add(Button::new("Open legacy Victoria profile")).clicked() {
-            app.open_folder(legacy.clone());
+        if ui.add(Button::new("Open data folder")).clicked() {
+            app.open_folder(data.clone());
         }
     });
 }
@@ -2632,46 +2851,33 @@ pub fn tools(app: &mut Launcher, ctx: &mut Context, body: Rect) {
     region(ctx, "tools", body, |ui| {
         ScrollArea::new().id("tools-scroll").show(ui, |ui| {
         ui.heading("Tools");
-        ui.secondary("Diagnostics and optional frame generation. Nothing here changes your game files.");
+        ui.secondary("Menyoo DX12 and Victoria diagnostics. Nothing here changes your game files.");
         ui.space(GAP);
-        // Each action states what it does before you press it, rather than only inside its confirmation.
         ui.glass_panel(material, |ui| {
-            ui.caption("OPTISCALER");
-            ui.secondary("Restores or removes the bundled OptiScaler for the next launch. Your settings are kept either way.");
+            ui.caption("MENYOO DX12");
+            ui.secondary("The Victoria Menyoo reskin is the F4 menu. It loads from the mods folder with MenyooDX12.dll and menyooStuff. Switch it on or off on the Mods page.");
             ui.space(4.0);
             ui.horizontal(|ui| {
-                for (tool, title, details) in [
-                    (
-                        "optiscaler_on",
-                        "Enable OptiScaler",
-                        "Restore the bundled OptiScaler for the next launch.",
-                    ),
-                    (
-                        "optiscaler_off",
-                        "Disable OptiScaler",
-                        "Turn off Victoria's OptiScaler for the next launch and keep your settings.",
-                    ),
-                ] {
-                    // Drawing inside the guard is what makes it grey out while a job runs.
-                    if ui.add_enabled(!app.game_up(), |ui| ui.add(Button::new(title)).clicked()) {
-                        app.pending = Some(Pending::new(title, details, "Continue", Action::Tool(tool)));
-                        app.asking = true;
-                    }
+                if ui.add(Button::new("Open mods folder")).clicked() {
+                    app.open_folder(app.repo.join("mods"));
+                }
+                if ui.add(Button::new("Open Menyoo folder")).clicked() {
+                    app.open_folder(app.repo.join("menyooStuff"));
                 }
             });
         });
         ui.space(GAP);
         ui.glass_panel(material, |ui| {
             ui.caption("DIAGNOSTICS");
-            ui.secondary("Runs Victoria in diagnostic mode: it stays up, reports what the runtime says, and writes a log instead of launching into the game.");
+            ui.secondary("Starts the game with Direct3D 12 device-removed debugging (VICKI_D3D12_DRED=1). The runtime output is shown below and saved to launcher.log in the logs folder.");
             ui.space(4.0);
-            if ui.add(Button::new("Run in diagnostic mode")).clicked() {
+            if ui.add(Button::new("Run with DRED diagnostics")).clicked() {
                 app.pending = Some(Pending::diagnostic());
                 app.asking = true;
             }
             ui.space(2.0);
             if ui.add(Button::new("Open logs folder")).clicked() {
-                app.open_folder(settings::logs_dir());
+                app.open_logs();
             }
         });
         ui.space(GAP);
@@ -2685,154 +2891,367 @@ pub fn tools(app: &mut Launcher, ctx: &mut Context, body: Rect) {
     });
 }
 
+/// About: what Victoria is as a project, where it came from, where it lives, and the build on
+/// this machine. Facts come from the project's notes (What is Victoria, Lineage, Credits, Licences),
+/// the GitHub repository description and the GTA HUB mirror description.
 pub fn about(app: &mut Launcher, ctx: &mut Context, body: Rect) {
-    // As on Controls and Saves, the panels take the context to themselves, so the heading is
-    // placed from `body` and the page `Ui` is given up before the boxes draw.
-    let layer = ctx.layer(Id::new("about-layer"), Order::Content);
-    let scroll = ctx.scroll_area(Id::new("about-scroll"), body, layer);
-    let mut ui = Ui::new(ctx, layer, Id::new("about"), body);
-    ui.cursor.y -= scroll.y;
-
-    // The mark, as everywhere else it is drawn: an image on the page, not in a box.
-    if let Some(glow) = app.glow() {
-        let at = ui.next_pos();
-        let pulse = fx::pulse(ui.ctx.time as f32, 0.9, 0.0);
-        let mut p = ui.painter();
-        fx::glow(
-            &mut p,
-            glow,
-            vec2(at.x + 66.0, at.y + 38.0),
-            vec2(230.0, 112.0),
-            Color::rgba(1.0, 0.36, 0.66, 0.13 + 0.04 * pulse),
-        );
-    }
-    if let Some(wordmark) = app.wordmark() {
-        let height = 76.0;
-        ui.image(wordmark, vec2(height * 1200.0 / 657.0, height), 0.0);
-    } else {
-        ui.heading("VICTORIA");
-    }
-    ui.space(12.0);
-    ui.secondary("A Windows layer for the Xbox Series build of the game: it starts the title with LARP, keeps your settings between runs, and takes care of what the console did for you.");
-    ui.space(GAP);
-
-    // Everything here is read from the installed tree rather than asserted, so it cannot go stale.
-    // BUILD.txt is written by the packaging step and only exists in an installed copy; this
-    // launcher's own tree has none, so say that rather than print an invented version.
-    let build = std::fs::read_to_string(app.repo.join("BUILD.txt")).unwrap_or_default();
-    let line = |prefix: &str| build.lines().find(|l| l.starts_with(prefix)).map(|l| l[prefix.len()..].trim().to_string());
-    let unattributed = || "no BUILD.txt in this folder".to_string();
-    let rows: Vec<(&str, String)> = vec![
-        ("Victoria source", line("Victoria source:").unwrap_or_else(unattributed)),
-        ("LARP runtime", line("LARP runtime:").unwrap_or_else(unattributed)),
-        ("Runtime source", line("LARP runtime source:").unwrap_or_else(unattributed)),
-        ("Running from", app.repo.display().to_string()),
-        ("Settings in", settings::config_path().display().to_string()),
-    ];
-    // Each build row is a single line, so the height is 36 px of padding, a 22 px caption, then
-    // 22 px per row. Measured against the rendered page rather than guessed.
-    let build_at = Rect::from_min_size(ui.next_pos(), vec2(body.width(), 36.0 + 22.0 + rows.len() as f32 * 22.0));
-    // Credits wrap onto extra lines, so the box is measured generously: a 22 px caption, then room
-    // for four entries of up to three wrapped lines each.
-    let credits_at = Rect::from_min_size(
-        build_at.min + vec2(0.0, build_at.height() + GAP),
-        vec2(body.width(), 36.0 + 22.0 + 4.0 * 56.0),
-    );
+    let material = ctx.theme.thick;
+    let glow = app.glow();
+    let time = ctx.time as f32;
+    let runtime = commands::victoria_exe(&app.repo)
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| "not found (cargo build --release -p victoria)".to_string());
+    let repo_at = app.repo.display().to_string();
+    let config_at = settings::config_path().display().to_string();
     let entries = cards::read_entries();
-    let machine_at = Rect::from_min_size(
-        credits_at.min + vec2(0.0, credits_at.height() + GAP),
-        vec2(body.width(), 36.0 + 22.0 + entries.iter().take(2).count() as f32 * 48.0),
-    );
-    drop(ui);
-
-    Panel::new("about build", build_at).padding(18.0).show(ctx, |ui| {
-        ui.caption("BUILD");
-        ui.space(4.0);
-        for (title, detail) in rows {
-            ui.horizontal(|ui| {
-                ui.styled_text(title, TextStyle::new(11.0).weight(Weight::Semibold), Color::white(0.70));
-                ui.styled_text(&detail, TextStyle::new(11.0).mono(), Color::white(0.44));
+    let wordmark = app.wordmark();
+    region(ctx, "about", body, |ui| {
+        ScrollArea::new().id("about-scroll").show(ui, |ui| {
+            // The mark, as everywhere else it is drawn: an image on the page, not in a box.
+            if let Some(glow) = glow {
+                let at = ui.next_pos();
+                let pulse = fx::pulse(time, 0.9, 0.0);
+                let mut p = ui.painter();
+                fx::glow(
+                    &mut p,
+                    glow,
+                    vec2(at.x + 66.0, at.y + 38.0),
+                    vec2(230.0, 112.0),
+                    Color::rgba(1.0, 0.36, 0.66, 0.13 + 0.04 * pulse),
+                );
+            }
+            if let Some(wordmark) = wordmark {
+                let height = 76.0;
+                ui.image(wordmark, vec2(height * 1200.0 / 657.0, height), 0.0);
+            } else {
+                ui.heading("VICTORIA");
+            }
+            ui.space(10.0);
+            ui.glass_panel(material, |ui| {
+                ui.secondary("Victoria runs the Xbox Series build of Grand Theft Auto VI natively on Windows, on Direct3D 12, from a copy the player supplies. This launcher is its front door: it configures the runtime and starts the game.");
             });
-        }
-    });
+            ui.space(GAP);
 
-    Panel::new("about credits", credits_at).padding(18.0).show(ctx, |ui| {
-        ui.caption("CREDITS");
-        ui.space(4.0);
-        for (title, detail) in [
-            ("Victoria", "GPL-3.0-or-later. The launcher and the runtime wrapper."),
-            ("LARP", "Preview 8, used byte for byte. Not modified for this launcher."),
-            ("Backdrop", "The sunset is drawn live by this launcher's vector scene (scene.rs), after the Miami Sunset photograph by Joe deSousa (CC0, Wikimedia Commons). The photo itself is no longer loaded at runtime."),
-            ("Rust glass", "The liquid-glass material is rust-glass, MIT/Apache-2.0, kept as a local fork so the window can be driven from here."),
-        ] {
-            ui.styled_text(title, TextStyle::new(11.5).weight(Weight::Semibold), Color::white(0.86));
-            ui.styled_text(detail, TextStyle::new(11.0), Color::white(0.44));
-            ui.space(6.0);
-        }
-    });
+            ui.glass_panel(material, |ui| {
+                section_header(
+                    ui,
+                    Icon::Info,
+                    "WHAT VICTORIA IS",
+                    "A compatibility layer for the console's system software, not an emulator and not a source of game files.",
+                    Color::rgb(1.0, 0.38, 0.68),
+                    glow,
+                    None,
+                );
+                ui.secondary("The console's processor is x86-64 like a PC's, so the game's own code is loaded and run as it is. Victoria reimplements the console's system software and translates its graphics programs for the PC's graphics card. The command-line front end is victoria.exe; the Victoria Launcher configures and starts it.");
+                ui.space(8.0);
+                ui.secondary("The repository and the release contain no game files, code or assets, no keys and no game executable, and Victoria does not explain how to get them. Nothing here decrypts or works around any protection, and nothing connects to Xbox or Rockstar services. It works offline: no account and no telemetry, and everything Victoria builds from your copy stays on your PC.");
+                ui.space(8.0);
+                ui.secondary("The GitHub page describes it as a stability and performance based fork of a fork of a fork, made to get native GDK titles running on older CPU-bound hardware. Its F4 debug menu is a re-skinned Menyoo by joeplenty, with frame generation and upscaling through OptiScaler and MFG Unlocker.");
+            });
+            ui.space(GAP);
 
-    Panel::new("about machine", machine_at).padding(18.0).show(ctx, |ui| {
-        ui.caption("THIS MACHINE");
-        ui.space(4.0);
-        for card in entries.iter().take(2) {
-            ui.styled_text(
-                &format!("{} - {} GB", card.name, card.memory >> 30),
-                TextStyle::new(11.5),
-                Color::white(0.80),
-            );
-            ui.styled_text(card.vendor(), TextStyle::new(10.5), Color::white(0.42));
-            ui.space(4.0);
-        }
+            ui.glass_panel(material, |ui| {
+                section_header(
+                    ui,
+                    Icon::Layers,
+                    "LINEAGE",
+                    "Victoria's README calls itself a fork of a fork of a fork. The chain, oldest first:",
+                    Color::rgb(1.0, 0.68, 0.48),
+                    glow,
+                    None,
+                );
+                for (name, detail) in [
+                    ("Leonida (ItsNotRexed)", "The first public runtime, the Direct3D 12 layer and the research corpus. Private now."),
+                    ("Mandy (ProjectLeonida)", "The organised base: runtime folders, lineage docs and history. Mandy v2.2.4 is the base of this bench build."),
+                    ("VIctory (Marvisak)", "Playability: a GameInput shim for keyboard, audio and media gaps, an in-game trainer menu."),
+                    ("LARP (LarpCity)", "A rewrite of the host: console modules reimplemented, measured documentation, preview releases."),
+                    ("Victoria (ponker)", "Packaging, safe defaults, crash recovery, the glass launcher, the Menyoo DX12 reskin and OptiScaler wiring."),
+                ] {
+                    ui.styled_text(name, TextStyle::new(11.5).weight(Weight::Semibold), Color::white(0.86));
+                    ui.caption(detail);
+                    ui.space(6.0);
+                }
+                ui.caption("Many forks run beside the chain: Turing, ReVIctory, Darner, Broadside-RT, Foxhound and more. Victoria's bench adds VISE 0.9.5 beside victoria.exe and ViceHook 0.28.1 in the mods folder.");
+            });
+            ui.space(GAP);
+
+            ui.glass_panel(material, |ui| {
+                section_header(
+                    ui,
+                    Icon::Link,
+                    "WHERE TO FIND IT",
+                    "The public pages and the project's own notes.",
+                    Color::rgb(0.64, 0.76, 1.0),
+                    glow,
+                    None,
+                );
+                for (name, detail) in [
+                    ("GitHub: github.com/ponker/Victoria", "GPL-3.0 licence, default branch victoria-base. The main repository and its releases."),
+                    ("GTA HUB: gtahub.st, mirror at git.gtahub.st/rewarded/Victoria", "GTA HUB mirrors the public GTA VI PC projects. Its description: runs an Xbox Series title natively on Windows via LARP. Mirror of github.com/ponker/Victoria. GPL-3.0-or-later. No game files."),
+                    ("Discord: discord.gg/GrandTheftPC", "The community chat linked from the repository."),
+                    ("Project notes: the Victoria Obsidian vault", "What is Victoria, Lineage (Leonida to Victoria), Credits, Licences, Bench Mission and Bench State hold the full story and the bench work log."),
+                ] {
+                    ui.styled_text(name, TextStyle::new(11.5).weight(Weight::Semibold), Color::white(0.86));
+                    ui.caption(detail);
+                    ui.space(6.0);
+                }
+            });
+            ui.space(GAP);
+
+            ui.glass_panel(material, |ui| {
+                ui.caption("BUILD");
+                ui.space(4.0);
+                for (title, detail) in [
+                    ("Build", "Victoria v2.2.4 (based on Mandy v2.2.4)".to_string()),
+                    ("Runtime", runtime),
+                    ("F4 trainer", "Menyoo DX12 v4.3.2 (Victoria reskin)".to_string()),
+                    ("Running from", repo_at),
+                    ("Settings in", config_at),
+                ] {
+                    ui.horizontal(|ui| {
+                        ui.styled_text(title, TextStyle::new(11.0).weight(Weight::Semibold), Color::white(0.70));
+                        ui.styled_text(&detail, TextStyle::new(11.0).mono(), Color::white(0.44));
+                    });
+                }
+            });
+            ui.space(GAP);
+
+            ui.glass_panel(material, |ui| {
+                ui.caption("CREDITS");
+                ui.space(4.0);
+                for (title, detail) in [
+                    ("Victoria", "GPL-3.0-or-later, by ponker: the glass launcher, the Victoria palette, the Menyoo DX12 reskin and the runtime defaults."),
+                    ("Mandy and its lineage", "The runtime and launcher in this bench build are Mandy v2.2.4, built on the work of Leonida, VIctory and the LarpCity compatibility layer with the projects LARP credits."),
+                    ("Menyoo DX12", "Menyoo DX12 v4.3.2 by joeplenty, with Victoria's theme, banner, language file and F4 key. Its core needs the author's permission to redistribute. The DLL comes from the Victoria 0.2.0 release."),
+                    ("Rust glass", "The liquid-glass material is rust-glass, MIT/Apache-2.0, kept as a local fork. The Home beach backdrop is drawn on the GPU from shapes, with no bitmap."),
+                ] {
+                    ui.styled_text(title, TextStyle::new(11.5).weight(Weight::Semibold), Color::white(0.86));
+                    ui.caption(detail);
+                    ui.space(6.0);
+                }
+                ui.caption("Victoria is not affiliated with or endorsed by the game's publisher or by Microsoft.");
+            });
+            ui.space(GAP);
+
+            ui.glass_panel(material, |ui| {
+                ui.caption("THIS MACHINE");
+                ui.space(4.0);
+                for card in entries.iter().take(2) {
+                    ui.styled_text(
+                        &format!("{} - {} GB", card.name, card.memory >> 30),
+                        TextStyle::new(11.5),
+                        Color::white(0.80),
+                    );
+                    ui.styled_text(card.vendor(), TextStyle::new(10.5), Color::white(0.42));
+                    ui.space(4.0);
+                }
+            });
+            ui.space(GAP);
+        });
     });
 }
 
-/// The preload inside the launcher: a live progress bar, an output window and a stop button.
-pub fn preload_overlay(app: &mut Launcher, ctx: &mut Context) {
-    let Some(preload) = app.preload.as_ref() else { return };
-    let (made, total, percent, elapsed) = (
-        preload.made,
-        preload.total,
-        preload.percent,
-        preload.started.elapsed().as_secs(),
+/// Linearly blends the preload window between the small docked output rectangle and the large one.
+fn morph_rect(dock: Rect, big: Rect, t: f32) -> Rect {
+    let t = fx::clamp01(t);
+    let mix = |a: f32, b: f32| a + (b - a) * t;
+    Rect {
+        min: vec2(mix(dock.min.x, big.min.x), mix(dock.min.y, big.min.y)),
+        max: vec2(mix(dock.max.x, big.max.x), mix(dock.max.y, big.max.y)),
+    }
+}
+
+/// The small output window's place at the foot of the rail. It keeps at least 196 points of height
+/// when the rail allows, so the compact preload controls and log stay usable at small window sizes.
+fn dock_rect(rail: Rect, natural_top: f32) -> Rect {
+    let bottom = rail.max.y;
+    let min_h = 196.0_f32.min(rail.height().max(48.0));
+    let top = natural_top.min(bottom - min_h).max(rail.min.y);
+    Rect::from_min_size(vec2(rail.min.x, top), vec2(rail.width(), (bottom - top).max(48.0)))
+}
+
+/// The compact dock rectangle, for frames where Home has not given its boxes a place yet: it sits
+/// in the Home box column, from the first box down to the report pill.
+fn fallback_dock(screen: Rect) -> Rect {
+    let k = shell::scale(screen);
+    let slot = Rect::from_min_size(
+        vec2(
+            screen.right() - (BOX_RIGHT + BOX_W - 12.0) * k,
+            screen.top() + BOX_TOP * k,
+        ),
+        vec2((BOX_W - 24.0) * k, (screen.height() - (BOX_TOP + 70.0) * k).max(150.0)),
     );
-    let lines_start = app.log.len().saturating_sub(260);
-    let mut open = true;
+    dock_rect(slot, slot.max.y)
+}
+
+/// The status line and fill fraction of the preload job.
+fn preload_status(stage: commands::PreloadStage, made: u64, total: u64, percent: u32, programs: bool) -> (String, f32) {
+    if total > 0 {
+        let text = match stage {
+            // The Classic preload counts kilobytes of shader files; the native engine counts its
+            // shader programs (`@progress shaders <done> <all> <seconds left>`).
+            commands::PreloadStage::Shaders if programs => format!("{made} of {total} shader programs ({percent}%)"),
+            commands::PreloadStage::Shaders => format!("{made} of {total} KB of shader data ({percent}%)"),
+            commands::PreloadStage::Pipelines => format!("{made} of {total} pipelines ({percent}%)"),
+        };
+        (text, (made as f32 / total as f32).clamp(0.0, 1.0))
+    } else {
+        ("Starting the runtime and reading the shader cache...".to_string(), 0.0)
+    }
+}
+
+/// The preload inside the launcher: a small output window on the Home rail that morphs into the
+/// large progress window. The large window can be minimized back to the rail, and its progress bar
+/// carries a live bubble effect.
+pub fn preload_overlay(app: &mut Launcher, ctx: &mut Context) {
+    let Some(preload) = app.preload.as_mut() else { return };
+    let target = if preload.minimized { 0.0 } else { 1.0 };
+    let tuning = ctx.tuning(Tuning::new(0.52, 0.78));
+    if preload.morph.step(target, tuning, ctx.dt) {
+        ctx.request_repaint();
+    }
+    let k = preload.morph.value.clamp(0.0, 1.0);
+    let (stage, made, total, percent) = (preload.stage, preload.made, preload.total, preload.percent);
+    let native_engine = preload.native;
+    let elapsed = preload.started.elapsed().as_secs();
+    let minimized = preload.minimized;
+    // The small docked output window belongs to Home: the preload keeps running unseen on any
+    // other page, and is back in its dock when Home is shown again.
+    if minimized && app.page != Page::Play {
+        if let Some(preload) = app.preload.as_mut() {
+            preload.morph = Spring::new(0.0);
+        }
+        return;
+    }
+
+    let screen = ctx.screen;
+    let dock = app.output_dock.unwrap_or_else(|| fallback_dock(screen));
+    let big_w = (screen.width() - 48.0).clamp(340.0, 820.0);
+    let big_h = (screen.height() - 64.0).clamp(360.0, 548.0);
+    let big = Rect::from_center_size(screen.center(), vec2(big_w, big_h));
+    let rect = morph_rect(dock, big, k);
+    let corner_radius = (14.0 + 16.0 * k).min(rect.width() * 0.5).min(rect.height() * 0.5).max(1.0);
+    let corner = Corner::Radius(corner_radius);
+    let id = Id::new("preload-progress");
+    let layer = ctx.layer(id, Order::Modal);
+    let accent = ctx.theme.accent;
+    let time = ctx.time as f32;
+    // The gap above the STOP row, the row's own gap before the button, the button and a small
+    // inset from the bottom edge.
+    let stop_room = ctx.theme.control_height + 34.0;
+
+    let mut minimize = false;
+    let mut expand = false;
     let mut stop = false;
-    modal(ctx, Id::new("preload-progress"), &mut open, 820.0, |ui| {
-        let small = TextStyle::new(10.5).weight(Weight::Semibold);
-        ui.styled_text(
-            "PRELOADING SHADERS AND PIPELINES",
-            TextStyle::new(13.0).weight(Weight::Semibold),
-            Color::white(0.92),
+
+    // A dim backdrop blocks the pages while the window is large. Once it has mostly shrunk into
+    // the dock, only the window itself takes input, so the rest of the launcher stays usable.
+    let modal_input = !minimized || k > 0.55;
+    if modal_input {
+        ctx.interact(id.with("dim"), screen, Rect::EVERYTHING, layer, Sense::Click);
+    }
+    ctx.interact(id.with("block"), rect, Rect::EVERYTHING, layer, Sense::Hover);
+    let pad = 12.0 + 8.0 * k;
+    let inner = rect.shrink(pad);
+    if k <= 0.55 {
+        let head = Rect::from_min_size(inner.min, vec2(inner.width(), 26.0));
+        if ctx.interact(id.with("dock-head"), head, Rect::EVERYTHING, layer, Sense::Click).clicked {
+            expand = true;
+        }
+    }
+
+    let mut g = Glass::new(rect, corner, ctx.theme.thick);
+    g.material.blur *= 1.0 + 0.35 * k;
+    let a = ctx.prepare_glass(id.with("glass"), &mut g, false);
+    {
+        let area = screen.expand(64.0);
+        let mut p = ctx.painter(layer, area);
+        if k > 0.002 {
+            // The rest of the launcher goes soft behind the large window: a full-screen blur that
+            // fades in with the morph, under a thin dark veil.
+            p.blur(area, 0.0, 16.0 * k);
+            p.fill(area, 0.0, Color::black(0.26 * k));
+        }
+        // A soft shadow lifts the window off the page, strongest when it is large.
+        p.shadow(rect, corner, 10.0 + 22.0 * k, Color::black(0.18 + 0.18 * k));
+        p.glass(&g);
+        // A dark veil keeps the text readable over whatever window sits behind it.
+        p.fill(
+            rect.shrink(1.0),
+            Corner::Radius((corner_radius - 2.0).max(1.0)),
+            Color::rgba(0.025, 0.018, 0.055, 0.14 + 0.10 * (1.0 - k)),
+        );
+        // A thin accent rim breathes slowly while the preload runs.
+        let rim = 0.10 + 0.05 * fx::pulse(time, 1.6, 0.0);
+        p.stroke(rect.shrink(0.5), corner, 1.0, accent.alpha(rim));
+    }
+
+    let mut ui = Ui::new(ctx, layer, id.with("content"), inner);
+    ui.clip = rect.shrink(2.0);
+    ui.surface = a.surface();
+    // Crossfade: the large content fades out as the window shrinks and the compact content fades in.
+    ui.opacity = if k > 0.55 {
+        fx::clamp01((k - 0.55) / 0.35)
+    } else {
+        fx::clamp01((0.55 - k) / 0.35)
+    };
+    let (status, fraction) = preload_status(stage, made, total, percent, native_engine);
+    let lines_start = app.log.len().saturating_sub(260);
+    let small = TextStyle::new(10.5).weight(Weight::Semibold);
+
+    if k > 0.55 {
+        let head = ui.allocate(vec2(ui.available_width(), 28.0));
+        ui.in_rect(
+            "preload-title",
+            Rect::from_min_size(head.min, vec2((head.width() - 116.0).max(80.0), head.height())),
+            |ui| {
+                ui.styled_text(
+                    if native_engine {
+                        "NATIVE ENGINE: PREPARING SHADERS AND PIPELINES"
+                    } else {
+                        "PRELOADING SHADERS AND PIPELINES"
+                    },
+                    TextStyle::new(13.0).weight(Weight::Semibold),
+                    Color::white(0.92),
+                );
+            },
+        );
+        ui.in_rect(
+            "preload-minimize",
+            Rect::from_min_size(vec2(head.max.x - 108.0, head.min.y - 1.0), vec2(108.0, 28.0)),
+            |ui| {
+                if ui.add(Button::new("MINIMIZE").icon(Icon::Minus).small()).clicked() {
+                    minimize = true;
+                }
+            },
         );
         ui.space(4.0);
         ui.styled_text(
-            "Shaders and pipelines are warming inside the launcher. The game window opens when this finishes.",
+            if native_engine {
+                "The native engine is getting the game's shaders and pipelines ready for this card. The game window opens when this finishes."
+            } else {
+                "Shaders and pipelines are warming inside the launcher. The game window opens when this finishes."
+            },
             TextStyle::new(11.5),
             Color::white(0.58),
         );
-        ui.space(12.0);
-        let (status, fraction) = if total > 0 {
-            (
-                format!("{made} of {total} pipelines ({percent}%)"),
-                (made as f32 / total as f32).clamp(0.0, 1.0),
-            )
-        } else {
-            ("Starting the runtime and reading the shader cache...".to_string(), 0.0)
-        };
+        ui.space(10.0);
         ui.styled_text(&status, TextStyle::new(13.0).weight(Weight::Semibold), Color::white(0.90));
         ui.space(4.0);
-        ui.add(ProgressBar::new(fraction).height(8.0));
+        ui.add(ProgressBar::new(fraction).height(14.0).bubbles(true));
         ui.space(6.0);
         ui.styled_text(
             &format!("Elapsed {}:{:02}", elapsed / 60, elapsed % 60),
             TextStyle::new(10.5),
             Color::white(0.46),
         );
-        ui.space(12.0);
-        ui.styled_text("OUTPUT", small, Color::white(0.62));
+        ui.space(10.0);
+        ui.styled_text("OUTPUT", small.clone(), Color::white(0.62));
         ui.space(4.0);
-        ScrollArea::new().id("preload-output").height(300.0).fade(10.0, 10.0).stick_bottom().show(ui, |ui| {
+        // Reserve room for the STOP button at the foot of the window, so it sits inside the
+        // window's padding instead of hanging below the output area.
+        let room = (ui.available_height() - stop_room).clamp(72.0, 300.0);
+        ScrollArea::new().id("preload-output").height(room).fade(10.0, 10.0).stick_bottom().show(&mut ui, |ui| {
             if app.log.is_empty() {
                 ui.caption("Waiting for output...");
             }
@@ -2842,11 +3261,63 @@ pub fn preload_overlay(app: &mut Launcher, ctx: &mut Context) {
         });
         ui.space(10.0);
         ui.horizontal(|ui| {
-            if ui.add(Button::new("STOP PRELOAD").icon(Icon::Pause).tinted(Color::RED)).clicked() {
+            let label = if native_engine { "STOP" } else { "STOP PRELOAD" };
+            if ui.add(Button::new(label).icon(Icon::Pause).tinted(Color::RED)).clicked() {
                 stop = true;
             }
         });
-    });
+    } else {
+        let head = ui.allocate(vec2(ui.available_width(), 26.0));
+        ui.in_rect(
+            "dock-title",
+            Rect::from_min_size(head.min, vec2((head.width() - 92.0).max(60.0), head.height())),
+            |ui| {
+                ui.styled_text("OUTPUT", small, Color::white(0.66));
+            },
+        );
+        ui.in_rect(
+            "dock-expand",
+            Rect::from_min_size(vec2(head.max.x - 86.0, head.min.y - 1.0), vec2(86.0, 26.0)),
+            |ui| {
+                if ui.add(Button::new("EXPAND").small()).clicked() {
+                    expand = true;
+                }
+            },
+        );
+        ui.space(4.0);
+        ui.styled_text(&status, TextStyle::new(10.5).weight(Weight::Semibold), Color::white(0.90));
+        ui.space(5.0);
+        ui.add(ProgressBar::new(fraction).height(11.0).bubbles(true));
+        ui.space(3.0);
+        ui.styled_text(
+            &format!("{}:{:02} elapsed  -  EXPAND opens the full window", elapsed / 60, elapsed % 60),
+            TextStyle::new(9.5),
+            Color::white(0.48),
+        );
+        ui.space(6.0);
+        let room = ui.available_height().max(24.0);
+        ScrollArea::new().id("preload-dock-output").height(room).fade(8.0, 8.0).stick_bottom().show(&mut ui, |ui| {
+            if app.log.is_empty() {
+                ui.caption("Waiting for output...");
+            }
+            for line in &app.log[lines_start..] {
+                ui.styled_text(line, TextStyle::new(10.0).mono(), Color::white(0.70));
+            }
+        });
+    }
+    drop(ui);
+
+    if minimize {
+        if let Some(preload) = app.preload.as_mut() {
+            preload.minimized = true;
+        }
+        app.page = Page::Play;
+        app.output_dock = None;
+    } else if expand {
+        if let Some(preload) = app.preload.as_mut() {
+            preload.minimized = false;
+        }
+    }
     if stop {
         app.stop_game();
         app.state = "Preload stopped".to_string();
@@ -2871,10 +3342,10 @@ pub fn ask(app: &mut Launcher, ctx: &mut Context) {
                     }
                 }
                 Some(Action::Diagnostic) => app.start_play(true),
-                Some(Action::Tool(name)) => {
-                    if let Err(why) = app.run_tool(name) {
-                        app.flash(why);
-                    }
+                Some(Action::NativeEngine) => {
+                    app.settings.engine = commands::NATIVE.to_string();
+                    let _ = app.settings.save();
+                    app.flash("Native engine on for PLAY.");
                 }
                 None => {}
             }
@@ -2884,12 +3355,88 @@ pub fn ask(app: &mut Launcher, ctx: &mut Context) {
     }
 }
 
-/// Two columns, the left one `left` wide.
-fn split(body: Rect, left: f32) -> (Rect, Rect) {
-    (
-        Rect::from_min_size(body.min, vec2(left, body.height())),
-        Rect::from_min_size(vec2(body.left() + left + GAP, body.top()), vec2(RAIL, body.height())),
-    )
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn morph_rect_matches_both_ends_and_blends_the_middle() {
+        let dock = Rect::from_min_size(vec2(1000.0, 500.0), vec2(264.0, 280.0));
+        let big = Rect::from_center_size(vec2(720.0, 430.0), vec2(820.0, 548.0));
+        let close = |a: f32, b: f32| (a - b).abs() < 0.01;
+        let start = morph_rect(dock, big, 0.0);
+        assert!(close(start.min.x, dock.min.x) && close(start.max.y, dock.max.y));
+        let end = morph_rect(dock, big, 1.0);
+        assert!(close(end.min.x, big.min.x) && close(end.max.y, big.max.y));
+        let mid = morph_rect(dock, big, 0.5);
+        assert!(close(mid.center().x, (dock.center().x + big.center().x) * 0.5));
+        assert!(close(mid.center().y, (dock.center().y + big.center().y) * 0.5));
+        assert!(close(mid.width(), (dock.width() + big.width()) * 0.5));
+        assert!(close(mid.height(), (dock.height() + big.height()) * 0.5));
+        // Values outside 0..1 stay at the dock or the large window.
+        let under = morph_rect(dock, big, -0.5);
+        let over = morph_rect(dock, big, 1.5);
+        assert!(close(under.width(), dock.width()) && close(over.width(), big.width()));
+    }
+
+    #[test]
+    fn dock_rect_keeps_a_compact_window_at_small_sizes() {
+        let short_rail = Rect::from_min_size(vec2(556.0, 100.0), vec2(264.0, 268.0));
+        let short = dock_rect(short_rail, 291.0);
+        assert!((short.height() - 196.0).abs() < 0.01);
+        assert!((short.max.y - short_rail.max.y).abs() < 0.01);
+        assert!((short.min.x - short_rail.min.x).abs() < 0.01);
+        let tall_rail = Rect::from_min_size(vec2(556.0, 100.0), vec2(264.0, 568.0));
+        let natural = dock_rect(tall_rail, 277.0);
+        assert!((natural.min.y - 277.0).abs() < 0.01);
+        assert!((natural.max.y - tall_rail.max.y).abs() < 0.01);
+    }
+
+    #[test]
+    fn preload_status_names_shader_kb_and_pipeline_counts() {
+        let (text, fraction) = preload_status(commands::PreloadStage::Shaders, 402046, 402046, 100, false);
+        assert_eq!(text, "402046 of 402046 KB of shader data (100%)");
+        assert_eq!(fraction, 1.0);
+        let (text, _) = preload_status(commands::PreloadStage::Shaders, 120, 400, 30, true);
+        assert_eq!(text, "120 of 400 shader programs (30%)");
+        let (text, fraction) = preload_status(commands::PreloadStage::Pipelines, 94947, 94947, 100, false);
+        assert_eq!(text, "94947 of 94947 pipelines (100%)");
+        assert_eq!(fraction, 1.0);
+        let (text, fraction) = preload_status(commands::PreloadStage::Pipelines, 0, 0, 0, false);
+        assert!(text.starts_with("Starting"));
+        assert_eq!(fraction, 0.0);
+    }
+
+    #[test]
+    fn the_engine_swap_halves_sit_inside_the_engine_box() {
+        let k = 1.3115;
+        let slot = home_slot(Rect::from_min_size(Vec2::ZERO, vec2(1360.0, 860.0)), 5);
+        let (outer, segs) = engine_swap(slot, k);
+        for seg in segs {
+            assert!(seg.min.x >= outer.min.x && seg.max.x <= outer.max.x, "segment leaves the capsule sideways");
+            assert!(seg.min.y >= outer.min.y && seg.max.y <= outer.max.y, "segment leaves the capsule vertically");
+            assert!(seg.min.x >= slot.min.x && seg.max.x <= slot.max.x, "segment leaves the box");
+        }
+        assert!(segs[0].max.x <= segs[1].min.x + 0.01, "the two halves overlap");
+        // The capsule sits at the top right of the box, clear of the title on the left.
+        assert!(outer.min.x > slot.center().x, "the swap control covers the title");
+        assert!(outer.max.x <= slot.max.x - 12.0 * k && outer.min.y >= slot.min.y + 10.0 * k);
+        assert!((segs[0].width() - segs[1].width()).abs() < 12.0 * k);
+    }
+
+    #[test]
+    fn the_report_pill_rests_off_the_left_edge_under_the_hero() {
+        let screen = Rect::from_min_size(Vec2::ZERO, vec2(1360.0, 860.0));
+        let k = shell::scale(screen);
+        let slot = logs_slot(screen);
+        let rest_x = slot.min.x - (slot.width() + slot.min.x - screen.left() + 24.0 * k);
+        assert!(rest_x + slot.width() < screen.left(), "the pill peeks out while closed");
+        assert!(slot.min.x >= screen.left() + HERO_X * k - 0.01);
+        assert!(slot.max.y < screen.top() + 649.0 * k, "the pill leaves the design height");
+        // The slot sits under the hero buttons and clear of the right-hand box column.
+        assert!(slot.max.x < screen.left() + (HERO_X + 420.0) * k);
+    }
+
 }
 
 

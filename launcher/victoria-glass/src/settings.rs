@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The launcher's settings: the same `launcher.json` the Tk launcher keeps in `%APPDATA%\Leonida`.
+//! The launcher's settings: the same `launcher.json` the Tk launcher keeps in `%APPDATA%\Victoria`.
 
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub const EXPECTED_EXE: &str = "game_scarlett_master.exe";
 
@@ -14,6 +14,8 @@ pub const PRESENT_SCALES: [&str; 3] = ["", "fit", "stretch"];
 pub const FG_LIMITS: [&str; 5] = ["", "30", "40", "60", "0"];
 pub const LANGUAGES: [&str; 6] = ["", "en", "fr", "es", "pt", "de"];
 pub const ASPECTS: [&str; 5] = ["", "auto", "21:9", "32:9", "16:10"];
+/// The engine PLAY uses: Victoria's Classic engine, or the experimental native engine (`native/`).
+pub const ENGINES: [&str; 2] = ["classic", "native"];
 
 /// Settings that come straight from the runtime's F10 menu. An empty value means "leave what the
 /// runtime already has" on disk, exactly what the menu calls Default.
@@ -279,17 +281,13 @@ pub const RUNTIME_MENU_KEYS: [&str; 24] = [
 fn runtime_data_root(data_dir: &str) -> PathBuf {
     let dir = data_dir.trim();
     if !dir.is_empty() {
-        let path = PathBuf::from(dir);
-        if path.join(crate::saves::TITLE_DIR).is_dir() || !dir.is_empty() {
-            return path;
-        }
+        return PathBuf::from(dir);
     }
-    larp_data_root()
+    victoria_data_root()
 }
 
 fn runtime_profile_dir(data_root: &std::path::Path) -> PathBuf {
-    // settings.larp_data_root() is the folder passed to play-larp.ps1's -Data, which the runtime
-    // treats as its data dir; the title's settings live directly under <data>/<TITLE_DIR>.
+    // The data folder is Mandy's `VICKI_DATA_DIR`; the title's files sit under <data>/<TITLE_DIR>.
     data_root.join(crate::saves::TITLE_DIR)
 }
 
@@ -781,15 +779,10 @@ pub struct Settings {
     pub smooth_motion: bool,
     pub precompile: bool,
     pub precompile_all: bool,
+    /// "classic" (the usual engine) or "native" (the experimental native engine).
+    pub engine: String,
     pub skip_intro: bool,
     pub use_eight_pipeline_workers: bool,
-    /// Temporary runtime A/B switches. They are passed as environment variables to the playable
-    /// launch only, never as F10 options or game settings, and are on by default.
-    pub ab_alias_share: bool,
-    pub ab_pack_copies: bool,
-    pub ab_kept_mips: bool,
-    pub ab_driver_cache_trim: bool,
-    pub ab_record_priority: bool,
     pub series_x: bool,
     pub quality: bool,
     pub resolution: String,
@@ -829,13 +822,9 @@ impl Default for Settings {
             smooth_motion: false,
             precompile: true,
             precompile_all: false,
+            engine: "classic".into(),
             skip_intro: true,
             use_eight_pipeline_workers: false,
-            ab_alias_share: true,
-            ab_pack_copies: true,
-            ab_kept_mips: true,
-            ab_driver_cache_trim: true,
-            ab_record_priority: true,
             series_x: false,
             quality: false,
             resolution: String::new(),
@@ -873,6 +862,9 @@ impl Settings {
         if !self.precompile {
             self.precompile_all = false;
         }
+        if !ENGINES.contains(&self.engine.as_str()) {
+            self.engine = "classic".into();
+        }
         if !matches!(self.frame_gen, 0 | 2 | 3 | 4 | 5 | 6) {
             self.frame_gen = 0;
         }
@@ -901,15 +893,23 @@ impl Settings {
     }
 
     pub fn load() -> Self {
-        let Ok(text) = fs::read_to_string(config_path()) else {
-            return Self::default();
-        };
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
-            return Self::default();
-        };
-        let Some(object) = value.as_object() else {
-            return Self::default();
-        };
+        if let Ok(text) = fs::read_to_string(config_path())
+            && let Some(settings) = Self::settings_from_json(&text)
+        {
+            return settings;
+        }
+        if let Some(path) = legacy_config_path()
+            && let Ok(text) = fs::read_to_string(path)
+            && let Some(settings) = legacy_settings_from_json(&text)
+        {
+            return settings;
+        }
+        Self::default()
+    }
+
+    fn settings_from_json(text: &str) -> Option<Self> {
+        let value = serde_json::from_str::<serde_json::Value>(text).ok()?;
+        let object = value.as_object()?;
         let text = |key: &str| {
             object
                 .get(key)
@@ -932,13 +932,9 @@ impl Settings {
             smooth_motion: flag("smooth_motion", false),
             precompile: flag("precompile", true),
             precompile_all: flag("precompile_all", false),
+            engine: text("engine").unwrap_or_else(|| "classic".into()),
             skip_intro: flag("skip_intro", true),
             use_eight_pipeline_workers: flag("use_eight_pipeline_workers", false),
-            ab_alias_share: flag("ab_alias_share", true),
-            ab_pack_copies: flag("ab_pack_copies", true),
-            ab_kept_mips: flag("ab_kept_mips", true),
-            ab_driver_cache_trim: flag("ab_driver_cache_trim", true),
-            ab_record_priority: flag("ab_record_priority", true),
             series_x: flag("series_x", false),
             quality: flag("quality", false),
             resolution: text("resolution").unwrap_or_default(),
@@ -975,7 +971,7 @@ impl Settings {
         settings.aspect = settings.aspect.trim().to_string();
         settings.adapter = settings.adapter.trim().to_string();
         settings.normalise();
-        settings
+        Some(settings)
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -986,13 +982,11 @@ impl Settings {
         let mut text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         text.push('\n');
         fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
-        self.apply_runtime_settings()?;
         Ok(())
     }
 
-    /// Applies the F10 menu settings to the runtime's own files. The launcher never injects these
-    /// through environment variables because LARP treats those as fixed (F10 can no longer edit
-    /// them); writing the menu files keeps F10 live-editable and keeps the old game-side defaults.
+    /// Kept from Victoria: writes its F10-style options to the old runtime's settings files.
+    /// The Mandy bench never calls this; Mandy keeps its own F1 settings and files.
     pub fn apply_runtime_settings(&self) -> Result<(), String> {
         let profile = runtime_profile_dir(&runtime_data_root(self.data_dir.trim()));
         let settings_path = runtime_settings_path(&profile);
@@ -1057,33 +1051,90 @@ impl Settings {
         (!own.trim().is_empty()).then(|| normalise_runtime_value(key, own))
     }
 
-    /// The folder whose `data` subfolder is the root: the setting, else the one LARP runs on.
-    ///
-    /// The runtime moved from `Leonida\d3d12` to `Victoria\Larp\data`, and `play-larp.ps1` passes the
-    /// latter as `-Data` (see [`larp_data_root`]). What sits in there is already `7952987A\saves`, i.e.
-    /// what the old `d3d12` folder *contained*, so it is the profile itself: [`saves_root`] appends
-    /// another `data`, which is why the live folder is handed back as its own parent.
-    ///
-    /// [`saves_root`]: crate::saves::saves_root
+    /// Victoria's data folder (`VICKI_DATA_DIR`): the setting, else `%LOCALAPPDATA%\Victoria\data`.
+    /// Saves live under `<data>/7952987A/saves` (see [`crate::saves::saves_root`]).
     pub fn data_root(&self) -> PathBuf {
         let dir = self.data_dir.trim();
         if !dir.is_empty() {
             return PathBuf::from(dir);
         }
-        let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
-        let live = base.join("Victoria").join("Larp").join("data");
-        // `Victoria\Larp\data` is the profile; its parent plays the part `Leonida\d3d12` used to.
-        if live.join(crate::saves::TITLE_DIR).is_dir() {
-            return live.parent().map(Path::to_path_buf).unwrap_or(live);
-        }
-        base.join("Leonida").join("d3d12")
+        victoria_data_root()
     }
+}
+
+/// Mandy's old Tauri launcher config: `%APPDATA%\app.mandy.launcher\launcher-config.json`,
+/// or a portable `launcher-config.json` beside the launcher exe.
+fn legacy_config_path() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(PathBuf::from))
+    {
+        candidates.push(dir.join("launcher-config.json"));
+    }
+    if let Some(dir) = dirs::config_dir() {
+        candidates.push(dir.join("app.mandy.launcher").join("launcher-config.json"));
+    }
+    candidates.into_iter().find(|path| path.is_file())
+}
+
+/// Imports the old Mandy launcher's settings: folders, console, skip intro, advanced options
+/// and language. Its cache folder becomes `VICKI_CACHE_DIR` in Advanced.
+fn legacy_settings_from_json(text: &str) -> Option<Settings> {
+    let value = serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')).ok()?;
+    let paths = value.get("paths");
+    let launch = value.get("launch");
+    let str_at = |obj: Option<&serde_json::Value>, key: &str| {
+        obj.and_then(|v| v.get(key)).and_then(serde_json::Value::as_str).map(str::to_string)
+    };
+    let mut settings = Settings::default();
+    settings.game_dir = str_at(paths, "gameDir").unwrap_or_default();
+    settings.data_dir = str_at(paths, "dataDir").unwrap_or_default();
+    if let Some(console) = str_at(launch, "console") {
+        match console.as_str() {
+            "series-x" => {
+                settings.series_x = true;
+                settings.series_s = false;
+            }
+            "series-s" => {
+                settings.series_s = true;
+                settings.series_x = false;
+            }
+            _ => {}
+        }
+    }
+    if let Some(skip) = launch.and_then(|v| v.get("skipIntro")).and_then(serde_json::Value::as_bool) {
+        settings.skip_intro = skip;
+    }
+    settings.advanced = str_at(launch, "advanced").unwrap_or_default();
+    if let Some(cache) = str_at(paths, "cacheDir") {
+        let cache = cache.trim();
+        if !cache.is_empty() && !settings.advanced.contains("VICKI_CACHE_DIR") {
+            if !settings.advanced.trim().is_empty() {
+                settings.advanced.push('\n');
+            }
+            settings.advanced.push_str(&format!("VICKI_CACHE_DIR={cache}"));
+        }
+    }
+    if let Some(language) = value.get("language").and_then(serde_json::Value::as_str) {
+        settings.language = language.to_string();
+    }
+    settings.normalise();
+    Some(settings)
+}
+
+/// Victoria's default data folder (`VICKI_DATA_DIR`).
+pub fn victoria_data_root() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("Victoria")
+        .join("data")
 }
 
 pub fn config_dir() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("Leonida")
+        .join("Victoria")
 }
 
 pub fn config_path() -> PathBuf {
@@ -1094,14 +1145,13 @@ pub fn logs_dir() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("Victoria")
-        .join("Larp")
         .join("logs")
 }
 
 pub fn captures_dir() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("Leonida")
+        .join("Victoria")
         .join("captures")
 }
 
@@ -1213,29 +1263,42 @@ mod tests {
     }
 
     #[test]
+    fn legacy_mandy_launcher_settings_are_imported() {
+        let text = r#"{
+            "paths": {"gameDir": "D:\\Games\\Victoria", "dataDir": "D:\\MandyData", "cacheDir": "D:\\MandyCache"},
+            "launch": {"console": "series-x", "skipIntro": false, "advanced": "VICKI_FG_LIMIT_FPS=60"}
+        }"#;
+        let s = legacy_settings_from_json(text).expect("legacy config should import");
+        assert_eq!(s.game_dir, r"D:\Games\Victoria");
+        assert_eq!(s.data_dir, r"D:\MandyData");
+        assert!(s.series_x && !s.series_s);
+        assert!(!s.skip_intro);
+        assert!(s.advanced.contains("VICKI_FG_LIMIT_FPS=60"));
+        assert!(s.advanced.contains(r"VICKI_CACHE_DIR=D:\MandyCache"));
+    }
+
+    #[test]
     fn the_defaults_match_the_tk_launcher() {
         let settings = Settings::default();
         assert!(settings.dlss);
         assert!(settings.precompile);
         assert!(settings.check_updates);
         assert!(settings.fetch_needed);
-        assert!(settings.ab_alias_share);
-        assert!(settings.ab_pack_copies);
-        assert!(settings.ab_kept_mips);
-        assert!(settings.ab_driver_cache_trim);
-        assert!(settings.ab_record_priority);
         assert_eq!(settings.frame_gen, 0);
         assert_eq!(settings.fg_limit, "");
         assert_eq!(settings.language, "");
+        assert_eq!(settings.engine, "classic");
+    }
+
+    #[test]
+    fn engine_accepts_the_two_engines_and_nothing_else() {
+        let mut settings = Settings::default();
+        settings.engine = "native".into();
+        settings.normalise();
+        assert_eq!(settings.engine, "native");
+        settings.engine = "banana".into();
+        settings.normalise();
+        assert_eq!(settings.engine, "classic");
     }
 }
 
-/// LARP's existing per-user mod and SDK location.
-pub fn larp_local_root() -> PathBuf {
-    dirs::data_local_dir().unwrap_or_default().join("larp")
-}
-
-/// Victoria's LARP data is separate from both Mandy and standalone LARP.
-pub fn larp_data_root() -> PathBuf {
-    dirs::data_local_dir().unwrap_or_default().join("Victoria").join("Larp").join("data")
-}

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The runtime's save containers and the ZIP backups the Saves page makes and restores, ported from
-//! `tools/leonida_saves.py` (scan, backup, list_backups, restore).
+//! `tools/victoria_saves.py` (scan, backup, list_backups, restore).
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -28,8 +28,9 @@ pub struct Container {
     pub problem: String,
 }
 
+/// Mandy's data folder already holds the title folder (`<data>/7952987A/saves`).
 pub fn saves_root(data_root: &Path) -> PathBuf {
-    data_root.join("data").join(TITLE_DIR).join("saves")
+    data_root.join(TITLE_DIR).join("saves")
 }
 
 pub fn backups_dir(data_root: &Path) -> PathBuf {

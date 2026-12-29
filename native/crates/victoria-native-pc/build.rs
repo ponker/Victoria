@@ -1,0 +1,336 @@
+//! Compiles the programs of `shaders/` for the card (HLSL of ours, which `render/` has in it), with Microsoft's compiler: `DXC` names it, else the
+//! newest one of the Windows SDK is taken, which signs what it makes.
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+/// The usual engine's filters of the finished picture, as they stand there: for the text of their program ([`filters`]).
+#[allow(dead_code)]
+#[path = "../../../crates/victoria-gpu/src/color.rs"]
+mod color;
+#[allow(dead_code)]
+#[path = "../../../crates/victoria-gpu/src/finish.rs"]
+mod finish;
+/// What they ask of the rest of that engine, which nobody calls here.
+#[allow(dead_code)]
+mod hdr {
+    pub fn hdr_active() -> bool {
+        false
+    }
+}
+extern crate self as victoria_core;
+#[allow(dead_code)]
+pub mod i18n {
+    pub fn format(_: &str, _: &[&str]) -> String {
+        String::new()
+    }
+}
+
+/// Files of the usual engine that are parts of this one too, without their tests, which are of that engine. `src/classic.rs` has them in by their names.
+/// Of some only what stands before a line is taken: what comes after is about how that engine records, and `src/classic/` has the end this one needs.
+const CLASSIC: &[(&str, Option<&str>)] = &[
+    ("color.rs", None),
+    ("finish.rs", None),
+    ("frame/pacer.rs", None),
+    ("frame/steady/control.rs", None),
+    ("mvfg.rs", None),
+    ("mvfg.hlsl", None),
+    ("xess.rs", Some("/// The XeSS side of a context the title made.")),
+    ("overlay/advisor.rs", Some("/// `notice` as the overlay draws it")),
+    ("xefg.rs", None),
+    ("mfg.rs", None),
+    ("dlssnr.rs", None),
+    ("dlssnr/backoff.rs", None),
+    ("firefly/temporal.rs", Some("static GIVEN_UP: OnceLock<String>")),
+    ("subrender/wakes.rs", None),
+    ("list/notes/tape.rs", None),
+];
+/// Those of them that are not of `victoria-gpu`: the folder their names go from.
+const OF_ANOTHER: &[(&str, &str)] = &[("subrender/wakes.rs", "../../../apps/victoria/src")];
+/// What is another thing here: where the program is, beside which some libraries lie.
+const INSTEAD: &[(&str, &str, &str)] = &[
+    // (Only the library NVIDIA signed, by way of the driver: nothing that loads another one is here.)
+    ("dlssnr.rs", "mod backoff;\nmod caller;\nmod digest;\nmod direct;\n", "#[path = \"dlssnr/backoff.rs\"]\nmod backoff;\nuse crate::neural::{caller, direct};\n"),
+    ("dlssnr.rs", "Card::Earlier => Err(Lacks::Compat),", "Card::Earlier => Err(Lacks::Card),"),
+    ("dlssnr.rs", "    let _direct = list.list.section();\n", ""),
+    ("xess.rs", "std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf))", "crate::folder_with(\"xess\", LIBRARY)"),
+    (
+        "xefg.rs",
+        "    let exe = std::env::current_exe().map_err(|e| format!(\"the exe's folder is not known ({e})\"))?;\n    let parent = exe.parent().ok_or(\"the exe has no folder\")?;\n",
+        "    let parent = crate::folder_with(\"xess\", FG_DLL).ok_or(\"the exe has no folder\")?;\n",
+    ),
+    // (Its switch has a name of this engine's, and its wait goes on through what measures there.)
+    ("subrender/wakes.rs", "victoria_gpu::frame::comes_with_steady(\"VICKI_PHASES_WAKE_LATE\")", "crate::recording::wakes_late()"),
+    ("subrender/wakes.rs", "wait: base + w.wait.target,", "wait: crate::recording::waits_through(base + w.wait.target),"),
+    ("subrender/wakes.rs", "victoria_loader::", "victoria_native_loader::"),
+    ("subrender/wakes.rs", "VICKI_PHASES_WAKE_LATE", "VICKI_NATIVE_PHASES_WAKE_LATE"),
+    ("subrender/wakes.rs", "pub(super) fn", "pub fn"),
+    ("list/notes/tape.rs", "use crate::object::This;", "pub type This = *const std::ffi::c_void;"),
+    ("list/notes/tape.rs", "pub(super) ", "pub "),
+    ("overlay/advisor.rs", "victoria_menu::input::function_name(MENU_KEY.load(Ordering::Relaxed))", "Some(format!(\"F{}\", MENU_KEY.load(Ordering::Relaxed).wrapping_sub(0x6F)))"),
+];
+
+/// Their modules, which are those of the usual engine; `<...>` is where the files are, `[...]` this crate's own `src/classic`. (A path of a module may be
+/// made of nothing.)
+const CLASSIC_MODULES: &str = r##"
+#[path = "<color.rs>"]
+pub mod color;
+#[path = "<finish.rs>"]
+pub mod finish;
+pub mod frame {
+    pub fn current() -> u64 {
+        crate::render::frames::now()
+    }
+    #[path = "<frame/pacer.rs>"]
+    pub mod pacer;
+    pub mod steady {
+        #[path = "<frame/steady/control.rs>"]
+        mod control;
+        include!("[steady.rs]");
+    }
+}
+#[path = "<mvfg.rs>"]
+pub mod mvfg;
+#[path = "<xess.rs>"]
+pub mod xess;
+#[path = "<xefg.rs>"]
+pub mod xefg;
+#[path = "<mfg.rs>"]
+pub mod mfg;
+#[path = "<dlssnr.rs>"]
+pub mod dlssnr;
+#[path = "<overlay/advisor.rs>"]
+pub mod advisor;
+pub mod firefly {
+    #[path = "<firefly/temporal.rs>"]
+    pub mod temporal;
+}
+#[path = "<subrender/wakes.rs>"]
+pub mod wakes;
+#[path = "<list/notes/tape.rs>"]
+pub mod tape;
+"##;
+
+/// Puts them beside what else is made here. What they say of their own crate is of [`src/classic.rs`] here.
+fn classic(out: &Path) {
+    let from = Path::new("../../../crates/victoria-gpu/src");
+    let to = out.join("classic");
+    let slashes = |path: &Path| path.display().to_string().replace('\\', "/");
+    let own = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it")).join("src/classic");
+    for &(file, before) in CLASSIC {
+        let path = OF_ANOTHER.iter().find(|(of, _)| *of == file).map_or(from, |(_, folder)| Path::new(folder)).join(file);
+        println!("cargo:rerun-if-changed={}", path.display());
+        let mut source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())).replace('\r', "");
+        for (_, there, here) in INSTEAD.iter().filter(|(of, ..)| *of == file) {
+            assert!(source.contains(there), "{} has no `{there}` any more", path.display());
+            source = source.replace(there, here);
+        }
+        if let Some(line) = before {
+            let end = source.find(line).unwrap_or_else(|| panic!("{} has no `{line}` any more", path.display()));
+            source.truncate(end);
+            let name = Path::new(file).file_name().expect("a file").to_string_lossy();
+            source += &format!("include!(\"{}/{name}\");\n", slashes(&own));
+        }
+        let tests = source.rfind("\n#[cfg(test)]\nmod tests").unwrap_or(source.len());
+        let to = to.join(file);
+        std::fs::create_dir_all(to.parent().expect("a folder")).expect("a folder for the usual engine's files");
+        std::fs::write(to, source[..tests].replace("crate::", "crate::classic::")).expect("a file of the usual engine's");
+    }
+    let modules = CLASSIC_MODULES.replace("\"<", &format!("\"{}/", slashes(&to))).replace("\"[", &format!("\"{}/", slashes(&own))).replace(">\"", "\"").replace("]\")", "\")");
+    std::fs::write(to.join("modules.rs"), modules).expect("writing modules.rs");
+}
+
+/// The text of the filters' program, for `shaders/finished.hlsl`.
+fn filters(out: &Path) {
+    std::fs::write(out.join("filters.hlsl"), format!("{}{}", color::HLSL, finish::hlsl())).expect("writing filters.hlsl");
+}
+
+/// Each program: its name, its source, the kind, where it begins, and what else it is compiled with.
+const PROGRAMS: &[(&str, &str, &str, &str, &[&str])] = &[
+    ("cas", "cas", "cs_6_0", "main", &[]),
+    ("cas_hdr", "cas", "cs_6_0", "main", &["-DCAS_HDR=1"]),
+    ("rcas", "rcas", "cs_6_0", "main", &[]),
+    ("rcas_hdr", "rcas", "cs_6_0", "main", &["-DRCAS_HDR=1"]),
+    ("nis", "nis", "cs_6_0", "main", &["-HV", "2018", "-DNIS_HDR_MODE=0", "-DNIS_CLAMP_OUTPUT=1"]),
+    ("nis_hdr", "nis", "cs_6_0", "main", &["-HV", "2018", "-DNIS_HDR_MODE=1", "-DNIS_CLAMP_OUTPUT=0"]),
+    ("estimate_keep", "estimate", "cs_6_6", "keep", &["-HV", "2018"]),
+    ("estimate_mean", "estimate", "cs_6_6", "mean", &["-HV", "2018"]),
+    ("estimate_place", "estimate", "cs_6_6", "place", &["-HV", "2018"]),
+    ("estimate_gather", "estimate", "cs_6_6", "gather", &["-HV", "2018"]),
+    ("estimate_gather_more", "estimate", "cs_6_6", "gather_more", &["-HV", "2018"]),
+    ("estimate_raise", "estimate", "cs_6_6", "raise", &["-HV", "2018"]),
+    ("estimate_clear_air", "estimate", "cs_6_6", "clear_air", &["-HV", "2018"]),
+    ("estimate_reflect_light", "estimate", "cs_6_6", "reflect_light", &["-HV", "2018"]),
+    ("estimate_bound_light", "estimate", "cs_6_6", "bound_light", &["-HV", "2018"]),
+    ("estimate_neutral", "estimate", "cs_6_6", "neutral", &["-HV", "2018"]),
+    ("estimate_nothing", "estimate", "cs_6_6", "nothing", &["-HV", "2018"]),
+    ("estimate_measured", "estimate", "cs_6_6", "measured", &["-HV", "2018"]),
+    ("estimate_corner", "estimate", "vs_6_6", "corner", &["-HV", "2018"]),
+    ("estimate_mirror", "estimate", "ps_6_6", "mirror", &["-HV", "2018"]),
+    ("glass_panes_look", "glass_panes", "cs_6_0", "main", &["-DLOOK"]),
+    ("glass_panes_even", "glass_panes", "cs_6_0", "main", &[]),
+    ("guides", "guides", "cs_6_0", "main", &[]),
+    ("quad_mask", "quad_mask", "ps_6_0", "main", &[]),
+    ("rays_triangles", "rays", "cs_6_6", "triangles", &[]),
+    ("rays_corners", "rays", "cs_6_6", "corners", &[]),
+    ("rays_positions", "rays", "cs_6_6", "positions", &[]),
+    ("rays_instances", "rays", "cs_6_6", "instances", &[]),
+    ("alike_corner", "alike", "vs_6_6", "corner", &[]),
+    ("rectangles", "rectangles", "gs_6_0", "main", &[]),
+    ("rectangles_c4_t2", "rectangles", "gs_6_0", "main", &["-DCOLOUR=float4", "-DFIRST=float2"]),
+    ("noughts", "noughts", "cs_6_6", "main", &[]),
+    ("exposure", "exposure", "cs_6_0", "main", &[]),
+    ("rectangles_t2", "rectangles", "gs_6_0", "main", &["-DFIRST=float2"]),
+    ("rectangles_t4", "rectangles", "gs_6_0", "main", &["-DFIRST=float4"]),
+    ("rectangles_t4_t4", "rectangles", "gs_6_0", "main", &["-DFIRST=float4", "-DSECOND=float4"]),
+    ("rr_energy", "rr_energy", "cs_6_0", "main", &[]),
+    ("rr_glass", "rr_glass", "cs_6_0", "main", &[]),
+    ("rr_light", "rr_light", "cs_6_0", "main", &[]),
+    ("rr_motion", "rr_motion", "cs_6_0", "main", &[]),
+    ("rr_objects_take", "rr_objects", "cs_6_0", "take", &[]),
+    ("rr_objects_ask", "rr_objects", "cs_6_0", "ask", &[]),
+    ("rr_objects_pair", "rr_objects", "cs_6_0", "pair", &[]),
+    ("rr_objects_reset", "rr_objects", "cs_6_0", "reset", &[]),
+    ("rr_objects_keep", "rr_objects", "cs_6_0", "keep", &[]),
+    ("rr_own", "rr_own", "cs_6_0", "main", &[]),
+    ("rr_skin", "rr_skin", "cs_6_0", "main", &[]),
+    ("rr_water", "rr_water", "cs_6_0", "main", &[]),
+    ("sampler_places", "sampler_places", "cs_6_0", "main", &[]),
+    ("screen_corner", "screen", "vs_6_6", "corner", &[]),
+    ("screen_texel", "screen", "ps_6_6", "texel", &[]),
+    ("screen_pane", "screen", "ps_6_6", "pane", &[]),
+    ("screen_finished", "finished", "ps_6_6", "finished_texel", &["-HV", "2018"]),
+    ("sheet_range", "sheet", "cs_6_6", "range", &[]),
+    ("sheet_tile", "sheet", "cs_6_6", "tile", &[]),
+    ("stretch", "stretch", "cs_6_0", "main", &[]),
+    ("wake", "wake", "cs_6_0", "main", &[]),
+    ("warp_edges", "warp_edges", "cs_6_0", "main", &[]),
+    ("warp_field", "warp_field", "cs_6_0", "main", &[]),
+    ("earlier_depth", "earlier_depth", "cs_6_0", "main", &[]),
+    ("fog_even", "fog_even", "cs_6_0", "main", &[]),
+    ("water_gather", "water_gather", "cs_6_0", "main", &[]),
+    ("0e90505eff274aa4", "programs/0e90505eff274aa4.compute", "cs_6_6", "main", OF_THE_GAME),
+    ("0aa7934094794dbf", "programs/0aa7934094794dbf.compute", "cs_6_6", "main", OF_THE_GAME),
+];
+/// Those that stand in the place of one of the pack's (`render/renewed.rs`), as the pack's are made.
+const OF_THE_GAME: &[&str] = &["-HV", "2021", "-O3", "-Qstrip_reflect", "-Qstrip_debug", "-DVICKI_NATIVE_VIEW_HEAP_SIZE=1000000u"];
+
+fn compiler() -> PathBuf {
+    if let Some(named) = std::env::var_os("DXC").filter(|d| !d.is_empty()) {
+        return named.into();
+    }
+    let kits = Path::new(r"C:\Program Files (x86)\Windows Kits\10\bin");
+    let newest = std::fs::read_dir(kits).into_iter().flatten().flatten().map(|v| v.path().join(r"x64\dxc.exe")).filter(|p| p.is_file()).max();
+    newest.unwrap_or_else(|| "dxc".into())
+}
+
+/// What is made of a source: its name, source, profile, where it begins, what else the compiler is told.
+type Made = (&'static str, &'static str, &'static str, &'static str, &'static [&'static str]);
+
+macro_rules! shorter {
+    ($(($hash:literal, $stage:ident, $binds:literal, $nvidia:literal, $name:literal, $profile:literal, $source:literal, [$($more:literal),*])),* $(,)?) => {
+        &[$((concat!("shorter-", $name), concat!("shorter/", $source), $profile, "main", &["-HV", "2021", "-O3", "-Qstrip_reflect", "-Qstrip_debug", $($more),*])),*]
+    };
+}
+
+/// The programs of the lamps' shadow atlas, whose sources are the pack's: the five that trace, and the two filters.
+const LAMPS: ([&str; 5], [&str; 2]) =
+    (["96ccb14ef981fd85", "0e64f14fae060d04", "002e93a6cc2aa355", "dbdbf36298727135", "07c93bfb77fecebb"], ["b1eb5db361c10621", "c07823591d4c66c0"]);
+const REPLACE: &str = "../../pack/shaders/replace";
+
+/// Those as `render/renewed.rs` has them (`shadow_atlas_byte.hlsli`), each in the two forms a pack may have it in: one that traces as it is and with every ray
+/// a miss, a filter with its views at registers and in the heap.
+fn lamps(dxc: &Path, out: &Path) {
+    println!("cargo:rerun-if-changed={REPLACE}");
+    let traced = LAMPS.0.iter().flat_map(|hash| [(hash, "", "", ""), (hash, "-no-rays", "#include \"no_rays.hlsli\"\n", "")]);
+    let filters = LAMPS.1.iter().flat_map(|hash| [(hash, "-tabled", "", "-DVICKI_NATIVE_PACK_TABLES"), (hash, "", "", "")]);
+    for (hash, form, before, more) in traced.chain(filters) {
+        let name = format!("lamps-{hash}{form}");
+        let source = out.join(format!("{name}.hlsl"));
+        std::fs::write(&source, format!("{before}#include \"{hash}.compute.hlsl\"\n")).expect("a source of the lamps' shadows");
+        let run = Command::new(dxc)
+            .args(["-nologo", "-T", "cs_6_6", "-E", "main"])
+            .args(OF_THE_GAME)
+            .arg("-DVICKI_NATIVE_PLAIN_LAMPS")
+            .args(Some(more).filter(|more| !more.is_empty()))
+            .args(["-I", REPLACE])
+            .arg(&source)
+            .arg("-Fo")
+            .arg(out.join(format!("{name}.dxil")))
+            .output()
+            .unwrap_or_else(|e| panic!("{}: {e}; name the compiler in DXC", dxc.display()));
+        assert!(run.status.success(), "{name}: {}", String::from_utf8_lossy(&run.stderr));
+    }
+}
+
+/// The game's programs in a shorter form (`render/shorter.rs`).
+const SHORTER: &[Made] = include!("src/render/shorter/list.rs");
+
+fn programs(out: &Path) {
+    println!("cargo:rerun-if-changed=shaders");
+    println!("cargo:rerun-if-changed=src/render/shorter/list.rs");
+    println!("cargo:rerun-if-env-changed=DXC");
+    let (dxc, next, failed) = (compiler(), AtomicUsize::new(0), Mutex::new(Vec::new()));
+    let all: Vec<&Made> = PROGRAMS.iter().chain(SHORTER).collect();
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while let Some((name, source, kind, begins, more)) = all.get(next.fetch_add(1, Relaxed)) {
+                    let run = Command::new(&dxc)
+                        .args(["-nologo", "-T", kind, "-E", begins])
+                        .args(*more)
+                        .args(["-I", "shaders/programs", "-I"])
+                        .arg(out)
+                        .arg("-Fo")
+                        .arg(out.join(format!("{name}.dxil")))
+                        .arg(format!("shaders/{}.hlsl", source.trim_end_matches(".hlsl")))
+                        .output();
+                    match run {
+                        Ok(run) if run.status.success() => {}
+                        Ok(run) => failed.lock().unwrap().push(format!("{name}: {}", String::from_utf8_lossy(&run.stderr))),
+                        Err(e) => failed.lock().unwrap().push(format!("{}: {e}; name the compiler in DXC", dxc.display())),
+                    }
+                }
+            });
+        }
+    });
+    let failed = failed.into_inner().unwrap();
+    assert!(failed.is_empty(), "programs for the card:\n{}", failed.join("\n"));
+    lamps(&dxc, out);
+}
+
+/// Lists that are handed in when it is built, for they are not kept in the source: `VICKI_NATIVE_USUAL=<file>`, the names of what runs usually draw
+/// with (`render/usual.rs`, whose tests make the file), and `VICKI_NATIVE_ELSEWHERE=<file>`, pipelines met on other PCs (`render/created.rs`). Without
+/// them there are none.
+fn handed_in(out: &Path) {
+    let given = |variable: &str, to: &str| {
+        println!("cargo:rerun-if-env-changed={variable}");
+        let list = match std::env::var_os(variable).filter(|file| !file.is_empty()) {
+            Some(file) => {
+                println!("cargo:rerun-if-changed={}", Path::new(&file).display());
+                std::fs::read(&file).unwrap_or_else(|e| panic!("{variable}: {}: {e}", Path::new(&file).display()))
+            }
+            None => Vec::new(),
+        };
+        std::fs::write(out.join(to), &list).unwrap_or_else(|e| panic!("writing {to}: {e}"));
+        list
+    };
+    assert!(given("VICKI_NATIVE_USUAL", "usual.bin").len().is_multiple_of(16), "VICKI_NATIVE_USUAL is no list of names");
+    let elsewhere = given("VICKI_NATIVE_ELSEWHERE", "elsewhere.bin");
+    assert!(elsewhere.is_empty() || elsewhere.starts_with(b"LNPSOS01"), "VICKI_NATIVE_ELSEWHERE is no list of pipelines");
+}
+
+fn main() {
+    println!("cargo:rustc-check-cfg=cfg(victoria_native_profile_train)");
+    println!("cargo:rerun-if-env-changed=VICKI_NATIVE_PROFILE_TRAIN");
+    if std::env::var("VICKI_NATIVE_PROFILE_TRAIN").as_deref() == Ok("1") {
+        println!("cargo:rustc-cfg=victoria_native_profile_train");
+    }
+    println!("cargo:rerun-if-changed=build.rs");
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets it"));
+    classic(&out);
+    filters(&out);
+    programs(&out);
+    handed_in(&out);
+}

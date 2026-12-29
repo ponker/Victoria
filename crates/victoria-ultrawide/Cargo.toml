@@ -1,0 +1,17 @@
+[package]
+name = "victoria-ultrawide"
+description = "The title at the size of a screen wider than 16:9: its shape, its interface and its map laid out for it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+victoria-core.workspace = true
+victoria-game.workspace = true
+victoria-loader.workspace = true
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Memory"] }
+
+[lints]
+workspace = true

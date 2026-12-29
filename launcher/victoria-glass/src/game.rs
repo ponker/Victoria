@@ -11,10 +11,11 @@
 //! title may also have been started from `Play-Victoria.cmd` or by hand, and a second launcher, an editor, or a
 //! debugger all see the same desktop.
 
-/// The title's image name. Matched case-insensitively: the release runs `bin\victoria.exe`, and
-/// `larp.exe` is the older runtime it kept beside it (`larp-preview8.exe` does not count â€” it is not
-/// running).
-pub const GAME_IMAGE: &str = "victoria.exe";
+/// The game's image names, matched case-insensitively as Windows compares them: the usual engine's
+/// `victoria.exe` (the release runs `bin\victoria.exe`; `larp.exe` is the older runtime it kept
+/// beside it, and `larp-preview8.exe` does not count), and the native engine's
+/// `victoria-native.exe` and `victoria-native-game.exe`.
+pub const GAME_IMAGES: [&str; 3] = ["victoria.exe", "victoria-native.exe", "victoria-native-game.exe"];
 
 /// How often the process list is looked at. Cheap, but no need to do it every frame.
 const POLL: std::time::Duration = std::time::Duration::from_millis(500);
@@ -48,18 +49,53 @@ mod sys {
         fn Process32FirstW(snapshot: *mut core::ffi::c_void, entry: *mut ProcessEntry) -> i32;
         fn Process32NextW(snapshot: *mut core::ffi::c_void, entry: *mut ProcessEntry) -> i32;
         fn CloseHandle(handle: *mut core::ffi::c_void) -> i32;
+        fn EnumWindows(callback: extern "system" fn(*mut core::ffi::c_void, isize) -> i32, lparam: isize) -> i32;
+        fn GetWindowThreadProcessId(window: *mut core::ffi::c_void, pid: *mut u32) -> u32;
+        fn IsWindowVisible(window: *mut core::ffi::c_void) -> i32;
     }
 
     const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
 
-    /// True if any process on the desktop has this image name, compared as Windows compares them.
-    pub fn is_running(image: &str) -> bool {
-        !pids(image).is_empty()
+    /// What [`look_for_window`] is looking for and what it found.
+    struct Search<'a> {
+        pids: &'a [u32],
+        found: bool,
     }
 
-    /// The process ids whose image name is `image`, compared as Windows compares them.
-    pub fn pids(image: &str) -> Vec<u32> {
-        snapshot().into_iter().filter(|(name, _)| name.eq_ignore_ascii_case(image)).map(|(_, id)| id).collect()
+    /// Stops the enumeration at the first visible top-level window of one of the game's processes.
+    extern "system" fn look_for_window(window: *mut core::ffi::c_void, lparam: isize) -> i32 {
+        // SAFETY: `lparam` is the `&mut Search` `any_visible` passes to `EnumWindows`.
+        let search = unsafe { &mut *(lparam as *mut Search) };
+        let mut pid = 0u32;
+        // SAFETY: `window` is a handle `EnumWindows` handed over; `pid` is a valid out pointer.
+        let known = unsafe { GetWindowThreadProcessId(window, &mut pid) } != 0;
+        // SAFETY: `window` is a live window handle during the enumeration.
+        if known && search.pids.contains(&pid) && unsafe { IsWindowVisible(window) } != 0 {
+            search.found = true;
+            return 0;
+        }
+        1
+    }
+
+    /// Whether any process in `pids` shows a visible top-level window: the title's window, once it
+    /// is on screen. The preload's `victoria.exe` workers run without a window, so they do not count.
+    pub fn any_visible(pids: &[u32]) -> bool {
+        if pids.is_empty() {
+            return false;
+        }
+        let mut search = Search { pids, found: false };
+        // SAFETY: `look_for_window` does not unwind and `search` outlives the call.
+        unsafe { EnumWindows(look_for_window, (&mut search as *mut Search) as isize) };
+        search.found
+    }
+
+    /// The process ids whose image name is one of `images`, compared as Windows compares them.
+    pub fn pids_of(images: &[&str]) -> Vec<u32> {
+        snapshot()
+            .into_iter()
+            .filter(|(name, _)| images.iter().any(|image| name.eq_ignore_ascii_case(image)))
+            .map(|(_, id)| id)
+            .collect()
     }
 
     /// The image name and id of every process on the desktop, read at once, or none if the table cannot be
@@ -87,14 +123,8 @@ mod sys {
 
 #[cfg(not(windows))]
 mod sys {
-    /// No process table to read: assume the game is up, which stops the backdrop rather than animating
-    /// for a window nobody is looking at.
-    pub fn is_running(_image: &str) -> bool {
-        true
-    }
-
-    /// No process table to read: nothing to end by name.
-    pub fn pids(_image: &str) -> Vec<u32> {
+    /// No process table to read.
+    pub fn pids_of(_images: &[&str]) -> Vec<u32> {
         Vec::new()
     }
 
@@ -102,17 +132,30 @@ mod sys {
     pub fn snapshot() -> Vec<(String, u32)> {
         Vec::new()
     }
+
+    /// No window table to read.
+    pub fn any_visible(_pids: &[u32]) -> bool {
+        false
+    }
 }
 
 /// Answers "is the game running", and whose processes they are, at most every [`POLL`].
 pub struct Watcher {
     pids: Vec<u32>,
     checked: Option<std::time::Instant>,
+    /// Whether a visible window of the game's processes was there when the table was last read.
+    window: bool,
 }
 
 impl Watcher {
     pub fn new() -> Self {
-        Self { pids: Vec::new(), checked: None }
+        Self { pids: Vec::new(), checked: None, window: false }
+    }
+
+    /// Whether the game's window is on screen, read with the same poll as [`Self::pids`].
+    pub fn window_open(&mut self) -> bool {
+        self.pids();
+        self.window
     }
 
     /// Whether the title is up, re-reading the process table when the last answer is stale.
@@ -127,7 +170,8 @@ impl Watcher {
         let stale = self.checked.map_or(true, |at| now.duration_since(at) >= POLL);
         if stale {
             self.checked = Some(now);
-            self.pids = sys::pids(GAME_IMAGE);
+            self.pids = sys::pids_of(&GAME_IMAGES);
+            self.window = sys::any_visible(&self.pids);
         }
         self.pids.clone()
     }
@@ -178,12 +222,16 @@ mod tests {
 
     #[test]
     fn the_game_is_not_named_by_mistake() {
-        assert_eq!(GAME_IMAGE, "victoria.exe");
+        assert_eq!(GAME_IMAGES, ["victoria.exe", "victoria-native.exe", "victoria-native-game.exe"]);
         // Windows compares image names case-insensitively; the launcher must not be caught by its own
         // name, and the game must not be missed because of capitalisation.
-        assert!("VICTORIA.EXE".eq_ignore_ascii_case(GAME_IMAGE));
-        assert!(!"victoria glass.exe".eq_ignore_ascii_case(GAME_IMAGE));
-        assert!(!"victoria launcher.exe".eq_ignore_ascii_case(GAME_IMAGE));
+        let matches = |name: &str| GAME_IMAGES.iter().any(|image| name.eq_ignore_ascii_case(image));
+        assert!(matches("VICTORIA.EXE"));
+        assert!(matches("VICTORIA-NATIVE.EXE"));
+        assert!(matches("victoria-native-game.EXE"));
+        assert!(!matches("victoria launcher.exe"));
+        assert!(!matches("victoria glass.exe"));
+        assert!(!matches("victoria-native.exe.bak"));
     }
 
     #[test]
@@ -191,6 +239,7 @@ mod tests {
         let mut watcher = Watcher::new();
         // Must not panic and must return a plain answer before any polling has happened.
         let _ = watcher.running();
+        let _ = watcher.window_open();
     }
 
     /// The table is read with the kernel's layout, so names come back as names. A wrong `PROCESSENTRY32W` reads

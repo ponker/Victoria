@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The graphics cards Windows has drivers for, and what a start may ask of them. This is the Rust side of
-//! `tools/leonida_launcher.py`'s `read_display_class`, `card_entries`, `card_facts`, `for_card`, `card_mask`,
+//! `tools/victoria_launcher.py`'s `read_display_class`, `card_entries`, `card_facts`, `for_card`, `card_mask`,
 //! `needed_files` and `adapter_options`.
 
 use crate::settings::Settings;

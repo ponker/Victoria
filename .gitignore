@@ -1,89 +1,67 @@
-# ---- never commit the game or anything made from it ----
-# (archives, executables, carved files, shaders, textures, models, audio, reports that quote game data)
-reports/
-work/
-/assets/*
-!/assets/logo.png
-!/assets/logo.svg
-!/assets/victoria-logo.png
-!/assets/victoria-hero.png
-# The launcher's Home art (free to use, confirmed by the owner on 2026-12-05).
-!/assets/hero.png
-# Game logo supplied by the project owner for the launcher.
-!/assets/game-logo.png
-# Miami Sunset by Joe deSousa, CC0 (Wikimedia Commons).
-!/assets/miami-sunset.png
-!/assets/victoria-wordmark.png
-# Victoria's own mark: the launcher's window image and the icon the executables carry (scripts\build-ico.ps1).
-!/assets/victoria-icon.png
-!/assets/victoria-icon.ico
-!/assets/victoria-icon-256.png
-!/assets/victoria-fin-transparent.png
-carve/
-# rpf9-explorer's index cache (archive paths and entry names); see "Full-scan indexes" in docs/design.md
-RpfPreview/
-*.rpf
-*.ttpf
-*.xvd
-*.msixvc
-*.dxbc
-*.fssm
-*.spv
-*.spvasm
-*.dds
-*.bk2
-*.awc
-*.r9modeldata
-*.obj
-*.glb
-*.ogg
-*.wav
-*.navmesh-decode.json
+/target
+**/*.rs.bk
 
-# ---- build output and caches ----
-/ucode.elf
-build/
-build-*/
-bin/
-obj/
-target/
+# Agility SDK 1.620 runtime DLLs beside victoria.exe (local, from the Victoria 0.2.0 package)
+/d3d12/D3D12Core.dll
+/d3d12/d3d12SDKLayers.dll
+
+# Python bytecode
 __pycache__/
-.pytest_cache/
 *.pyc
-*.exe
-*.dll
-*.pdb
-*.ilk
-*.lib
-*.exp
-*.log
-.vs/
 
-# Predictor profiles are fitted from the user's own texture pools.
-*.bcph
-*.bcph.stamp
-/game-folder.txt
-# Optional Travers trainer binaries and local configuration stay out of the source tree.
-/trainer/*
-!/trainer/menyoo/
-/trainer/menyoo/*
-!/trainer/menyoo/Victoria.ini
-!/trainer/menyoo/Victoria.png
-!/trainer/menyoo/en-VI.json
-!/trainer/menyoo/menyooConfig.ini
-!/trainer/menyoo/Fonts/
-/trainer/menyoo/Fonts/*
-!/trainer/menyoo/Fonts/Metropolis-Black.otf
-!/trainer/menyoo/Fonts/METROPOLIS-UNLICENSE.txt
-!/trainer/README.txt
-# OptiScaler: Victoria's settings and the licence texts; its binaries are fetched from its release (get-optiscaler.ps1).
-/optiscaler/*
-!/optiscaler/README.txt
-!/optiscaler/OptiScaler.ini
-!/optiscaler/OptiScaler-LARP.ini
-!/optiscaler/Licenses/
-/optiscaler/Licenses/*
-!/optiscaler/Licenses/OptiScaler_LICENSE.txt
-!/optiscaler/Licenses/fakenvapi_LICENSE.txt
+# Runtime packages installed in the bench root (local copies, verified against launcher/src-tauri/src/runtimes.rs pins)
+/dlss/
+/streamline/
+/mfg/
+/fsr/
+/dlss-nr-compat/
+/SDL3.dll
+
+# VISE 0.9.5 beside victoria.exe (local copies from the Victoria v0.2.0 release bin folder, plus state the
+# launcher writes when VISE is switched off or an item is parked)
+/xinput1_4.dll
+/xinput1_4.dll.off
+/xinput1_4.dll.disabled
+/vise_core.dll
+/vise.ini
+/vise.log
+/vise-bundle.json
+/VISE-README.md
+/profiles/
+/plugins/
+/scripts/lib/
+/scripts/.disabled/
+/scripts/.data/
+/scripts/*.luau
+
+# Bench built files and Victoria 0.2.0 Menyoo binary (release package / local only)
 /Victoria Launcher.exe
+/victoria.exe
+/leonida.exe
+/mods/MenyooDX12.dll
+/menyooStuff/*.log
+/launcher/victoria-glass/target/
 
+# Local copies from the frozen Victoria v0.2.0 release and the bench build, beside victoria.exe (not for commits)
+/shader-replace/
+/controls.ini
+/mods/ViceHook.dll
+/mods/ViceHook.log
+
+# Native engine build outputs (built by scripts/build_native.ps1; not for commits)
+/native/target/
+/native/victoria-native.exe
+/native/victoria_native.dll
+/native/make-pack.exe
+/native/D3D12/
+
+# Run logs and state written beside the exe while playing (not for commits)
+/RTXMFG-*
+/RTX40MFG-UI*
+/game-folder.txt
+/vise.log
+/mods/*.log
+/plugins/*.log
+/plugins/*.orig
+/menyooStuff/*.log
+/launcher/rust-glass/target/

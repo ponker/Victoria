@@ -3,9 +3,10 @@
 //! Everything the Mods page manages:
 //!
 //! * `mods/*/mod.json`: the Lua/archetype mods and the switch that turns one on or off.
-//! * Native `.dll` / `.asi` files in the runtime's native mod folders (root `mods`, `bin/mods`,
-//!   `%LOCALAPPDATA%\larp\mods`, plus an optional custom folder), in the order the runtime loads them.
-//! * VISE in `<repo>/bin`: the entry proxy (`xinput1_4.dll`), its `vise.ini` folders, plugins and scripts.
+//! * Native `.dll` / `.asi` files in Mandy's native mod folders (bench `mods`,
+//!   `%LOCALAPPDATA%\Victoria\mods`), in the order the runtime loads them.
+//! * VISE beside `victoria.exe` in the bench root: the entry proxy (`xinput1_4.dll`), its `vise.ini`
+//!   folders, plugins and scripts.
 //!
 //! Nothing here executes a mod or a DLL. Toggles are plain, no-overwrite renames.
 
@@ -26,6 +27,13 @@ const PROXY_OFF: &str = "xinput1_4.dll.off";
 const PROXY_DISABLED: &str = "xinput1_4.dll.disabled";
 const VISE_INI_LIMIT: u64 = 256 * 1024;
 const PROXY_READ_LIMIT: u64 = 16 * 1024 * 1024;
+
+/// The folder VISE runs from. Windows resolves the `xinput1_4.dll` proxy from the folder of the
+/// executable that imports XInput: in this bench that is the root `victoria.exe`, so VISE's files
+/// sit in the bench root beside it, not under `bin/`.
+pub fn vise_dir(repo: &Path) -> PathBuf {
+    repo.to_path_buf()
+}
 
 #[derive(Clone, Debug)]
 pub struct ModRow {
@@ -234,29 +242,19 @@ fn same_path(a: &Path, b: &Path) -> bool {
     norm(a) == norm(b)
 }
 
-fn local_larp_mods_dir() -> Option<PathBuf> {
+fn local_mods_dir() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .or_else(dirs::data_local_dir)?;
-    Some(base.join("larp").join("mods"))
+    Some(base.join("Victoria").join("mods"))
 }
 
-/// The native mod folders in runtime load order: a custom mods folder first when set
-/// (`LARP_MODS_DIR`), then `<repo>/mods`, `<repo>/bin/mods`, and local app data.
-pub fn native_folders(repo: &Path, custom: Option<&Path>) -> Vec<NativeFolder> {
-    let mut folders = Vec::new();
-    if let Some(custom) = custom.filter(|p| !p.as_os_str().is_empty()) {
-        folders.push(NativeFolder { path: custom.to_path_buf(), label: "Custom mods folder" });
-    }
-    for (path, label) in [
-        (repo.join("mods"), "Runtime mods"),
-        (repo.join("bin").join("mods"), "Runner bin/mods"),
-    ] {
-        if !folders.iter().any(|f| same_path(&f.path, &path)) {
-            folders.push(NativeFolder { path, label });
-        }
-    }
-    if let Some(local) = local_larp_mods_dir()
+/// The native mod folders in Mandy's load order: the bench's `mods` folder, then
+/// `%LOCALAPPDATA%\Victoria\mods`. (Mandy also checks its executable folder's `mods`; in the
+/// bench that is the same `mods` folder or the build output's, which has no source mods.)
+pub fn native_folders(repo: &Path, _custom: Option<&Path>) -> Vec<NativeFolder> {
+    let mut folders = vec![NativeFolder { path: repo.join("mods"), label: "Install mods" }];
+    if let Some(local) = local_mods_dir()
         && !folders.iter().any(|f| same_path(&f.path, &local))
     {
         folders.push(NativeFolder { path: local, label: "Local app data" });
@@ -511,7 +509,7 @@ pub struct ViseConfig {
 
 #[derive(Clone, Debug)]
 pub struct ViseInfo {
-    /// The runner's bin folder, where `vise_core.dll` lives.
+    /// The runner folder beside `victoria.exe`, where `vise_core.dll` lives.
     pub dir: PathBuf,
     pub proxy: ProxyState,
     pub config: Option<ViseConfig>,
@@ -539,7 +537,7 @@ impl ViseInfo {
     }
 }
 
-/// A safe relative folder from `vise.ini`, resolved under the runner's bin directory.
+/// A safe relative folder from `vise.ini`, resolved under VISE's folder.
 fn relative_vise_dir(root: &Path, value: &str) -> Result<PathBuf, String> {
     let invalid = || format!("Invalid VISE folder in vise.ini: {value}");
     if value.starts_with(['/', '\\']) || value.contains(':') {
@@ -568,7 +566,7 @@ fn relative_vise_dir(root: &Path, value: &str) -> Result<PathBuf, String> {
 
 /// Parses `vise.ini` the way VISE's core does: UTF-8 with optional BOM, `[sections]` ignored,
 /// `;` and `#` start comments. Unsafe folder values are rejected, never redirected to defaults.
-pub fn parse_vise_ini(bytes: &[u8], bin: &Path) -> Result<ViseConfig, String> {
+pub fn parse_vise_ini(bytes: &[u8], dir: &Path) -> Result<ViseConfig, String> {
     if bytes.contains(&0) {
         return Err("Invalid NUL in vise.ini".into());
     }
@@ -600,8 +598,8 @@ pub fn parse_vise_ini(bytes: &[u8], bin: &Path) -> Result<ViseConfig, String> {
         }
     }
     Ok(ViseConfig {
-        plugins_dir: relative_vise_dir(bin, &plugins)?,
-        scripts_dir: relative_vise_dir(bin, &scripts)?,
+        plugins_dir: relative_vise_dir(dir, &plugins)?,
+        scripts_dir: relative_vise_dir(dir, &scripts)?,
         watch,
     })
 }
@@ -643,14 +641,14 @@ fn inspect_proxy(dir: &Path) -> (ProxyState, Option<PathBuf>, Vec<String>) {
         return (
             ProxyState::Conflict,
             None,
-            vec!["VISE: multiple xinput1_4 proxy variants are present in bin. Resolve the conflict first.".into()],
+            vec!["VISE: multiple xinput1_4 proxy variants are present beside victoria.exe. Resolve the conflict first.".into()],
         );
     }
     let Some((path, state)) = found.pop() else {
         return (
             ProxyState::Missing,
             None,
-            vec!["VISE: xinput1_4.dll proxy is missing from bin.".into()],
+            vec!["VISE: xinput1_4.dll proxy is missing beside victoria.exe.".into()],
         );
     };
     if let Err(why) = verify_proxy(&path) {
@@ -709,9 +707,10 @@ fn scan_vise_folder(dir: &Path, kind: ViseItemKind) -> Result<Vec<ViseItem>, Str
     Ok(items)
 }
 
-/// Reads VISE's installation under `<repo>/bin`, or `None` when `vise_core.dll` is absent.
+/// Reads VISE's installation beside `victoria.exe` in the bench root, or `None` when
+/// `vise_core.dll` is absent.
 pub fn scan_vise(repo: &Path) -> Option<ViseInfo> {
-    let dir = repo.join("bin");
+    let dir = vise_dir(repo);
     if !dir.join(VISE_CORE).is_file() {
         return None;
     }
@@ -742,7 +741,7 @@ pub fn scan_vise(repo: &Path) -> Option<ViseInfo> {
 
 /// Where VISE plugins and scripts install, when VISE is installed and its `vise.ini` is safe.
 pub fn vise_install_dirs(repo: &Path) -> Result<Option<ViseConfig>, String> {
-    let dir = repo.join("bin");
+    let dir = vise_dir(repo);
     if !dir.join(VISE_CORE).is_file() {
         return Ok(None);
     }
@@ -751,9 +750,9 @@ pub fn vise_install_dirs(repo: &Path) -> Result<Option<ViseConfig>, String> {
 
 /// Enables or disables VISE itself by toggling `xinput1_4.dll` <-> `xinput1_4.dll.off`.
 pub fn set_vise_enabled(repo: &Path, enabled: bool) -> Result<(), String> {
-    let dir = repo.join("bin");
+    let dir = vise_dir(repo);
     if !dir.join(VISE_CORE).is_file() {
-        return Err("VISE is not installed in bin.".into());
+        return Err("VISE is not installed beside victoria.exe.".into());
     }
     let (state, source, warnings) = inspect_proxy(&dir);
     if !matches!(state, ProxyState::Enabled | ProxyState::Disabled) {
@@ -779,11 +778,11 @@ pub fn set_vise_item_enabled(
     name: &str,
     enabled: bool,
 ) -> Result<(), String> {
-    let bin = repo.join("bin");
-    if !bin.join(VISE_CORE).is_file() {
-        return Err("VISE is not installed in bin.".into());
+    let dir = vise_dir(repo);
+    if !dir.join(VISE_CORE).is_file() {
+        return Err("VISE is not installed beside victoria.exe.".into());
     }
-    let cfg = vise_config(&bin)?;
+    let cfg = vise_config(&dir)?;
     let folder = match kind {
         ViseItemKind::Plugin => cfg.plugins_dir,
         ViseItemKind::Script => cfg.scripts_dir,
@@ -944,7 +943,7 @@ mod tests {
 
     #[test]
     fn vise_ini_defaults_bom_comments_sections_and_overrides() {
-        let root = Path::new("C:\\runner\\bin");
+        let root = Path::new("C:\\runner");
         let defaults = parse_vise_ini(b"", root).unwrap();
         assert_eq!(defaults.plugins_dir, root.join("plugins"));
         assert_eq!(defaults.scripts_dir, root.join("scripts"));
@@ -968,7 +967,7 @@ mod tests {
 
     #[test]
     fn vise_ini_rejects_unsafe_or_malformed_values() {
-        let root = Path::new("C:\\runner\\bin");
+        let root = Path::new("C:\\runner");
         for bad in [
             "plugins_dir=../outside",
             "plugins_dir=plugins/../../outside",
@@ -992,15 +991,15 @@ mod tests {
     fn vise_scan_toggles_plugins_scripts_and_master_proxy() {
         let t = Temp::new("vise");
         let repo = t.path();
-        let bin = repo.join("bin");
-        write(&bin.join(VISE_CORE), b"core");
-        write(&bin.join(PROXY), &proxy_bytes());
-        write(&bin.join("plugins").join("a.asi"), b"a");
-        write(&bin.join("plugins").join(".disabled").join("b.asi"), b"b");
-        write(&bin.join("plugins").join("dup.asi"), b"d1");
-        write(&bin.join("plugins").join("dup.asi.off"), b"d2");
-        write(&bin.join("scripts").join("s.luau"), b"s");
-        write(&bin.join("scripts").join("t.luau.off"), b"t");
+        let dir = vise_dir(repo);
+        write(&dir.join(VISE_CORE), b"core");
+        write(&dir.join(PROXY), &proxy_bytes());
+        write(&dir.join("plugins").join("a.asi"), b"a");
+        write(&dir.join("plugins").join(".disabled").join("b.asi"), b"b");
+        write(&dir.join("plugins").join("dup.asi"), b"d1");
+        write(&dir.join("plugins").join("dup.asi.off"), b"d2");
+        write(&dir.join("scripts").join("s.luau"), b"s");
+        write(&dir.join("scripts").join("t.luau.off"), b"t");
 
         let info = scan_vise(repo).expect("VISE is installed");
         assert_eq!(info.proxy, ProxyState::Enabled);
@@ -1015,40 +1014,40 @@ mod tests {
         assert!(!script("t.luau").enabled);
 
         set_vise_item_enabled(repo, ViseItemKind::Plugin, "a.asi", false).unwrap();
-        assert!(bin.join("plugins/.disabled/a.asi").is_file());
-        assert!(!bin.join("plugins/a.asi").exists());
+        assert!(dir.join("plugins/.disabled/a.asi").is_file());
+        assert!(!dir.join("plugins/a.asi").exists());
         set_vise_item_enabled(repo, ViseItemKind::Plugin, "b.asi", true).unwrap();
-        assert!(bin.join("plugins/b.asi").is_file());
-        assert!(!bin.join("plugins/.disabled/b.asi").exists());
+        assert!(dir.join("plugins/b.asi").is_file());
+        assert!(!dir.join("plugins/.disabled/b.asi").exists());
         assert!(set_vise_item_enabled(repo, ViseItemKind::Plugin, "dup.asi", false).is_err());
         assert!(set_vise_item_enabled(repo, ViseItemKind::Script, "../evil.luau", false).is_err());
 
         set_vise_enabled(repo, false).unwrap();
-        assert!(bin.join(PROXY_OFF).is_file());
-        assert!(!bin.join(PROXY).exists());
+        assert!(dir.join(PROXY_OFF).is_file());
+        assert!(!dir.join(PROXY).exists());
         let info = scan_vise(repo).unwrap();
         assert_eq!(info.proxy, ProxyState::Disabled);
         assert!(info.can_toggle());
         set_vise_enabled(repo, true).unwrap();
-        assert!(bin.join(PROXY).is_file());
-        assert!(!bin.join(PROXY_OFF).exists());
+        assert!(dir.join(PROXY).is_file());
+        assert!(!dir.join(PROXY_OFF).exists());
     }
 
     #[test]
     fn vise_refuses_to_rename_unrelated_or_conflicting_proxies() {
         let t = Temp::new("vise-proxy");
         let repo = t.path();
-        let bin = repo.join("bin");
-        write(&bin.join(VISE_CORE), b"core");
-        write(&bin.join(PROXY), b"MZ an unrelated xinput shim");
+        let dir = vise_dir(repo);
+        write(&dir.join(VISE_CORE), b"core");
+        write(&dir.join(PROXY), b"MZ an unrelated xinput shim");
         let info = scan_vise(repo).unwrap();
         assert_eq!(info.proxy, ProxyState::Unverified);
         assert!(!info.can_toggle());
         assert!(set_vise_enabled(repo, false).is_err());
-        assert!(bin.join(PROXY).is_file());
-        assert!(!bin.join(PROXY_OFF).exists());
+        assert!(dir.join(PROXY).is_file());
+        assert!(!dir.join(PROXY_OFF).exists());
 
-        write(&bin.join(PROXY_OFF), &proxy_bytes());
+        write(&dir.join(PROXY_OFF), &proxy_bytes());
         let info = scan_vise(repo).unwrap();
         assert_eq!(info.proxy, ProxyState::Conflict);
         assert!(!info.can_toggle());
