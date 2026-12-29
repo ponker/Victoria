@@ -356,7 +356,7 @@ def build_txt(stage, commit, date):
         "Upstream base: Mandy v%s (https://github.com/MandyFR/mandy); Victoria fork state on Mandy v2.2.0 tag %s" % (BASE_VERSION, BASE_COMMIT[:9]),
         "Built: %s, release %s (Windows x64)" % (date, TAG),
         "%s/tree/%s" % (GITHUB_URL, commit),
-        "%s/tree/%s" % (GTAHUB_URL, commit),
+        "%s/src/tag/%s" % (GTAHUB_URL, TAG),
         "",
     ]
     for name in (

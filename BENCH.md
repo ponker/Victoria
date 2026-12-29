@@ -1379,3 +1379,44 @@ in this folder.
   the three buttons (profile pill faded under them). **Not tried by hand:** the live window: edge and
   corner resizing, the fullscreen toggle and restore icon, fullscreen back to the old size, and real
   clicks on the new button.
+
+## Release v2.2.4 (2026-12-29)
+
+- **Packager:** `tools\release\package.py` (standard-library Python) with `tools\release\README.md`,
+  `pins.json`, `package-README.md`, `package-AGENTS.md` and `THIRD-PARTY-NOTICES.txt`. It builds the allowlisted
+  package folder, writes the package `SHA256SUMS.txt` last, zips the folder (`Victoria-v2.2.4-win64.zip`) and
+  an outer `SHA256SUMS.txt`, and verifies a folder or a zip (`--verify`). `--check` first checks: root
+  `victoria.exe` equals `target\release\victoria.exe`; root `Victoria Launcher.exe` equals the built
+  `launcher\victoria-glass\target\release\victoria-glass.exe` and is newer than its sources;
+  `shader-replace\` equals `target\shader-replace` (911 files); every pinned payload file matches
+  `pins.json` (121 files); `tools\no-game-data\check_no_game_data.py` passes.
+- **Package contents:** bench root layout: `victoria.exe` 2.2.4, `Victoria Launcher.exe` (glass launcher with
+  the resize/controls round), `victoria-icon.ico`, `pipeline-recipes.bin`, `SDL3.dll`, `controls.ini`, runtime
+  packages (`dlss\`, `streamline\`, `mfg\`, `fsr\`, `dlss-nr-compat\`, `d3d12\`), `shader-replace\`, the
+  experimental native engine (`native\`: `victoria-native.exe` with the MFG Unlocker fix, `victoria_native.dll`,
+  `make-pack.exe`, `D3D12\D3D12Core.dll`), VISE 0.9.5 (loader, `profiles\` including the native profile,
+  `plugins\`, `scripts\lib\`), Menyoo DX12 reskin, ViceHook 0.28.1, the 5 VISE Lua mods, `menyooStuff\`,
+  `assets\`, `tools\launcher_i18n\`, the user docs, the launcher source (`launcher\victoria-glass\`,
+  `launcher\rust-glass\`, no `target\`), `README.md`, `AGENTS.md`, `RELEASE.txt`, `BUILD.txt`,
+  `THIRD-PARTY-NOTICES.txt` (crates notices + bundled components), `licenses\` and `LICENSE`.
+- **No source zip in the package:** the full source is published (below), so `RELEASE.txt`/`BUILD.txt` name the
+  repository, tag and commit instead; the launcher source folders still ship.
+- **Licences added:** `licenses\` now also holds the third-party texts that were missing from the bench:
+  Agility SDK (`D3D12_LICENSE.txt`, `D3D12_LICENSE-CODE.txt` from the v0.2.0 release), Streamline
+  (`Streamline_LICENSE.txt`, `Streamline_3rd-party-licenses.md`, `Streamline_reflex.license.txt`,
+  `Streamline_nvngx_dlss.license.txt`), `FidelityFX_v2_LICENSE.md` (FSR), `SDL3_LICENSE.txt` (Zlib) and
+  `MFG-Unlocker_LICENSE.txt` (MIT, `dashdogy/MFG-Unlocker`). `docs\licenses\VI-Ultrawide.txt` and `ViceHook.txt`
+  ship too.
+- **Docs updated to v2.2.4:** `docs\releases.md` (package contents; source at tag `v2.2.4` in the two repos),
+  `docs\faq.md`, `docs\setup-and-quickstart.md`, `docs\troubleshooting-and-crashes.md`
+  (`Victoria-v2.2.4-win64.zip`, Mandy v2.2.4). `.gitignore` now ignores run logs and state beside the exe
+  (`RTXMFG-*`, `RTX40MFG-UI*`, `game-folder.txt`, `mods\*.log`, `plugins\*.log`, `plugins\*.orig`,
+  `menyooStuff\*.log`, `vise.log`, `launcher\rust-glass\target\`).
+- **Repos updated:** `https://github.com/ponker/Victoria` and `https://git.gtahub.st/rewarded/Victoria`, branch
+  `victoria-base`, now hold the Mandy v2.2.4-based fork tree as a merge over each repo's old Larp head (old
+  history and the `v0.2.0` tags kept; no force push). Tag `v2.2.4` on both repos. No binaries, runtime packages
+  or game data are committed; the local bench tag `v2.2.4` and the release commits were made with the
+  passthrough identity `ponker <ponker@users.noreply.github.com>`.
+- **Release:** GitHub release `v2.2.4` and GTA HUB release `v2.2.4` with `Victoria-v2.2.4-win64.zip` and
+  `SHA256SUMS.txt` (the GTA HUB zip upload is attempted; if the server refuses the big zip, the release stays
+  there without it for a manual upload). Build output: `D:\Victoria-Release\v2.2.4\`.
