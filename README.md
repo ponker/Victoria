@@ -9,7 +9,7 @@
   <br>
 </h1>
 
-<h4 align="center">Grand Theft Auto VI (Xbox Series) running on Windows, from your own copy.
+<h4 align="center">Any GDK title running on Windows, from your own copy.
 </h4>
 
 > **Victoria Mandy Bench fork:** based on Mandy v2.2.4 with Victoria’s tuning defaults, Victoria’s glass
