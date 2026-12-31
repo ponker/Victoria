@@ -172,16 +172,23 @@ pub unsafe fn install(base: usize, host: Host) {
         spare_jobs::install,
         list_search::install,
         late_mark::install,
+        world_clear::install,
         texture_room::install,
         reset_pass::install,
         broken_halves::install,
         missing_part::install,
         script_end::install,
+        cutscene_question::install,
+        many_doors::install,
+        no_model::install,
+        sound_effects::install,
+        lists_of_returns::install,
+        vehicle_search::install,
     ] {
         place(BUILD, base);
     }
     // And from going wrong. (Not `phone_exposure`: the native engine has a correction of its own in that place.)
-    for place in [first_move::install, water_order::install, world_light::install, glass_under_water::install, near_detail::install, no_rays::install, hdr_peak::install, light::hair_sun_shadows, photo_flash::install, script_rate::install] {
+    for place in [first_move::install, water_order::install, world_light::install, glass_under_water::install, light_cache::install, trees::install, tree_reflections::install, near_detail::install, no_rays::install, hdr_peak::install, light::hair_sun_shadows, photo_flash::install, script_rate::install] {
         place(BUILD, base);
     }
     if weather == Weather::Ours {

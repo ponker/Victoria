@@ -87,11 +87,12 @@ Further changes of this engine's own to the game, each with a switch that leaves
 |---|---|
 | `VICKI_NATIVE_PHASE_QUEUE_WAIT=0` | a recording job waits for room when 128 of them wait already; the game itself loses it and ends half a minute later |
 | `VICKI_NATIVE_QUEUE_PUT_YIELD=0` | a thread that waits for its turn at one of the game's queues lets others go first instead of keeping its processor busy |
+| `VICKI_NATIVE_STEADY_PLACES=0` | a place far from the player that the game's scripts name every now and then stays loaded in between, instead of coming and going in that beat |
 | `VICKI_NATIVE_ONE_HAND=0` | one thread at a time brings an animated object up to date |
 | `VICKI_NATIVE_RENDER_AMD_FIRST=0` | with one of AMD's cards what is missing is compiled before the game opens the card: AMD's driver keeps nothing of it otherwise |
 | `VICKI_NATIVE_OBJECT_ROOM=0` | room for 3,000 of the world's objects in full and for 60,000 things by name; the game has 1,500 and 40,000, and ends itself when they are used up |
 | `VICKI_NATIVE_HOST_CACHE=0`, `=<MiB>` | textures that leave a full card wait half a minute in the PC's memory, a quarter of it at the most |
-| `VICKI_NATIVE_FETCH_BACK=0` | textures Windows moved out of the card's memory are laid into it again when there is room |
+| `VICKI_NATIVE_FETCH_BACK=0` | textures Windows moved out of the card's memory are laid into it again when there is room (not on Intel's cards, unless it is `1`) |
 | `VICKI_NATIVE_OVER_GOES_FIRST=0` | pictures a frame no longer uses leave a full card before its textures do |
 | `VICKI_NATIVE_DRAW_AT_ONCE=0` | what is drawn for the first time is there at once, not a frame or a few later |
 | `VICKI_NATIVE_PIECES_STAY=0`, `=1`, `=<MiB>` | with one of AMD's cards up to 3 GiB of the game's memory stay in reach of the card from when they are new; 1: all, 0: none |
@@ -119,7 +120,7 @@ $env:VICKI_NATIVE_CONSOLE = "series-x"
 $env:VICKI_NATIVE_RESOLUTION = "2560x1440"
 $env:VICKI_NATIVE_UPSCALER = "dlss"
 $env:VICKI_NATIVE_UPSCALER_SCALE = "quality"
-$env:VICKI_NATIVE_DLSS_PRESET = "K"          # its own choice would be M
+$env:VICKI_NATIVE_DLSS_PRESET = "K"          # its own choice goes by the quality and the card
 $env:VICKI_NATIVE_RAY_TRACING = "hardware"
 $env:VICKI_NATIVE_RR = "off"
 $env:VICKI_NATIVE_FRAME_GENERATION = "off"

@@ -496,10 +496,17 @@ impl Engine for Native {
         trainer::set_trainer(on);
     }
 
-    fn restart(&self, small: bool) {
-        // (What this start was given as variables of the player's files is read there anew, and the console as the menu has it now.)
+    fn restart(&self, small: bool, pro: bool) {
+        // (What this start was given as variables of the player's files is read there anew, and the console as the menu has it now. The
+        // launcher's picture of this start goes with it: the next start has what the menu chose.)
         let console = if small { "series-s" } else { "series-x" }.to_owned();
-        system::again(vec![("VICKI_NATIVE_CONSOLE", console)], crate::start::said_by_the_files());
+        let mut without = crate::start::said_by_the_files();
+        without.push("VICKI_PICTURE_PRESET".to_owned());
+        let mut with: Vec<(&'static str, String)> = vec![("VICKI_NATIVE_CONSOLE", console)];
+        if pro {
+            with.push(("VICKI_PICTURE_PRESET", "ps5-pro".to_owned()));
+        }
+        system::again(with, without);
     }
 
     fn runs(&self, key: &str) -> Option<String> {
@@ -507,6 +514,8 @@ impl Engine for Native {
             "upscaler" => render::xess::status(),
             // (Off it says so itself, which the row does already.)
             "frame_generation" | "frame_generator" => Some(render::generate::status()).filter(|_| settings::wanted(victoria_native_game::settings::Target::FrameGeneration).is_some_and(|n| n > 0.0)),
+            "total_frame_rate" => render::frames::all_status(),
+            "fsr_rr" => render::fsr::regeneration::status(),
             "neural_rendering" => Some(render::neural::status()),
             "neural_level" => Some(render::neural::level_status()),
             key if key.starts_with("color_") => Some(render::filters_line()),
@@ -536,8 +545,16 @@ impl Engine for Native {
         render::has_dlss()
     }
 
+    fn is_rx_9000(&self) -> bool {
+        render::is_rx_9000()
+    }
+
     fn small_console(&self) -> bool {
         system::model().ends_with('S')
+    }
+
+    fn pro_console(&self) -> bool {
+        crate::start::pro_start()
     }
 
     fn can_measure(&self) -> Option<Option<f64>> {

@@ -29,7 +29,7 @@ const NAMED: [usize; 2] = [36, 14];
 
 /// Without the variable: from so many frames so many are looked at, and the line comes so many later, when the card is through with them. (Lists are
 /// recorded ahead of the frame that ends, so of the first and the last one only a part is: with more of them that matters less.)
-const EVERY: u64 = 3600;
+pub(super) const EVERY: u64 = 3600;
 const LOOKED_AT: u64 = 8;
 const LATER: u64 = 12;
 /// So many frames in a row of at least this length are looked at too, and then none for that reason for so long. (One of a second or more counts for
@@ -53,9 +53,8 @@ pub(crate) const ROWS: u64 = 6;
 
 pub(crate) struct Clock {
     heap: ID3D12QueryHeap,
-    answers: ID3D12Resource,
-    /// The answers, for the processor.
-    seen: usize,
+    /// The answers of each queue's lists: two queues may not write into one buffer at a time, wherever in it.
+    answers: [Answers; 2],
     /// As [`MARKS`], [`LISTS`] and [`NAMED`].
     marks: usize,
     lists: usize,
@@ -64,6 +63,31 @@ pub(crate) struct Clock {
     rate: f64,
     sums: Mutex<Sums>,
     names: Mutex<HashMap<u64, String>>,
+}
+
+/// A buffer of timestamps, and where the processor reads it. (It stays mapped as long as it lives.)
+struct Answers {
+    buffer: ID3D12Resource,
+    seen: usize,
+}
+
+impl Answers {
+    fn new(device: &ID3D12Device, count: u32) -> Result<Answers, String> {
+        let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_READBACK, ..Default::default() };
+        let desc = super::space::buffer_desc(u64::from(count) * 8, D3D12_RESOURCE_FLAG_NONE);
+        let mut buffer: Option<ID3D12Resource> = None;
+        // SAFETY: a plain creation; the descriptions live for the calls.
+        unsafe {
+            device
+                .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, None, &mut buffer)
+                .map_err(err("room for timestamps"))?;
+            let buffer = buffer.ok_or("no room for timestamps")?;
+            super::ours::buffer(D3D12_HEAP_TYPE_READBACK, &buffer, desc.Width);
+            let mut seen = std::ptr::null_mut();
+            buffer.Map(0, None, Some(&mut seen)).map_err(err("timestamps for the processor"))?;
+            Ok(Answers { buffer, seen: seen as usize })
+        }
+    }
 }
 
 /// Since the last report.
@@ -92,23 +116,15 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Clock {
     fn new(device: &ID3D12Device, (marks_of, lists, named): (usize, usize, [usize; 2])) -> Result<Clock, String> {
         let count = (marks_of * lists) as u32;
-        let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_READBACK, ..Default::default() };
-        let desc = super::space::buffer_desc(u64::from(count) * 8, D3D12_RESOURCE_FLAG_NONE);
-        // SAFETY: plain creations; the descriptions live for the calls. The buffer stays mapped as long as it lives.
+        // SAFETY: plain creations; the descriptions live for the calls.
         unsafe {
-            let queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC::default()).map_err(err("a queue to ask"))?;
+            let queue = super::queues::Queue::of_kind(device, D3D12_COMMAND_LIST_TYPE_DIRECT).map_err(err("a queue to ask"))?;
             let rate = queue.GetTimestampFrequency().map_err(err("the card's clock"))? as f64 / 1000.0;
             let mut marks: Option<ID3D12QueryHeap> = None;
             let of = D3D12_QUERY_HEAP_DESC { Type: D3D12_QUERY_HEAP_TYPE_TIMESTAMP, Count: count, NodeMask: 0 };
             device.CreateQueryHeap(&of, &mut marks).map_err(err("timestamps"))?;
-            let mut answers: Option<ID3D12Resource> = None;
-            device
-                .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, None, &mut answers)
-                .map_err(err("room for timestamps"))?;
-            let (heap, answers) = (marks.ok_or("no timestamps")?, answers.ok_or("no room for timestamps")?);
-            let mut seen = std::ptr::null_mut();
-            answers.Map(0, None, Some(&mut seen)).map_err(err("timestamps for the processor"))?;
-            Ok(Clock { heap, answers, seen: seen as usize, marks: marks_of, lists, named, rate, sums: Mutex::default(), names: Mutex::default() })
+            let (heap, answers) = (marks.ok_or("no timestamps")?, [Answers::new(device, count)?, Answers::new(device, count)?]);
+            Ok(Clock { heap, answers, marks: marks_of, lists, named, rate, sums: Mutex::default(), names: Mutex::default() })
         }
     }
 
@@ -130,10 +146,11 @@ impl Clock {
         }
         let first = (open.number * self.marks) as u32;
         let count = open.marks.len() as u32;
-        // SAFETY: as above; the answers have a place for each.
+        // SAFETY: as above; the answers have a place for each, and the queue's own lists alone write there.
         unsafe {
+            let answers = &self.answers[usize::from(open.list.GetType() == D3D12_COMMAND_LIST_TYPE_COMPUTE)].buffer;
             open.list.EndQuery(&self.heap, D3D12_QUERY_TYPE_TIMESTAMP, first + count);
-            open.list.ResolveQueryData(&self.heap, D3D12_QUERY_TYPE_TIMESTAMP, first, count + 1, &self.answers, u64::from(first) * 8);
+            open.list.ResolveQueryData(&self.heap, D3D12_QUERY_TYPE_TIMESTAMP, first, count + 1, answers, u64::from(first) * 8);
         }
     }
 
@@ -145,7 +162,7 @@ impl Clock {
             return;
         }
         // SAFETY: the answers of this list, which the card has written: its list is through, and is not used again before this call is.
-        let at = unsafe { std::slice::from_raw_parts((self.seen as *const u64).add(number * self.marks), marks.len() + 1) };
+        let at = unsafe { std::slice::from_raw_parts((self.answers[queue].seen as *const u64).add(number * self.marks), marks.len() + 1) };
         for (i, &kind) in marks.iter().enumerate() {
             let k = s.kinds.entry((queue, kind)).or_default();
             k.0 += at[i + 1].saturating_sub(at[i]);
@@ -225,7 +242,7 @@ thread_local! {
 /// Runs `f`, which records a list of our own into `open`: what it does counts by its parts ([`part`]).
 pub(crate) fn parts(clock: Option<&'static Clock>, open: &mut Open, f: impl FnOnce()) {
     let Some(clock) = clock else { return f() };
-    let lent = Open { list: open.list.clone(), number: open.number, name: open.name, marks: std::mem::take(&mut open.marks), crumbs: Vec::new() };
+    let lent = Open { list: open.list.clone(), number: open.number, name: open.name, marks: std::mem::take(&mut open.marks), crumbs: Vec::new(), stood: Default::default() };
     OWN.set(Some((clock, lent)));
     f();
     open.marks = OWN.take().map_or_else(Vec::new, |(_, lent)| lent.marks);
@@ -395,7 +412,7 @@ mod tests {
         for number in [3usize, 7] {
             let mut marks = Vec::new();
             gpu.run(|list| {
-                let mut open = Open { list: list.cast().unwrap(), number, name: 0, marks: Vec::new(), crumbs: Vec::new() };
+                let mut open = Open { list: list.cast().unwrap(), number, name: 0, marks: Vec::new(), crumbs: Vec::new(), stood: Default::default() };
                 clock.mark(&mut open, 11, || "a large copy".into());
                 // SAFETY: buffers of this size; nobody else uses them.
                 unsafe { open.list.CopyBufferRegion(&to, 0, &from, 0, bytes) };
@@ -470,7 +487,7 @@ mod tests {
         let mut all = Vec::new();
         for (number, kinds) in [(0usize, 0u64), (7, 9), (8, 2)] {
             gpu.run(|list| {
-                let mut open = Open { list: list.cast().unwrap(), number, name: 0, marks: Vec::new(), crumbs: Vec::new() };
+                let mut open = Open { list: list.cast().unwrap(), number, name: 0, marks: Vec::new(), crumbs: Vec::new(), stood: Default::default() };
                 (0..kinds).for_each(|kind| clock.mark(&mut open, kind, || format!("kind {kind}")));
                 clock.close(&mut open);
                 all.push((number, open.marks));
@@ -498,7 +515,7 @@ mod tests {
             let with = round % 2;
             let mut marks = Vec::new();
             gpu.run(|list| {
-                let mut open = Open { list: list.cast().unwrap(), number: with, name: 0, marks: Vec::new(), crumbs: Vec::new() };
+                let mut open = Open { list: list.cast().unwrap(), number: with, name: 0, marks: Vec::new(), crumbs: Vec::new(), stood: Default::default() };
                 clock.mark(&mut open, 1000, String::new);
                 for i in 0..4000u64 {
                     if with == 1 {
@@ -524,7 +541,7 @@ mod tests {
         let clock = Clock::new(&gpu.device, (MARKS, 8, NAMED)).expect("a clock");
         let mut marks = Vec::new();
         gpu.run(|list| {
-            let mut open = Open { list: list.cast().unwrap(), number: 1, name: 0, marks: Vec::new(), crumbs: Vec::new() };
+            let mut open = Open { list: list.cast().unwrap(), number: 1, name: 0, marks: Vec::new(), crumbs: Vec::new(), stood: Default::default() };
             (0..900).for_each(|kind| clock.mark(&mut open, kind, || "one of many".into()));
             clock.close(&mut open);
             marks = open.marks;
@@ -540,7 +557,7 @@ mod tests {
         let clock: &'static Clock = Box::leak(Box::new(Clock::new(&gpu.device, (MARKS, 8, NAMED)).expect("a clock")));
         let mut marks = Vec::new();
         gpu.run(|list| {
-            let mut open = Open { list: list.cast().unwrap(), number: 5, name: 0, marks: Vec::new(), crumbs: Vec::new() };
+            let mut open = Open { list: list.cast().unwrap(), number: 5, name: 0, marks: Vec::new(), crumbs: Vec::new(), stood: Default::default() };
             clock.mark(&mut open, ASIDE, || "lists of our own".into());
             parts(Some(clock), &mut open, || ["one", "another", "another"].into_iter().for_each(part));
             part("nobody's");

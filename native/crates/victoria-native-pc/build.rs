@@ -40,6 +40,7 @@ const CLASSIC: &[(&str, Option<&str>)] = &[
     ("overlay/advisor.rs", Some("/// `notice` as the overlay draws it")),
     ("xefg.rs", None),
     ("mfg.rs", None),
+    ("dlss/by_mode.rs", None),
     ("dlssnr.rs", None),
     ("dlssnr/backoff.rs", None),
     ("firefly/temporal.rs", Some("static GIVEN_UP: OnceLock<String>")),
@@ -98,6 +99,8 @@ pub mod xess;
 pub mod xefg;
 #[path = "<mfg.rs>"]
 pub mod mfg;
+#[path = "<dlss/by_mode.rs>"]
+pub mod by_mode;
 #[path = "<dlssnr.rs>"]
 pub mod dlssnr;
 #[path = "<overlay/advisor.rs>"]
@@ -172,6 +175,8 @@ const PROGRAMS: &[(&str, &str, &str, &str, &[&str])] = &[
     ("glass_panes_even", "glass_panes", "cs_6_0", "main", &[]),
     ("guides", "guides", "cs_6_0", "main", &[]),
     ("quad_mask", "quad_mask", "ps_6_0", "main", &[]),
+    ("regeneration_split", "regeneration_split", "cs_6_0", "main", &[]),
+    ("regeneration_compose", "regeneration_compose", "cs_6_0", "main", &[]),
     ("rays_triangles", "rays", "cs_6_6", "triangles", &[]),
     ("rays_corners", "rays", "cs_6_6", "corners", &[]),
     ("rays_positions", "rays", "cs_6_6", "positions", &[]),
@@ -185,6 +190,8 @@ const PROGRAMS: &[(&str, &str, &str, &str, &[&str])] = &[
     ("rectangles_t4", "rectangles", "gs_6_0", "main", &["-DFIRST=float4"]),
     ("rectangles_t4_t4", "rectangles", "gs_6_0", "main", &["-DFIRST=float4", "-DSECOND=float4"]),
     ("rr_energy", "rr_energy", "cs_6_0", "main", &[]),
+    ("rr_energy_grain", "rr_energy", "cs_6_0", "main", &["-DGRAIN"]),
+    ("rr_energy_wider", "rr_energy", "cs_6_0", "wider", &["-DGRAIN"]),
     ("rr_glass", "rr_glass", "cs_6_0", "main", &[]),
     ("rr_light", "rr_light", "cs_6_0", "main", &[]),
     ("rr_motion", "rr_motion", "cs_6_0", "main", &[]),
@@ -194,7 +201,6 @@ const PROGRAMS: &[(&str, &str, &str, &str, &[&str])] = &[
     ("rr_objects_reset", "rr_objects", "cs_6_0", "reset", &[]),
     ("rr_objects_keep", "rr_objects", "cs_6_0", "keep", &[]),
     ("rr_own", "rr_own", "cs_6_0", "main", &[]),
-    ("rr_skin", "rr_skin", "cs_6_0", "main", &[]),
     ("rr_water", "rr_water", "cs_6_0", "main", &[]),
     ("sampler_places", "sampler_places", "cs_6_0", "main", &[]),
     ("screen_corner", "screen", "vs_6_6", "corner", &[]),
@@ -239,12 +245,14 @@ const LAMPS: ([&str; 5], [&str; 2]) =
     (["96ccb14ef981fd85", "0e64f14fae060d04", "002e93a6cc2aa355", "dbdbf36298727135", "07c93bfb77fecebb"], ["b1eb5db361c10621", "c07823591d4c66c0"]);
 const REPLACE: &str = "../../pack/shaders/replace";
 
-/// Those as `render/renewed.rs` has them (`shadow_atlas_byte.hlsli`), each in the two forms a pack may have it in: one that traces as it is and with every ray
-/// a miss, a filter with its views at registers and in the heap.
+/// Those as `render/renewed.rs` has them (`shadow_atlas_byte.hlsli`), each in the forms a pack may have it in: one that traces as it is, with every ray
+/// a miss and, for AMD's cards, with sound rays alone (`sound_rays.hlsli`), a filter with its views at registers and in the heap. What an AMD card takes is
+/// there without the `fast` flag too (`-exact`).
 fn lamps(dxc: &Path, out: &Path) {
     println!("cargo:rerun-if-changed={REPLACE}");
-    let traced = LAMPS.0.iter().flat_map(|hash| [(hash, "", "", ""), (hash, "-no-rays", "#include \"no_rays.hlsli\"\n", "")]);
-    let filters = LAMPS.1.iter().flat_map(|hash| [(hash, "-tabled", "", "-DVICKI_NATIVE_PACK_TABLES"), (hash, "", "", "")]);
+    let traced = LAMPS.0.iter().flat_map(|hash| [(hash, "", "", ""), (hash, "-no-rays", "#include \"no_rays.hlsli\"\n", ""), (hash, "-sound", "#include \"sound_rays.hlsli\"\n", ""),
+        (hash, "-no-rays-exact", "#include \"no_rays.hlsli\"\n", "-Gis"), (hash, "-sound-exact", "#include \"sound_rays.hlsli\"\n", "-Gis")]);
+    let filters = LAMPS.1.iter().flat_map(|hash| [(hash, "-tabled", "", "-DVICKI_NATIVE_PACK_TABLES"), (hash, "", "", ""), (hash, "-exact", "", "-Gis")]);
     for (hash, form, before, more) in traced.chain(filters) {
         let name = format!("lamps-{hash}{form}");
         let source = out.join(format!("{name}.hlsl"));

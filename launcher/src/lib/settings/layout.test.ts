@@ -19,6 +19,7 @@ import {
   type FieldSource,
   type LayoutRow,
   type SettingsTabId,
+  onByItself,
 } from './layout'
 
 const TABS = Object.keys(SETTINGS_LAYOUT) as SettingsTabId[]
@@ -72,6 +73,7 @@ describe('the tabs', () => {
         'film',
         'wide',
         'menu',
+        'sound',
         'camera',
         'overrides',
         'launch_options',
@@ -130,6 +132,7 @@ describe('the rows', () => {
       'gameDisplay',
       'resolution',
       'frame_rate',
+      'totalFrameRate',
       'vsync',
       'sync_interval',
       'gamma',
@@ -158,15 +161,19 @@ describe('the rows', () => {
     expect(definitionKeys).toContain('ultimate_edition')
     expect(rust).toMatch(/Target::Trainer => Some\("off"\)/)
   })
-  test('an option kept in the F1 menu’s file alone is a switch here and in F1, off by itself', () => {
+  test('an option kept in the F1 menu’s file alone is a switch here and in F1, with the same state by itself', () => {
     const f1 = readFileSync(join(process.cwd(), '..', 'crates', 'victoria-hle', 'src', 'settings', 'extra.rs'), 'utf8')
     const kept = allRows.filter(({ row }) => row.source.kind === 'f1')
     expect(kept.map(({ tab, row }) => [tab, row.id, row.source.key, row.control])).toEqual([
+      ['image', 'rayTracing', 'ray_tracing', 'switch'],
       ['display', 'vsync', 'vsync', 'switch'],
       ['paths', 'skipIntro', 'skip_intro', 'switch'],
     ])
-    for (const { row } of kept)
-      expect(f1).toContain(`Start { key: "${row.source.key}", store: Store::Menu, values: OFF_ON,`)
+    for (const { row } of kept) {
+      if (row.source.kind !== 'f1') continue
+      const values = onByItself(row.source.key) ? 'ON_OFF' : 'OFF_ON'
+      expect(f1).toContain(`Start { key: "${row.source.key}", store: Store::Menu, values: ${values},`)
+    }
   })
   test('the detail of textures is with the picture’s quality, seen without scrolling: it is what 8 GB cards lower', () => {
     const rows = SETTINGS_LAYOUT.image.find((section) => section.id === 'quality')!.rows
@@ -219,6 +226,7 @@ describe('the rows', () => {
     expect(values('console')).toEqual([...LAUNCH_FIELDS.find((f) => f.key === 'console')!.choices!, 'ps5-pro'])
     expect(values('dlssPreset')).toEqual(LAUNCH_FIELDS.find((f) => f.key === 'dlssPreset')!.choices)
     expect(values('displayMode')).toEqual(LAUNCH_FIELDS.find((f) => f.key === 'displayMode')!.choices)
+    expect(values('totalFrameRate')).toEqual(LAUNCH_FIELDS.find((f) => f.key === 'totalFrameRate')!.choices)
     expect(values('workers')).toEqual(LAUNCH_FIELDS.find((f) => f.key === 'subrenderWorkers')!.choices)
     expect(values('language')).toEqual(['', 'en', 'fr', 'es', 'pt', 'de', 'ru'])
     expect(values('uiSize')).toEqual(['auto', '90', '100', '115', '130'])
@@ -248,6 +256,7 @@ describe('dependencies', () => {
       'upscaler_sharpening',
       'dlss_rr',
       'raw_reflections',
+      'fsr_rr',
       'dlssPreset',
       'frame_generator',
       'motion_blur_limit',
@@ -310,7 +319,7 @@ describe('the headings of Advanced', () => {
     const headings = [...SETTINGS_LAYOUT.advanced, ...SETTINGS_LAYOUT.display]
       .filter((section) => section.id !== 'screen' && !own.includes(section.id))
       .map((section) => [section.title, `look.section.${section.id === 'fine_tuning' ? 'engine' : section.id}`])
-    expect(headings).toHaveLength(15)
+    expect(headings).toHaveLength(16)
     for (const [lang, table] of Object.entries({ en, fr, de, es, 'pt-BR': pt, ru } as Record<string, object>)) {
       const words = f1(lang)
       for (const [title, id] of headings)

@@ -22,12 +22,13 @@ pub unsafe extern "system" fn victoria_native_start() {
 }
 
 extern "system" fn begin() -> usize {
-    /// After how many milliseconds memory given back goes back to Windows, and that a page of it only counts once it is used.
+    /// After how many milliseconds memory given back goes back to Windows (`victoria_native_core::memory::mimalloc_purge_delay_ms`: 200, or 5000 with
+    /// more than 20 GiB of RAM; `VICKI_MIMALLOC_PURGE_MS` overrides it), and that a page of it only counts once it is used.
     const GOES_BACK_AFTER: i32 = 15;
     const ONLY_WHEN_USED: i32 = 40;
     // SAFETY: two options that this version has, set before anything else is asked of it.
     unsafe {
-        mi_option_set_default(GOES_BACK_AFTER, 200);
+        mi_option_set_default(GOES_BACK_AFTER, victoria_native_core::memory::mimalloc_purge_delay_ms());
         mi_option_set_default(ONLY_WHEN_USED, 1);
     }
     victoria_native_pc::start::begin()

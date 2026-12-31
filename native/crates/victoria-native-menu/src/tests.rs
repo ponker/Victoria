@@ -21,15 +21,23 @@ pub(crate) fn one() -> MutexGuard<'static, ()> {
 
 /// An engine that takes everything and writes it down.
 #[derive(Clone, Default)]
-pub(crate) struct Heard(Arc<Mutex<Vec<String>>>, /* a processor of one part */ bool);
+pub(crate) struct Heard {
+    said: Arc<Mutex<Vec<String>>>,
+    /// A processor of one part.
+    one_part: bool,
+    /// This start has the PS5 Pro's picture.
+    pro: bool,
+    /// This start has the smaller console's settings.
+    small: bool,
+}
 
 impl Heard {
     fn write(&self, what: String) {
-        self.0.lock().unwrap().push(what);
+        self.said.lock().unwrap().push(what);
     }
 
     pub(crate) fn take(&self) -> Vec<String> {
-        std::mem::take(&mut *self.0.lock().unwrap())
+        std::mem::take(&mut *self.said.lock().unwrap())
     }
 }
 
@@ -53,7 +61,7 @@ impl Engine for Heard {
     }
 
     fn not_here(&self, key: &str) -> Option<&'static str> {
-        (self.1 && key == "cores").then_some("one part")
+        (self.one_part && key == "cores").then_some("one part")
     }
 
     fn pad(&self, what: Pad, value: &str) -> bool {
@@ -77,8 +85,8 @@ impl Engine for Heard {
         self.write(format!("trainer {on}"));
     }
 
-    fn restart(&self, small: bool) {
-        self.write(format!("restart {small}"));
+    fn restart(&self, small: bool, pro: bool) {
+        self.write(format!("restart {small} {pro}"));
     }
 
     fn runs(&self, key: &str) -> Option<String> {
@@ -106,7 +114,11 @@ impl Engine for Heard {
     }
 
     fn small_console(&self) -> bool {
-        false
+        self.small
+    }
+
+    fn pro_console(&self) -> bool {
+        self.pro
     }
 }
 
@@ -188,8 +200,7 @@ fn no_live_row_is_without_effect() {
     assert!(rows > 180 && values > 1000 && kept > 600, "{rows} rows, {values} values, {kept} of them settings");
 }
 
-/// The rows only this engine has are on their pages, with the values `rows.rs` takes, the first its own. The line of the frame rate is grey: nothing
-/// draws it yet.
+/// The rows only this engine has are on their pages, with the values `rows.rs` takes, the first its own.
 #[test]
 fn the_rows_of_this_engine_alone_are_in_the_menu() {
     let _one = one();
@@ -197,21 +208,17 @@ fn the_rows_of_this_engine_alone_are_in_the_menu() {
     let (mut menu, heard) = menu(&at, "");
     i18n::set_language(Some("en"));
     let shown = every_row(&mut menu);
-    let want: [(&str, [&str; 2], bool); 4] =
-        [("fps_line", ["1", "0"], false), ("cores", ["free", "ccd"], true), ("fog_filter", ["0", "1"], true), ("water_filter", ["0", "1"], true)];
-    for (key, values, live) in want {
+    let want: [(&str, [&str; 2]); 3] = [("cores", ["free", "ccd"]), ("fog_filter", ["0", "1"]), ("water_filter", ["0", "1"])];
+    for (key, values) in want {
         let i = STARTS.iter().position(|s| s.key == key).unwrap();
         let item = Item::Start(i);
         assert_eq!(shown.iter().filter(|row| **row == item).count(), 1, "{key}");
         assert_eq!(STARTS[i].values.iter().map(|(value, _)| *value).collect::<Vec<_>>(), values, "{key}");
-        assert_eq!(item.is_there(), live, "{key}");
-        if live {
-            assert!(matches!(item.does(), Does::Row(row) if row == key), "{key}");
-            menu.set_raw(item, 1);
-            assert_eq!(heard.take(), [format!("row {key} = {}", values[1])]);
-            menu.set_raw(item, 0);
-            assert_eq!(heard.take(), [format!("row {key} = {}", values[0])]);
-        }
+        assert!(matches!(item.does(), Does::Row(row) if row == key), "{key}");
+        menu.set_raw(item, 1);
+        assert_eq!(heard.take(), [format!("row {key} = {}", values[1])]);
+        menu.set_raw(item, 0);
+        assert_eq!(heard.take(), [format!("row {key} = {}", values[0])]);
     }
 }
 
@@ -260,7 +267,7 @@ fn a_steam_controller_has_its_rows() {
 fn a_row_with_nothing_to_choose_here_says_why() {
     let _one = one();
     let at = Folder::new("not-here");
-    let heard = Heard(Arc::default(), true);
+    let heard = Heard { one_part: true, ..Heard::default() };
     let mut menu = Menu::new(&at.0, at.0.join("controls.ini"), Box::new(heard.clone()));
     menu.open();
     heard.take();
@@ -280,43 +287,28 @@ fn a_row_with_nothing_to_choose_here_says_why() {
     assert_eq!((files(&at), heard.take(), menu.place.note.clone()), (before, Vec::new(), Some(why)));
 }
 
-/// A grey row says why, shows no control, and nothing comes of any press or click on it.
+/// No row is there that this engine has nothing for: not one is grey with "not yet" under it, and what the engine lacks has none.
 #[test]
-fn a_grey_row_takes_nothing() {
+fn no_row_is_there_that_does_nothing() {
     let _one = one();
     let at = Folder::new("grey");
-    let (mut menu, heard) = menu(&at, "color_cine = 0.5\nneural_rendering = on\n");
-    i18n::set_language(Some("fr"));
-    let mut grey = 0;
-    for item in every_row(&mut menu) {
-        if item.is_there() || matches!(item, Item::Fold(_)) {
-            continue;
-        }
-        grey += 1;
+    let (mut menu, _) = menu(&at, "memory_warning = off\n");
+    let rows = every_row(&mut menu);
+    for &item in &rows {
+        assert!(item.is_there() || matches!(item, Item::Fold(_)), "{item:?}");
         go(&mut menu, item);
-        let row = entry(&menu);
-        assert_eq!(row.under, Some(("Pas encore avec le moteur natif".into(), Tone::Info)), "{item:?}");
-        assert_eq!((row.control, row.idle, row.changed), (Control::Info, true, false), "{item:?}");
-        let before = files(&at);
-        for act in [Act::Confirm, Act::Right, Act::Left, Act::Reset] {
-            menu.act(act);
-            assert!(menu.place.choosing.is_none() && !menu.waits_for_key(), "{item:?}: {act:?}");
-        }
-        if let Some(c) = menu.choices(item) {
-            (0..c.list.len()).for_each(|to| menu.set_to(item, to));
-        }
-        assert_eq!((files(&at), heard.take()), (before, Vec::new()), "{item:?}");
-        assert_eq!(menu.place.note, Some(not_yet()), "{item:?}");
+        assert!(entry(&menu).under.is_none_or(|(text, _)| text != not_yet()), "{item:?}");
     }
-    assert!((1..10).contains(&grey), "{grey}");
-    i18n::set_language(Some("en"));
+    assert!(!rows.contains(&Item::Opt(Menu::option("memory_warning").unwrap())));
+    // (The usual engine's choice stays in the player's file.)
+    assert!(files(&at)[0].contains("memory_warning = off"));
 }
 
 #[test]
 fn a_change_goes_to_this_engine_in_its_words_and_into_the_file_in_mandys() {
     let _one = one();
     let at = Folder::new("words");
-    let (mut menu, heard) = menu(&at, "; mine\n[picture]\nupscaler_mode = quality\n");
+    let (mut menu, heard) = menu(&at, "; mine\n[picture]\nupscaler_mode = performance\n");
     i18n::set_language(Some("en"));
     let option = |key: &str| Item::Opt(Menu::option(key).unwrap());
     let start = |key: &str| Item::Start(STARTS.iter().position(|s| s.key == key).unwrap());
@@ -327,8 +319,8 @@ fn a_change_goes_to_this_engine_in_its_words_and_into_the_file_in_mandys() {
     pick(&mut menu, option("no_vignette"), "On");
     assert_eq!(heard.take(), ["vignette = off", "dark_edges = off", "aim_vignette = off"]);
     // Back at its default is what the usual engine has then, not what this one has by itself.
-    pick(&mut menu, option("upscaler_mode"), "Performance");
-    assert_eq!(heard.take(), ["upscaler_mode = performance"]);
+    pick(&mut menu, option("upscaler_mode"), "Quality");
+    assert_eq!(heard.take(), ["upscaler_mode = quality"]);
     pick(&mut menu, start("dlss_preset"), "M");
     pick(&mut menu, start("ds_speaker"), "Off");
     assert_eq!(heard.take(), ["dlss_preset = m", "pad Number(\"ds_speaker\") = 0"]);
@@ -453,7 +445,7 @@ fn the_mouse_does_what_it_is_on() {
 fn a_page_goes_back_to_its_defaults_and_the_rest_stays() {
     let _one = one();
     let at = Folder::new("page");
-    let (mut menu, heard) = menu(&at, "upscaler_mode = quality\nframe_generation = 2x\ncolor_cine = 0.5\nwater_quality = high\n");
+    let (mut menu, heard) = menu(&at, "upscaler_mode = performance\nframe_generation = 2x\ncolor_cine = 0.5\nwater_quality = high\n");
     menu.act(Act::ResetPage);
     assert!(menu.view(Live::default(), None).buttons.len() == 2 && heard.take().is_empty());
     menu.act(Act::Back);
@@ -461,7 +453,7 @@ fn a_page_goes_back_to_its_defaults_and_the_rest_stays() {
     menu.act(Act::ResetPage);
     menu.act(Act::Confirm);
     let said = heard.take();
-    assert!(said.contains(&"upscaler_mode = performance".to_owned()) && said.contains(&"frame_generation = off".to_owned()), "{said:?}");
+    assert!(said.contains(&"upscaler_mode = quality".to_owned()) && said.contains(&"frame_generation = off".to_owned()), "{said:?}");
     let [settings, ..] = files(&at);
     assert!(settings.contains("color_cine = 0.5") && settings.contains("water_quality = high") && settings.contains("upscaler_mode = default"), "{settings}");
 }
@@ -520,5 +512,183 @@ fn a_restart_is_asked_for_twice() {
     menu.act(Act::Confirm);
     assert!(heard.take().is_empty(), "the one before was forgotten");
     menu.act(Act::Confirm);
-    assert_eq!(heard.take(), ["restart false"]);
+    assert_eq!(heard.take(), ["restart false false"]);
+}
+
+/// The console's row has the picture this start got from the launcher's variable, and the choice there is what the restart takes.
+#[test]
+fn the_console_row_has_the_start_picture_and_the_restart_takes_the_choice() {
+    let _one = one();
+    let at = Folder::new("console-row");
+    std::fs::write(at.0.join("settings.ini"), "").unwrap();
+    let heard = Heard { pro: true, ..Heard::default() };
+    let mut menu = Menu::new(&at.0, at.0.join("controls.ini"), Box::new(heard.clone()));
+    heard.take();
+    menu.open();
+    assert_eq!(menu.choices(Item::Own(Own::Console)).unwrap().at, 2, "the launcher's PS5 Pro picture is the row's value");
+    // Series X: the row shows it at once, the file keeps it, and the restart leaves the picture of this start behind.
+    go(&mut menu, Item::Own(Own::Console));
+    menu.set_to(Item::Own(Own::Console), 1);
+    assert_eq!(menu.choices(Item::Own(Own::Console)).unwrap().at, 1);
+    let [settings, style, _] = files(&at);
+    assert!(style.contains("console = series-x") && !settings.contains("ps5-pro"), "{settings}\n{style}");
+    go(&mut menu, Item::Own(Own::Restart));
+    menu.act(Act::Confirm);
+    menu.act(Act::Confirm);
+    assert_eq!(heard.take(), ["restart false false"]);
+    // And PS5 Pro again: kept in the file and asked for at the restart.
+    go(&mut menu, Item::Own(Own::Console));
+    menu.set_to(Item::Own(Own::Console), 2);
+    assert_eq!(menu.choices(Item::Own(Own::Console)).unwrap().at, 2);
+    go(&mut menu, Item::Own(Own::Restart));
+    menu.act(Act::Confirm);
+    menu.act(Act::Confirm);
+    assert_eq!(heard.take(), ["restart false true"]);
+    let [settings, ..] = files(&at);
+    assert!(settings.contains("picture_preset = ps5-pro"), "{settings}");
+}
+
+/// An engine for testing performance mode with a pinned option.
+#[derive(Clone)]
+struct HeardWithPin(Arc<Mutex<Vec<String>>>, Arc<Mutex<bool>>);
+
+impl HeardWithPin {
+    fn new() -> Self {
+        Self(Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(false)))
+    }
+
+    fn set_pinned(&self, pinned: bool) {
+        *self.1.lock().unwrap() = pinned;
+    }
+
+    fn is_pinned(&self) -> bool {
+        *self.1.lock().unwrap()
+    }
+
+    fn write(&self, what: String) {
+        self.0.lock().unwrap().push(what);
+    }
+
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
+}
+
+impl Engine for HeardWithPin {
+    fn give(&self, key: &str, value: &str) -> Result<(), String> {
+        self.write(format!("{key} = {value}"));
+        Ok(())
+    }
+
+    fn own(&self, _key: &str) -> Option<f64> {
+        None
+    }
+
+    fn fixed(&self, key: &str) -> Option<(String, &'static str)> {
+        (self.is_pinned() && key == "upscaler_mode").then(|| ("ultra performance".into(), "VICKI_UPSCALER_MODE"))
+    }
+
+    fn row(&self, key: &str, value: &str) -> bool {
+        self.write(format!("row {key} = {value}"));
+        true
+    }
+
+    fn not_here(&self, _key: &str) -> Option<&'static str> {
+        None
+    }
+
+    fn pad(&self, what: Pad, value: &str) -> bool {
+        self.write(format!("pad {what:?} = {value}"));
+        true
+    }
+
+    fn controls(&self, whole: &str) -> Result<(), String> {
+        self.write(format!("controls {whole}"));
+        Ok(())
+    }
+
+    fn prompts(&self, value: &str) -> Result<(), String> {
+        self.write(format!("prompts = {value}"));
+        Ok(())
+    }
+
+    fn functions(&self, _keys: Functions) {}
+
+    fn trainer(&self, on: bool) {
+        self.write(format!("trainer {on}"));
+    }
+
+    fn restart(&self, small: bool, pro: bool) {
+        self.write(format!("restart {small} {pro}"));
+    }
+
+    fn runs(&self, _key: &str) -> Option<String> {
+        None
+    }
+
+    fn before(&self, on: bool) {
+        self.write(format!("before {on}"));
+    }
+
+    fn size(&self, of: f32) {
+        self.write(format!("size {of}"));
+    }
+
+    fn large_card(&self) -> bool {
+        true
+    }
+
+    fn screen(&self) -> Option<(u32, u32)> {
+        Some((2560, 1440))
+    }
+
+    fn has_dlss(&self) -> bool {
+        true
+    }
+
+    fn small_console(&self) -> bool {
+        false
+    }
+
+    fn pro_console(&self) -> bool {
+        false
+    }
+}
+
+#[test]
+fn performance_mode_does_not_restore_a_pinned_option() {
+    let _one = one();
+    let at = Folder::new("performance-pinned");
+    std::fs::write(at.0.join("settings.ini"), "upscaler_mode = quality\n").unwrap();
+    let heard = HeardWithPin::new();
+    let mut menu = Menu::new(&at.0, at.0.join("controls.ini"), Box::new(heard.clone()));
+    heard.take();
+    menu.open();
+
+    let item = Item::Start(STARTS.iter().position(|s| s.key == "graphics_preset").unwrap());
+
+    // Activate performance mode: upscaler_mode is backed up and set to ultra performance
+    menu.set_to(item, 1);
+    assert_eq!(heard.take(), ["upscaler_mode = ultra performance", "texture_detail = 2 levels down"]);
+    let [settings, style, _] = files(&at);
+    assert!(settings.contains("upscaler_mode = ultra performance"), "performance applied: {settings}");
+    assert!(style.contains("performance_preset_backup_upscaler_mode = quality"), "backup saved: {style}");
+
+    // Simulate that upscaler_mode becomes pinned by an environment variable
+    heard.set_pinned(true);
+
+    // Deactivate performance mode
+    heard.take();
+    menu.set_to(item, 0);
+    let said = heard.take();
+
+    // The pinned option should NOT be restored
+    assert!(!said.contains(&"upscaler_mode = quality".to_owned()), "pinned option should not be restored: {said:?}");
+
+    // settings.ini should still have ultra performance (the pinned value)
+    let [settings, style, _] = files(&at);
+    assert!(settings.contains("upscaler_mode = ultra performance"), "pinned value kept in settings.ini: {settings}");
+
+    // The backup should be cleaned up
+    assert!(!style.contains("performance_preset_backup_upscaler_mode"), "backup removed: {style}");
 }

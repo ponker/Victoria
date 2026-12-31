@@ -231,12 +231,11 @@ static MENU_OPEN: AtomicBool = AtomicBool::new(false);
 struct Free {
     local: bool,
     gi_ultra: bool,
-    trees: bool,
 }
 
 impl Free {
-    /// `VICKI_RT_LOCAL_SHADOWS_ABOVE_RETAIL`, `VICKI_RT_GI_ULTRA` and
-    /// `VICKI_TREES_ABOVE_MEDIUM`, read once.
+    /// `VICKI_RT_LOCAL_SHADOWS_ABOVE_RETAIL` and `VICKI_RT_GI_ULTRA`, read
+    /// once.
     fn now() -> Free {
         static FREE: OnceLock<Free> = OnceLock::new();
         *FREE.get_or_init(|| {
@@ -244,7 +243,6 @@ impl Free {
             Free {
                 local: on("VICKI_RT_LOCAL_SHADOWS_ABOVE_RETAIL"),
                 gi_ultra: on("VICKI_RT_GI_ULTRA"),
-                trees: on("VICKI_TREES_ABOVE_MEDIUM"),
             }
         })
     }
@@ -258,13 +256,12 @@ impl Free {
 /// - `rt_local_shadows`: above Low, lamps cast blocky tiles and dark spots
 ///   indoors, whatever value the title starts with.
 /// - `global_illumination_quality`: at Ultra, white fog outdoors.
-/// - `tree_quality`: above Medium, trees at some distance are gone. The title
-///   has a tree give way to its flat stand-in 1, 1, 1.5 and 2 times as far at
-///   its four levels (a table at +0x62034b8, one reader at +0xdc576f), and
-///   nothing keeps the tree itself that much longer. `imposter_quality` is
-///   free: its two numbers (tables at +0x615a110 and +0x5fc6ef0) are read
-///   where one of four levels is picked for the stand-in's picture
-///   (+0xc7034a, +0xea1c30 and +0xea1c38), at no distance of a tree's.
+///
+/// `tree_quality` is free: above Medium trees at some distance were gone, until
+/// `apps/victoria/src/trees.rs` kept them. So is `imposter_quality`: its two
+/// numbers (tables at +0x615a110 and +0x5fc6ef0) are read where one of four
+/// levels is picked for the stand-in's picture (+0xc7034a, +0xea1c30 and
+/// +0xea1c38), at no distance of a tree's.
 fn held(key: &str, _title: Option<f64>, free: Free) -> Option<(f64, &'static str, &'static str)> {
     match key {
         // Low, the console's own: the title's value read at its first apply
@@ -275,9 +272,6 @@ fn held(key: &str, _title: Option<f64>, free: Free) -> Option<(f64, &'static str
         }
         "global_illumination_quality" if !free.gi_ultra => {
             Some((2.0, "above it outdoor white fog appears", "VICKI_RT_GI_ULTRA"))
-        }
-        "tree_quality" if !free.trees => {
-            Some((1.0, "above it trees are gone before their flat stand-ins are there", "VICKI_TREES_ABOVE_MEDIUM"))
         }
         _ => None,
     }
@@ -488,7 +482,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             let named = s.choices.iter().find(|c| c.text == t).map(|c| c.value);
             named.or_else(|| t.parse::<f64>().ok().filter(|v| (0.25..=1.0).contains(v)))
         }
-        Target::FrameWarp | Target::RayReconstruction | Target::RawReflections | Target::FramePacer => match text.trim().to_ascii_lowercase().as_str() {
+        Target::FrameWarp | Target::RayReconstruction | Target::RayRegeneration | Target::RawReflections | Target::FramePacer => match text.trim().to_ascii_lowercase().as_str() {
             "0" | "off" | "false" | "no" => Some(0.0),
             "1" | "on" | "true" | "yes" => Some(1.0),
             // (On, by the other rules: `victoria_gpu::frame` reads which.)
@@ -551,6 +545,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         Target::Hdr
         | Target::NeuralAutoMask
         | Target::NeuralKeepLights
+        | Target::NeuralForce
         | Target::NvapiCvv
         | Target::Trainer
         | Target::UltimateEdition
@@ -560,6 +555,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         | Target::FullReflections
         | Target::DepthOfField
         | Target::HeatHaze
+        | Target::QuietBehind
         | Target::Anisotropic16 => match text.trim().to_ascii_lowercase().as_str() {
             "0" | "off" | "false" | "no" => Some(0.0),
             "1" | "on" | "true" | "yes" => Some(1.0),
@@ -652,7 +648,7 @@ fn ours(target: Target, value: Option<f64>) {
             victoria_gpu::dlssfg::ask(value.unwrap_or(0.0) as u32);
         }
         Target::Upscaler => victoria_gpu::dlss::ask_upscaler(value.map(|v| v as u32)),
-        Target::UpscalerScale => victoria_gpu::dlss::ask_scale(value.unwrap_or(0.5)),
+        Target::UpscalerScale => victoria_gpu::dlss::ask_scale(value.unwrap_or(victoria_gpu::dlss::DEFAULT_SCALE)),
         Target::Sharpening => victoria_gpu::sharpen::ask(value.unwrap_or(0.0)),
         Target::NeuralRendering => victoria_gpu::dlssnr::ask(value == Some(1.0)),
         Target::NeuralStrength(part) => victoria_gpu::dlssnr::ask_strength(
@@ -670,9 +666,11 @@ fn ours(target: Target, value: Option<f64>) {
         Target::NeuralLocalTone => victoria_gpu::dlssnr::ask_local_tone(value.map(|v| v as f32)),
         Target::NeuralAutoMask => victoria_gpu::dlssnr::ask_auto_mask(value == Some(1.0)),
         Target::NeuralKeepLights => victoria_gpu::dlssnr::ask_keep_lights(value == Some(1.0)),
+        Target::NeuralForce => victoria_gpu::dlssnr::ask_force(value == Some(1.0)),
         Target::FrameWarp => victoria_gpu::framewarp::ask(value == Some(1.0)),
         Target::FrameWarpReach => victoria_gpu::framewarp::ask_reach(value.map(|v| v as f32)),
         Target::RayReconstruction => victoria_gpu::rr::ask(value == Some(1.0)),
+        Target::RayRegeneration => victoria_gpu::regeneration::ask(value == Some(1.0)),
         Target::RawReflections => victoria_gpu::rr::raw::ask(value == Some(1.0)),
         Target::Exposure => victoria_gpu::planes::ask_exposure(value.unwrap_or(0.0)),
         Target::Color(part) => victoria_gpu::color::ask(color_part(part), value),
@@ -703,6 +701,10 @@ fn ours(target: Target, value: Option<f64>) {
             set_mode(Mode::from_setting(value));
         }
         Target::MemoryWarning => victoria_gpu::ask_memory_warning(value != Some(0.0)),
+        Target::QuietBehind => {
+            #[cfg(windows)]
+            crate::quiet::quiet_behind(value == Some(1.0));
+        }
         Target::TextureSharpness => victoria_gpu::ask_texture_sharpness(value.unwrap_or(1.0) as u32),
         Target::Anisotropic16 => victoria_gpu::ask_aniso_16(value != Some(0.0)),
         // Off or on from the next sample of the menu's thread on (`victoria_menu::set_trainer`).
@@ -790,10 +792,12 @@ fn ours_status(target: Target) -> String {
         | Target::NeuralScale
         | Target::NeuralLocalTone
         | Target::NeuralAutoMask
-        | Target::NeuralKeepLights => String::new(),
+        | Target::NeuralKeepLights
+        | Target::NeuralForce => String::new(),
         Target::NeuralLevel => victoria_gpu::dlssnr::level_status(),
         Target::FrameWarp => victoria_gpu::framewarp::status(),
         Target::RayReconstruction => victoria_gpu::rr::status(),
+        Target::RayRegeneration => victoria_gpu::regeneration::status(),
         Target::RawReflections => victoria_gpu::rr::raw::status(),
         Target::Exposure => victoria_gpu::planes::exposure_status(),
         Target::Color(_) => victoria_gpu::color::status(),
@@ -820,6 +824,7 @@ fn ours_status(target: Target) -> String {
         | Target::ReflectionSparkles
         | Target::SharpAtSpeed
         | Target::MemoryWarning
+        | Target::QuietBehind
         | Target::TextureSharpness
         | Target::Anisotropic16
         | Target::Trainer
@@ -926,9 +931,41 @@ fn layer_value_in(text: &str, key: &str) -> Option<String> {
     value
 }
 
+/// Tells the graphics layer what the settings file at `settings` says of `anisotropic_16`, before a pipeline is made or
+/// named: the samplers in the title's shaders go by it, and the precompile's processes never [`load`] the file.
+pub fn ask_aniso_16(settings: &Path) {
+    victoria_gpu::ask_aniso_16(aniso_16_in(&read_text(settings).unwrap_or_default()));
+}
+
+/// As [`load`] takes it: the last line that has one of its values.
+fn aniso_16_in(text: &str) -> bool {
+    let file = file::File::parse(text);
+    let Some(def) = SETTINGS.iter().find(|def| def.target == Target::Anisotropic16) else { return true };
+    let pick = file.entries().filter(|e| e.key == def.key).filter_map(|e| parse(def, e.value)).last().flatten();
+    pick.is_none_or(|i| def.choices[i].value != 0.0)
+}
+
 #[cfg(test)]
 mod layer_tests {
-    use super::{LAYER_KEYS, SETTINGS, file, layer_value, layer_value_in, menu_value};
+    use super::{LAYER_KEYS, SETTINGS, aniso_16_in, file, layer_value, layer_value_in, menu_value};
+
+    /// As the game's own settings have it once they are loaded: its last line with one of its values counts.
+    #[test]
+    fn the_anisotropic_option_is_read_before_the_settings_are_loaded() {
+        for (text, on) in [
+            ("", true),
+            ("[picture]\nanisotropic_16 = default\n", true),
+            ("[picture]\nanisotropic_16 = off\n", false),
+            ("anisotropic_16 = 0\n", false),
+            ("anisotropic_16 = Off ; for my card\n", false),
+            ("anisotropic_16 = off\nanisotropic_16 = on\n", true),
+            ("anisotropic_16 = off\nanisotropic_16 = perhaps\n", false),
+            ("texture_sharpness = off\n", true),
+        ] {
+            assert_eq!(aniso_16_in(text), on, "{text:?}");
+        }
+        assert!(aniso_16_in(&file::default_text()));
+    }
 
     #[test]
     fn a_layer_key_is_read_as_written_whatever_its_section() {
@@ -1158,11 +1195,10 @@ fn wide_ran() -> bool {
     WIDE.get().is_some()
 }
 
-/// Whether a wide screen's interface was asked for in the middle
-/// (`hud_placement`, or the experimental virtual HUD, which goes with it).
-pub fn interface_centred() -> bool {
-    victoria_gpu::hud_layout::virtual_hud()
-        || state().as_ref().is_some_and(|s| wanted_in(&s.opts, Target::HudPlacement) == Some(0.0))
+/// Whether a wide screen's HUD and menus were asked for at its edges
+/// (`hud_placement`), and not in its 16:9 middle.
+pub fn interface_at_the_edges() -> bool {
+    state().as_ref().is_some_and(|s| wanted_in(&s.opts, Target::HudPlacement) == Some(1.0))
 }
 
 /// The interface's size asked for (`hud_scale`), none at its default.
@@ -1291,10 +1327,7 @@ pub fn load(path: PathBuf) {
     // What `default` gives the output size: worked out whatever the file
     // says of it, so the menu's `default` row names it, and used only while
     // neither the environment nor the file gives a size.
-    let placed = opts.iter().find(|o| o.def.target == Target::HudPlacement);
-    let centred = victoria_gpu::hud_layout::virtual_hud()
-        || placed.and_then(|o| o.env.as_ref().map(|e| e.1).or(o.wanted.map(|i| o.def.choices[i].value))) == Some(0.0);
-    let auto = auto_output(wide_on() && !centred);
+    let auto = auto_output(wide_on() && !victoria_gpu::hud_layout::virtual_hud());
     if let Some(o) = opts.iter_mut().find(|o| matches!(o.def.target, Target::OutputSize { .. })) {
         o.auto = auto.map(|(v, _)| v);
     }
@@ -1705,9 +1738,11 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::NeuralLocalTone
             | Target::NeuralAutoMask
             | Target::NeuralKeepLights
+            | Target::NeuralForce
             | Target::FrameWarp
             | Target::FrameWarpReach
             | Target::RayReconstruction
+            | Target::RayRegeneration
             | Target::RawReflections
             | Target::HudPlacement
             | Target::HudScale
@@ -1733,6 +1768,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::TrafficDensity
             | Target::PerfAlerts
             | Target::MemoryWarning
+            | Target::QuietBehind
             | Target::SharpAtSpeed
             | Target::TextureSharpness
             | Target::Anisotropic16
@@ -1785,9 +1821,11 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::NeuralLocalTone
             | Target::NeuralAutoMask
             | Target::NeuralKeepLights
+            | Target::NeuralForce
             | Target::FrameWarp
             | Target::FrameWarpReach
             | Target::RayReconstruction
+            | Target::RayRegeneration
             | Target::RawReflections
             | Target::HudPlacement
             | Target::HudScale
@@ -1813,6 +1851,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::TrafficDensity
             | Target::PerfAlerts
             | Target::MemoryWarning
+            | Target::QuietBehind
             | Target::SharpAtSpeed
             | Target::TextureSharpness
             | Target::Anisotropic16
@@ -1841,9 +1880,12 @@ fn allows_taa_off(value: Option<&str>) -> bool {
 /// The levels the title adds to every texture by hand.
 const LEVEL_BIAS: &str = "texture_level_bias";
 
-/// Another upscaler was chosen in play: the title is told its [`LEVEL_BIAS`] anew, which goes by who upscales.
+/// By which power of two the picture is smaller that the title takes the stars and halos of lamps from.
+const FLARES: &str = "lens_flares_screen_res_div_exponent";
+
+/// Another upscaler was chosen in play: the title is told its [`LEVEL_BIAS`] and its [`FLARES`] anew, which go by who upscales.
 fn level_bias_anew(opts: &mut [Opt]) {
-    if let Some(o) = opts.iter_mut().find(|o| o.def.key == LEVEL_BIAS) {
+    for o in opts.iter_mut().filter(|o| [LEVEL_BIAS, FLARES].contains(&o.def.key)) {
         o.queued.get_or_insert(o.running);
         QUEUED.store(true, Ordering::Release);
     }
@@ -1857,6 +1899,29 @@ fn level_bias(asked: Option<f64>, title: Option<f64>, ours: bool) -> Option<f64>
         Some(title) if asked.is_none() && title < 0.0 => Some(if ours { 0.0 } else { title }),
         _ => asked,
     }
+}
+
+/// The [`FLARES`] written into a block: `asked`, ours. With none, the title's own, and 3 at least where that picture would have more than 270
+/// lines, for the title lays the stars over the frame by the pixel. Under DLSS, FSR and XeSS (`ours`) it is taken from the frame at the size of the
+/// screen (`lines`), and lamps at night had stars twice as large as with the console's upscaler. (Origin: native/NOTICE.md.)
+fn flares(asked: Option<f64>, title: Option<f64>, ours: bool, lines: Option<u32>) -> Option<f64> {
+    let large = ours && lines.is_some_and(|lines| lines >> 2 > 270);
+    asked.or_else(|| title.map(|title| if large { title.max(3.0) } else { title }))
+}
+
+/// What goes by who upscales, of the values written into a block; any other is `asked` as it is.
+fn by_upscaler(key: &str, asked: Option<f64>, title: Option<f64>, ours: bool, lines: Option<u32>) -> Option<f64> {
+    match key {
+        LEVEL_BIAS => level_bias(asked, title, ours),
+        FLARES => flares(asked, title, ours, lines),
+        _ => asked,
+    }
+}
+
+/// The lines of the output this run asks for.
+fn lines(opts: &[Opt]) -> Option<u32> {
+    let size = opts.iter().find(|o| matches!(o.def.target, Target::OutputSize { .. }))?;
+    size.written().map(|v| size_of(v).1)
 }
 
 /// The `taa` value written into a block: ours, unless it is 0 while the
@@ -1902,6 +1967,7 @@ unsafe fn apply_to(s: &mut State, block: *mut u8) -> Option<f64> {
     let ours_upscales = victoria_gpu::dlss::external_requested();
     let first = !s.applied;
     s.applied = true;
+    let lines = lines(&s.opts);
     let mut ours = Vec::new();
     for o in &mut s.opts {
         // SAFETY: the caller's block.
@@ -1926,9 +1992,7 @@ unsafe fn apply_to(s: &mut State, block: *mut u8) -> Option<f64> {
         if o.def.key == "taa" {
             value = jitter_kept(value, o.title, jitter_needed());
         }
-        if o.def.key == LEVEL_BIAS {
-            value = level_bias(value, o.title, ours_upscales);
-        }
+        value = by_upscaler(o.def.key, value, o.title, ours_upscales, lines);
         if o.def.key == "rt_local_shadows" {
             if first {
                 LOCAL_POOL.store(LocalPool::made_at(value.unwrap_or(was)) as u8, Ordering::Relaxed);
@@ -2081,6 +2145,7 @@ pub unsafe fn asking(manager: usize) {
     };
     let mut given = Vec::new();
     let ours_upscales = victoria_gpu::dlss::external_requested();
+    let lines = lines(&s.opts);
     for o in &mut s.opts {
         let Some(pick) = o.queued.take() else {
             continue;
@@ -2089,7 +2154,7 @@ pub unsafe fn asking(manager: usize) {
         if o.def.target.in_block()
             && let asked = pick.map(|i| o.def.choices[i].value).or(o.preset).or(o.auto)
             && let asked = clamp_ultra_setting(o.def.key, asked, o.title, Free::now())
-            && let Some(v) = (if o.def.key == LEVEL_BIAS { level_bias(asked, o.title, ours_upscales) } else { asked }).or(o.title)
+            && let Some(v) = by_upscaler(o.def.key, asked, o.title, ours_upscales, lines).or(o.title)
             && let Some(v) = if o.def.key == "taa" { jitter_kept(Some(v), o.title, jitter_needed()) } else { Some(v) }
         {
             let v = within_local_pool(o.def.key, Some(v), LocalPool::now()).unwrap_or(v);
@@ -2367,7 +2432,7 @@ mod tests {
         size_of,
     };
 
-    use super::{allows_taa_off, auto_for, jitter_kept, level_bias, LEVEL_BIAS};
+    use super::{FLARES, LEVEL_BIAS, allows_taa_off, auto_for, by_upscaler, jitter_kept, level_bias};
     use super::{
         Opt, Pick, Preset, State, apply_to, applying, effects_kept_in, env, file, get, legacy_ui_size, lod_hold,
         lod_say, menu, on_in, parse, parse_scale_env, put, sharp_at_speed_in, state, take_preset,
@@ -2515,6 +2580,18 @@ mod tests {
         assert_eq!(level_bias(None, Some(0.0), true), None, "Series X");
         assert_eq!(level_bias(None, None, true), None);
         assert!(SETTINGS.iter().any(|o| o.key == LEVEL_BIAS));
+    }
+
+    /// Lamps at night have no larger stars under our upscalers; the player's choice and a coarser one of the title's stay.
+    #[test]
+    fn the_stars_of_lamps_come_from_270_lines_at_most_under_an_external_upscaler() {
+        let at = |title, ours, lines| by_upscaler(FLARES, None, Some(title), ours, Some(lines));
+        assert_eq!([720, 1080, 1440, 2160].map(|n| at(2.0, true, n)), [Some(2.0), Some(2.0), Some(3.0), Some(3.0)]);
+        assert_eq!((at(2.0, false, 2160), at(4.0, true, 2160)), (Some(2.0), Some(4.0)));
+        assert_eq!(by_upscaler(FLARES, Some(1.0), Some(2.0), true, Some(2160)), Some(1.0));
+        assert_eq!(by_upscaler(FLARES, None, Some(2.0), true, None), Some(2.0));
+        assert_eq!(by_upscaler("grass_lod", None, Some(2.0), true, Some(2160)), None);
+        assert!(SETTINGS.iter().any(|o| o.key == FLARES));
     }
 
     /// `taa = 0` is kept out of the block only while DLSS or FSR is to
@@ -2988,46 +3065,29 @@ mod tests {
         let opts = options_with(&keys.map(|key| (key, "ultra")));
         let (after, s) = applied(opts, &keys.map(|key| (key, 1.0)));
         // rt_local_shadows at Low though the title started at medium.
-        assert_eq!(after, [2.0, 0.0, 1.0, 3.0]);
+        assert_eq!(after, [2.0, 0.0, 3.0, 3.0]);
         let now = |key: &str| {
             let o = &s.opts[at(&s.opts, key)];
             (o.wanted.map(|i| o.def.choices[i].text), o.running == o.wanted, o.shown())
         };
         assert_eq!(now("global_illumination_quality"), (Some("high"), true, 3));
         assert_eq!(now("rt_local_shadows"), (Some("low"), true, 1));
-        assert_eq!(now("tree_quality"), (Some("medium"), true, 2));
+        assert_eq!(now("tree_quality"), (Some("ultra"), true, 4));
         assert_eq!(now("imposter_quality"), (Some("ultra"), true, 4));
     }
 
-    /// Trees are kept at Medium, also from a value the title saved in its own settings in an earlier run, and stay at
-    /// Low where that is asked for or is the console's.
-    #[test]
-    fn trees_are_held_at_medium() {
-        use super::{Free, clamp_ultra_setting};
-        let trees = |written, title, trees| {
-            clamp_ultra_setting("tree_quality", written, title, Free { trees, ..Free::default() })
-        };
-        assert_eq!(trees(Some(3.0), Some(0.0), false), Some(1.0));
-        assert_eq!(trees(Some(2.0), Some(1.0), false), Some(1.0));
-        assert_eq!(trees(None, Some(2.0), false), Some(1.0));
-        assert_eq!(trees(Some(1.0), Some(0.0), false), Some(1.0));
-        assert_eq!(trees(Some(0.0), Some(1.0), false), Some(0.0));
-        assert_eq!(trees(None, Some(0.0), false), None);
-        assert_eq!(trees(Some(3.0), Some(0.0), true), Some(3.0));
-    }
-
-    /// A player who had taken Ultra gets Medium in the title and in the menu; the settings file keeps what they wrote,
+    /// A player who had taken Ultra gets High in the title and in the menu; the settings file keeps what they wrote,
     /// comment and all, also once another option is changed.
     #[test]
-    fn a_tree_quality_kept_above_medium_stays_in_the_file() {
-        let dir = std::env::temp_dir().join(format!("victoria-trees-{}", std::process::id()));
+    fn a_quality_kept_above_its_hold_stays_in_the_file() {
+        let dir = std::env::temp_dir().join(format!("victoria-holds-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a scratch folder");
-        let text = "[picture]\ngamma = 18\n\n[untested]\ntree_quality = ultra ; mine\n";
-        let opts = options_with(&[("gamma", "18"), ("tree_quality", "ultra")]);
-        let (after, mut s) = applied(opts, &[("tree_quality", 0.0)]);
-        assert_eq!(after, [1.0]);
-        let trees = &s.opts[at(&s.opts, "tree_quality")];
-        assert_eq!(trees.wanted.map(|i| trees.def.choices[i].text), Some("medium"));
+        let text = "[picture]\ngamma = 18\n\n[untested]\nglobal_illumination_quality = ultra ; mine\n";
+        let opts = options_with(&[("gamma", "18"), ("global_illumination_quality", "ultra")]);
+        let (after, mut s) = applied(opts, &[("global_illumination_quality", 0.0)]);
+        assert_eq!(after, [2.0]);
+        let light = &s.opts[at(&s.opts, "global_illumination_quality")];
+        assert_eq!(light.wanted.map(|i| light.def.choices[i].text), Some("high"));
         s.path = dir.join("settings.ini");
         s.file = file::File::parse(text);
         let gamma = at(&s.opts, "gamma");

@@ -473,6 +473,13 @@ pub(super) const HELPER_AT_ENTRY_PROGRAMS: [u64; 6] = [
 // Adapted: see docs/credits.md.
 pub static LDS_WAVE_FENCE: AmdForm = AmdForm::on_intel("VICKI_LDS_WAVE_FENCE");
 
+/// `VICKI_RAY_SOUND`: a ray whose origin or direction has an infinity in it, or that goes nowhere, traces nothing and
+/// is a miss (`rayquery.rs`, `emit_ray_sound`), as one with a NaN is on every card. The title traces some where it sorts
+/// its reflections' rays, and Radeon cards were lost there at times, other ports found. On AMD cards alone; not run on one
+/// here.
+// Adapted: see native/NOTICE.md.
+pub static RAY_SOUND: AmdForm = AmdForm::new("VICKI_RAY_SOUND");
+
 /// `VICKI_BYTES_APART`: a `v_perm_b32` that puts bytes together from more than one distance
 /// (a swap of a dword's bytes among them) takes each by itself, as a field of eight bits
 /// (`lower.rs` `Lower::bytes_apart`), not by shifts and masks of the whole. Intel's compiler
@@ -704,6 +711,49 @@ fn draws_fast(stage: crate::native::HwStage, hash: u64) -> bool {
     stage != crate::native::HwStage::Cs && !OWN_ARITHMETIC.contains(&hash)
 }
 
+/// What the key of a program that [`asks_once`] by itself says.
+const ONCE: &str = "VICKI_HELPER_AT_ENTRY by itself";
+
+/// Whether the pixel program `p`, whose lanes go on past a kill, asks once at its entry whether a lane is a helper
+/// ([`HELPER_AT_ENTRY`]) though it is none of [`HELPER_AT_ENTRY_PROGRAMS`]: it reads the first lane's value in a loop, where
+/// it would ask in each round, and nowhere behind an export, where a lane may have become one. All 3162 of the title's
+/// that ask in rounds do so; the driver was seen to hang in two more of them (0xc4a269f4eeba3cac, twice at one place,
+/// and 0x5277115a95efdb8d, each on an RX 7600).
+pub(super) fn asks_once(p: &crate::ir::Program) -> bool {
+    HELPER_AT_ENTRY.on() && asks_in_rounds(p)
+}
+
+pub(super) fn asks_in_rounds(p: &crate::ir::Program) -> bool {
+    let reach = |from: usize| {
+        let (mut seen, mut todo) = (vec![false; p.blocks.len()], p.blocks[from].exit.successors().to_vec());
+        while let Some(b) = todo.pop() {
+            if !std::mem::replace(&mut seen[b], true) {
+                todo.extend(p.blocks[b].exit.successors().iter());
+            }
+        }
+        seen
+    };
+    let asks = |i: &crate::ir::Inst| i.name() == "v_readfirstlane_b32";
+    let within = |insts: &[crate::ir::Inst]| insts.iter().any(asks);
+    let mut round = false;
+    for (b, block) in p.blocks.iter().enumerate() {
+        round |= within(&block.insts) && reach(b)[b];
+        if let Some(at) = block.insts.iter().position(|i| i.name().starts_with("exp")) {
+            let after = reach(b);
+            if within(&block.insts[at..]) || (0..after.len()).any(|o| after[o] && within(&p.blocks[o].insts)) {
+                return false;
+            }
+        }
+    }
+    round
+}
+
+/// Whether [`asks_once`] may hold of `program`, as far as its key goes.
+fn may_ask_in_rounds(program: &crate::native::NativeProgram) -> bool {
+    let has = |what: &str| crate::gfx10::has_instruction(&program.patched_code(), |name| name.starts_with(what));
+    program.stage == crate::native::HwStage::Ps && has("v_readfirstlane") && has("s_wqm")
+}
+
 /// The forms of a Radeon's that take some programs only, for the log.
 pub fn forms_by_program() -> [(&'static str, bool); 4] {
     [
@@ -724,6 +774,7 @@ pub(super) fn keyed(digest: [u8; 32], hash: u64, program: Option<&crate::native:
         (NESTS, nests_joins(hash)),
         (WHOLE_WAVES.name(), whole_waves(hash)),
         (FAST_GRAPHICS.name(), fast_graphics(stage, hash)),
+        (ONCE, HELPER_AT_ENTRY.on() && !HELPER_AT_ENTRY_PROGRAMS.contains(&hash) && program.is_none_or(may_ask_in_rounds)),
     ];
     keyed_with(digest, &made)
 }
@@ -747,7 +798,7 @@ fn keyed_with(digest: [u8; 32], made: &[(&str, bool)]) -> [u8; 32] {
 
 // option-only: end
 /// Every form of this module ([`forms`]).
-static FORMS: [&AmdForm; 22] = [
+static FORMS: [&AmdForm; 23] = [
     &COHERENT_VIEWS,
     &HEAP_FIRST_LANE,
     &BVH_FENCES,
@@ -770,6 +821,7 @@ static FORMS: [&AmdForm; 22] = [
     &LDS_WAVE_FENCE,
     &BYTES_APART,
     &TABLE_ATOMICS,
+    &RAY_SOUND,
 ];
 
 /// The forms of this module, for the translation cache's key and the log.
@@ -1020,7 +1072,7 @@ mod tests {
         assert_eq!(on(false, true), ["VICKI_NO_LIVE_QUADS", "VICKI_LDS_WAVE_FENCE", "VICKI_BYTES_APART", "VICKI_TABLE_ATOMICS"]);
         assert_eq!(on(false, false), [""; 0], "an NVIDIA card, or an Intel one under Wine");
         let amd = on(true, false);
-        assert!(amd.contains(&"VICKI_NO_LIVE_QUADS") && amd.contains(&"VICKI_HEAP_KINDS"), "{amd:?}");
+        assert!(amd.contains(&"VICKI_NO_LIVE_QUADS") && amd.contains(&"VICKI_HEAP_KINDS") && amd.contains(&"VICKI_RAY_SOUND"), "{amd:?}");
         assert!(!amd.contains(&"VICKI_LDS_WAVE_FENCE") && !amd.contains(&"VICKI_BYTES_APART"), "{amd:?}");
     }
 

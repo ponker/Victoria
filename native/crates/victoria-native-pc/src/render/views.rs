@@ -33,6 +33,7 @@ use super::cvv;
 use super::decode::{self, BufferView, Form, Why};
 use super::fast::Map;
 use super::files::{self, FileTexture, Files, For, Seen, Shows};
+use super::ours::{self, Kind};
 use super::places::Places;
 use super::records::{self, SHAPES, Says, Shapes, Words};
 use super::resources::{self, Hears, Name, What};
@@ -65,6 +66,14 @@ const LISTED: u32 = 1 << 21;
 pub(crate) const SAMPLERS: u32 = 128;
 /// Samplers of ours: programs name them by number too, some with a number of up to eleven bits.
 const SAMPLER_SLOTS: u32 = 2048;
+
+/// What a place for a sampler has before the engine writes one there: linear, and repeating. Past the engine's own, where nobody ever writes, it ends at the
+/// texture's edge: a program that works out such a number (those of marks on the ground do) would mix in the opposite edge.
+fn unwritten(slot: u32) -> [u32; 13] {
+    let past = if slot < SAMPLERS { D3D12_TEXTURE_ADDRESS_MODE_WRAP } else { D3D12_TEXTURE_ADDRESS_MODE_CLAMP }.0 as u32;
+    [D3D12_FILTER_MIN_MAG_MIP_LINEAR.0 as u32, past, past, past, 0, 1, 0, 0, 0, 0, 0, 0, f32::MAX.to_bits()]
+}
+
 /// Frames after which no list reads a view that was written over, or a place that was given back.
 pub(super) const FRAMES: u64 = 6;
 /// The same for a block of the ring: as many frames as [`super::ends::BEHIND`] waits for the card, so a block is given back only
@@ -131,10 +140,14 @@ impl Mapped {
                 device.CreateCommittedResource(&heap.Properties, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut r)
             } else {
                 // (The buffer keeps its heap.)
-                device.CreatePlacedResource(&cvv::heap(device, &heap)?, 0, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut r)
+                device.CreatePlacedResource(&cvv::heap(device, &heap, Kind::Tables)?, 0, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut r)
             }
             .map_err(err("a mapped buffer"))?;
             let resource = r.ok_or("no buffer")?;
+            // (`cvv::heap` counts its own.)
+            if cvv::by_windows(device) {
+                ours::counted(Kind::Tables, &resource, bytes);
+            }
             let mut cpu = std::ptr::null_mut();
             resource.Map(0, None, Some(&mut cpu)).map_err(err("its mapping"))?;
             Ok(Mapped { va: resource.GetGPUVirtualAddress(), cpu: cpu as usize, resource, bytes, short: 0 })
@@ -176,6 +189,7 @@ impl Heap {
             let heap: ID3D12DescriptorHeap = device
                 .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC { Type: kind, NumDescriptors: count, Flags: flags, NodeMask: 0 })
                 .map_err(err("a descriptor heap"))?;
+            ours::views(device, &heap);
             let gpu = if seen { heap.GetGPUDescriptorHandleForHeapStart().ptr } else { 0 };
             Ok(Heap { cpu: heap.GetCPUDescriptorHandleForHeapStart().ptr, gpu, step: device.GetDescriptorHandleIncrementSize(kind) as usize, heap })
         }
@@ -546,7 +560,7 @@ impl Views {
             v.null(slot, 4);
         }
         for s in 0..SAMPLER_SLOTS {
-            v.sampler(s, &[0x15, 1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0x7f7f_ffff]);
+            v.sampler(s, &unwritten(s));
         }
         let (window, at) = v.space.place_of_any(0).ok_or("the space has no first window")?;
         debug_assert_eq!(at, 0);
@@ -2146,6 +2160,13 @@ fn whole_buffer(bytes: u64, unordered: bool) -> [u32; 10] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn places_the_engine_never_writes_a_sampler_to_end_at_the_edge() {
+        for (slot, past) in [(0, 1), (SAMPLERS - 1, 1), (SAMPLERS, 3), (SAMPLER_SLOTS - 1, 3)] {
+            assert_eq!(unwritten(slot), [0x15, past, past, past, 0, 1, 0, 0, 0, 0, 0, 0, 0x7f7f_ffff], "{slot}");
+        }
+    }
 
     /// What a run of 20 views from all over costs, asked for one by one and at once. (`--ignored --nocapture`)
     #[test]

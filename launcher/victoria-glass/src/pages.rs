@@ -23,6 +23,17 @@ use crate::{cards, mods, saves, shell, theme};
 /// The gap between everything on a page.
 const GAP: f32 = 16.0;
 
+/// The console profile in use: Series S, Series X, or PS5 Pro (Series X with the PS5 Pro picture preset).
+fn profile_name(s: &LauncherSettings) -> &'static str {
+    if s.ps5_pro {
+        "PS5 Pro"
+    } else if s.series_s {
+        "Series S"
+    } else {
+        "Series X"
+    }
+}
+
 /// The engine row: Victoria's usual Classic engine, or the experimental native engine. Shown only
 /// when `native\victoria-native.exe` lies in its folder. Returns true when the player picked Native
 /// and the first-time box must be shown first.
@@ -142,6 +153,23 @@ fn engine_swap(rect: Rect, k: f32) -> (Rect, [Rect; 2]) {
             Rect { min: vec2(split_x, inner.min.y), max: inner.max },
         ],
     )
+}
+
+/// The profile box's switcher: the outer capsule and its three thirds (Series S, Series X, PS5 Pro),
+/// along the bottom of the box.
+fn profile_swap(rect: Rect, k: f32) -> (Rect, [Rect; 3]) {
+    let pad = 15.0 * k;
+    let outer = Rect::from_min_size(
+        vec2(rect.min.x + pad, rect.min.y + 48.0 * k),
+        vec2((rect.width() - pad * 2.0).max(60.0), 19.5 * k),
+    );
+    let inner = outer.shrink(1.8 * k);
+    let third = inner.width() / 3.0;
+    let seg = |i: usize| Rect {
+        min: vec2(inner.min.x + third * i as f32, inner.min.y),
+        max: vec2(inner.min.x + third * (i as f32 + 1.0), inner.max.y),
+    };
+    (outer, [seg(0), seg(1), seg(2)])
 }
 
 /// Home: the live beach behind the hero column on the left and a stack of glass boxes on the right.
@@ -363,7 +391,7 @@ fn home_hero(app: &mut Launcher, ui: &mut Ui, screen: Rect, k: f32, glow: Option
 fn home_pills(app: &mut Launcher, ui: &mut Ui, screen: Rect, k: f32, glow: Option<ImageId>) {
     let preload = if app.settings.precompile { "PRELOAD READY" } else { "PRELOAD OFF" };
     let intro = if app.settings.skip_intro { "SKIP INTRO" } else { "INTRO PLAYS" };
-    let profile = if app.settings.series_s { "SERIES S" } else { "SERIES X" };
+    let profile = profile_name(&app.settings).to_uppercase();
     let style = TextStyle::new(11.2 * k).weight(Weight::Semibold);
     let l1 = ui.layout_text(&format!("{preload} · {intro}"), &style);
     let l2 = ui.layout_text(&format!("VICTORIA · {profile} PROFILE"), &style);
@@ -443,6 +471,21 @@ fn home_boxes(
     // Everything the boxes say, taken from the launcher once so the drawing below is read-only.
     let s = &app.settings;
     let series_s = s.series_s;
+    let ps5_pro = s.ps5_pro;
+    // The profile box's switcher: Series S, Series X or PS5 Pro. Two springs make one sliding value:
+    // 0 for Series S, 1 for Series X and 2 for PS5 Pro.
+    let profile_pick = if ps5_pro { 2 } else if series_s { 0 } else { 1 };
+    let profile_t = ui.ctx.animate_bool(Id::new("home-profile-past-s"), profile_pick >= 1, Tuning::SMOOTH)
+        + ui.ctx.animate_bool(Id::new("home-profile-pro"), profile_pick == 2, Tuning::SMOOTH);
+    let profile_style = TextStyle::new(8.8 * k).weight(Weight::Semibold);
+    let profile_meta = [("SERIES S", Icon::Xbox), ("SERIES X", Icon::Xbox), ("PS5 PRO", Icon::PlayStation)];
+    let profile_text = profile_meta.map(|(name, _)| ui.layout_text(name, &profile_style));
+    let profile_icons = profile_meta.map(|(_, icon)| icon);
+    let (_, profile_rest) = profile_swap(home_slot(screen, 0), k);
+    let profile_hov = [0usize, 1, 2].map(|j| {
+        let over = open[0] > 0.55 && pointer.is_some_and(|q| profile_rest[j].contains(q));
+        ui.ctx.animate_bool(Id::new(("home-profile-hover", j)), over, Tuning::SNAP)
+    });
     // While a preload job runs the bar follows its live percent; at rest it says whether the preload
     // is switched on, not a made-up number.
     let (preload_frac, preload_label) = match &app.preload {
@@ -526,13 +569,14 @@ fn home_boxes(
         let title = ui.layout_text(BOX_TITLES[i], &title_style);
         let (line_text, chip_text, mark) = match i {
             0 => {
-                let line = if series_s {
-                    "Xbox Series S / Series X Switcher"
+                let line = if ps5_pro {
+                    "Higher picture preset on Series X"
+                } else if series_s {
+                    "Less memory · Xbox Series S"
                 } else {
-                    "Xbox Series X / Series S Switcher"
+                    "Full fidelity · Xbox Series X"
                 };
-                let chip = format!("ACTIVE: {} TARGET", if series_s { "SERIES S" } else { "SERIES X" });
-                (line.to_string(), chip, ChipMark::Target)
+                (line.to_string(), String::new(), ChipMark::Target)
             }
             1 => (
                 upscaler.clone(),
@@ -565,10 +609,39 @@ fn home_boxes(
         let line_scale = ((rect.width() - pad * 2.0) / line.size.x.max(1.0)).min(1.0);
         let chip = ui.layout_text(&chip_text, &chip_style);
         let pre_label = ui.layout_text(&preload_label, &TextStyle::new(10.8 * k).weight(Weight::Semibold));
-        // The engine box's swap control and its two labels.
+        // The engine box's swap control and its two labels. The lit half is rust-glass, like the
+        // boxes themselves: one capsule that slides to the engine in use.
         let swap = if i == 5 {
             let (outer, segs) = engine_swap(rect, k);
-            Some((outer, segs, ui.layout_text("CLASSIC", &engine_style), ui.layout_text("NATIVE", &engine_style)))
+            let hl = Rect {
+                min: vec2(segs[0].min.x + (segs[1].min.x - segs[0].min.x) * engine_t, segs[0].min.y),
+                max: vec2(segs[0].max.x + (segs[1].max.x - segs[0].max.x) * engine_t, segs[0].max.y),
+            };
+            let sel_hov = if native_on { engine_hov[1] } else { engine_hov[0] };
+            let mut g = Glass::new(hl, Corner::Capsule, ui.ctx.theme.regular);
+            g.material.tint = Some(Color::white(0.26 + 0.08 * sel_hov));
+            let _ = ui.ctx.prepare_glass(Id::new("home-engine-glass"), &mut g, false);
+            Some((
+                outer,
+                segs,
+                hl,
+                g,
+                ui.layout_text("CLASSIC", &engine_style),
+                ui.layout_text("NATIVE", &engine_style),
+            ))
+        } else {
+            None
+        };
+        // The profile box's switcher: a track with a rust-glass lit third that slides to the mode in
+        // use, like the engine swap below.
+        let profile_art = if i == 0 {
+            let (outer, segs) = profile_swap(rect, k);
+            let step = segs[1].min.x - segs[0].min.x;
+            let hl = Rect::from_min_size(vec2(segs[0].min.x + step * profile_t, segs[0].min.y), segs[0].size());
+            let mut g = Glass::new(hl, Corner::Capsule, ui.ctx.theme.regular);
+            g.material.tint = Some(Color::white(0.26 + 0.08 * profile_hov[profile_pick]));
+            let _ = ui.ctx.prepare_glass(Id::new("home-profile-glass"), &mut g, false);
+            Some((outer, segs, hl, g))
         } else {
             None
         };
@@ -604,29 +677,37 @@ fn home_boxes(
                     &pre_label,
                     Color::white(0.92),
                 );
+            } else if let Some((outer, segs, hl, g)) = &profile_art {
+                // The profile switcher: a dark track with a rust-glass lit third that slides to the
+                // mode in use. Each third has its console's mark and name.
+                let cap = Corner::Capsule;
+                let sel_hov = profile_hov[profile_pick];
+                p.fill(*outer, cap, Color::rgba(0.06, 0.055, 0.08, 0.55));
+                p.stroke(outer.shrink(0.4), cap, 0.8, Color::white(0.18));
+                p.glass(g);
+                p.stroke(hl.shrink(0.4), cap, 0.8, Color::white(0.24 + 0.20 * sel_hov));
+                for (j, (seg, layout)) in segs.iter().zip(profile_text.iter()).enumerate() {
+                    let selected = j == profile_pick;
+                    let a = if selected { 0.98 } else { 0.58 + 0.24 * profile_hov[j] };
+                    let ink = Color::white(a);
+                    let w = 10.5 * k + 4.0 * k + layout.size.x;
+                    let start = seg.center().x - w * 0.5;
+                    p.icon(vec2(start + 5.25 * k, seg.center().y), 10.5 * k, profile_icons[j], ink);
+                    p.text(vec2(start + 10.5 * k + 4.0 * k, seg.center().y - layout.size.y * 0.5), layout, ink);
+                }
             } else {
                 let chip_w = 10.0 * k + 11.0 * k + 4.0 * k + chip.size.x + 9.0 * k;
                 let chip_rect = Rect::from_min_size(vec2(x, rect.min.y + 48.5 * k), vec2(chip_w, 17.5 * k));
                 draw_chip(&mut p, chip_rect, k, mark, &chip);
             }
-            if let Some((outer, segs, classic, native)) = &swap {
-                // The engine swap: a two-part capsule whose lit half slides to the engine in use.
+            if let Some((outer, segs, hl, g, classic, native)) = &swap {
+                // The engine swap: a dark track with a rust-glass lit half that slides to the engine in use.
                 let cap = Corner::Capsule;
+                let sel_hov = if native_on { engine_hov[1] } else { engine_hov[0] };
                 p.fill(*outer, cap, Color::rgba(0.06, 0.055, 0.08, 0.55));
                 p.stroke(outer.shrink(0.4), cap, 0.8, Color::white(0.18));
-                let hl = Rect {
-                    min: vec2(
-                        segs[0].min.x + (segs[1].min.x - segs[0].min.x) * engine_t,
-                        segs[0].min.y,
-                    ),
-                    max: vec2(
-                        segs[0].max.x + (segs[1].max.x - segs[0].max.x) * engine_t,
-                        segs[0].max.y,
-                    ),
-                };
-                let sel_hov = if native_on { engine_hov[1] } else { engine_hov[0] };
-                p.fill(hl, cap, Color::white(0.24 + 0.05 * sel_hov));
-                p.stroke(hl.shrink(0.3), cap, 0.8, Color::white(0.20 + 0.20 * sel_hov));
+                p.glass(g);
+                p.stroke(hl.shrink(0.4), cap, 0.8, Color::white(0.24 + 0.20 * sel_hov));
                 for (j, (seg, layout)) in [(&segs[0], classic), (&segs[1], native)].into_iter().enumerate() {
                     let selected = (j == 1) == native_on;
                     let a = if selected { 0.98 } else { 0.58 + 0.24 * engine_hov[j] };
@@ -635,40 +716,24 @@ fn home_boxes(
             }
         }
 
-        // The profile box carries the Series X/S toggle at its top right.
-        let mut toggle_clicked = false;
+        // The profile box's three modes take clicks ahead of the box's own open area.
+        let mut profile_clicked: Option<usize> = None;
         if i == 0 {
-            let track = Rect::from_min_size(
-                vec2(rect.right() - (13.0 + 30.0) * k, rect.min.y + 18.0 * k),
-                vec2(30.0 * k, 17.0 * k),
-            );
-            let r = ui.interact(Id::new("home-series-toggle"), track.expand(7.0 * k), Sense::Click);
-            let th = ui.ctx.animate_bool(Id::new("home-series-toggle-hover"), r.hovered, Tuning::SNAP);
-            let on = ui.ctx.animate_bool(Id::new("home-series-toggle-on"), series_s, Tuning::SMOOTH);
-            if r.hovered {
-                ui.ctx.cursor = Cursor::Pointer;
-            }
-            {
-                let mut p = ui.painter();
-                p.opacity = alpha;
-                let off = Color::rgba(0.34, 0.34, 0.40, 0.62);
-                let lit = Color::rgb(1.0, 0.46, 0.74);
-                p.fill(track, Corner::Capsule, fx::mix(off, lit, on).lerp(Color::WHITE, 0.12 * th));
-                p.stroke(track.shrink(0.4), Corner::Capsule, 0.9, Color::white(0.28 + 0.26 * th));
-                let kr = 6.4 * k;
-                let kx = track.min.x + 2.1 * k + kr + (track.width() - 4.2 * k - kr * 2.0) * on;
-                p.fill(
-                    Rect::from_center_size(vec2(kx, track.center().y), Vec2::splat(kr * 2.0)),
-                    Corner::Radius(kr),
-                    Color::white(0.97),
-                );
-            }
-            if r.clicked && o > 0.55 {
-                toggle_clicked = true;
+            let (_, segs) = profile_swap(rect, k);
+            for j in 0..3usize {
+                let r = ui.interact(Id::new(("home-profile-seg", j)), segs[j], Sense::Click);
+                if r.hovered {
+                    ui.ctx.cursor = Cursor::Pointer;
+                }
+                if r.clicked && o > 0.55 {
+                    profile_clicked = Some(j);
+                }
             }
         }
-        if toggle_clicked {
-            app.settings.series_s = !app.settings.series_s;
+        if let Some(pick) = profile_clicked {
+            app.settings.series_s = pick == 0;
+            app.settings.series_x = pick != 0;
+            app.settings.ps5_pro = pick == 2;
             app.save();
         }
         // The engine box's two halves take clicks ahead of the box's own hover area.
@@ -966,11 +1031,11 @@ fn summary_chip(ui: &mut Ui, text: &str, glow: Option<ImageId>, tone: Color, tim
 }
 
 fn settings_summary_chips(ui: &mut Ui, s: &LauncherSettings, glow: Option<ImageId>, time: f32) {
-    let console = if s.series_s { "SERIES S" } else { "SERIES X" };
+    let console = profile_name(s).to_uppercase();
     let preload = if s.precompile { "ON" } else { "OFF" };
     let intro = if s.skip_intro { "SKIPPED" } else { "PLAYS" };
     ui.horizontal_with_gap(8.0, |ui| {
-        summary_chip(ui, console, glow, Color::from_hsv(330.0, 0.55, 0.98), time);
+        summary_chip(ui, &console, glow, Color::from_hsv(330.0, 0.55, 0.98), time);
         summary_chip(ui, &format!("PIPELINES {preload}"), glow, Color::rgb(0.62, 0.78, 1.0), time);
         summary_chip(ui, &format!("INTRO {intro}"), glow, Color::rgb(1.0, 0.72, 0.52), time);
         summary_chip(ui, "TRAINER MENYOO F4", glow, Color::from_hsv(145.0, 0.55, 0.95), time);
@@ -1083,6 +1148,7 @@ fn console_tile(
     rect: Rect,
     title: &str,
     detail: &str,
+    icon: Icon,
     selected: bool,
     glow: Option<ImageId>,
 ) -> bool {
@@ -1133,7 +1199,7 @@ fn console_tile(
             Corner::Radius(8.0),
             if selected { accent.alpha(0.30) } else { Color::white(0.07) },
         );
-        p.icon(icon_c, 14.0, Icon::Layers, if selected { Color::WHITE } else { Color::white(0.62) });
+        p.icon(icon_c, 14.0, icon, if selected { Color::WHITE } else { Color::white(0.62) });
         let text_x = rect.min.x + 44.0;
         let text_h = title_layout.size.y + 4.0 + detail_layout.size.y;
         let y0 = rect.center().y - text_h * 0.5;
@@ -1162,32 +1228,44 @@ fn console_tile(
     click
 }
 
-fn console_profile_block(ui: &mut Ui, series_s: &mut bool, glow: Option<ImageId>) {
+fn console_profile_block(ui: &mut Ui, series_s: &mut bool, series_x: &mut bool, ps5_pro: &mut bool, glow: Option<ImageId>) {
     ui.styled_text(
         "CONSOLE PROFILE",
         TextStyle::new(10.0).weight(Weight::Semibold),
         Color::white(0.52),
     );
     ui.styled_text(
-        "Series S uses less memory. Both run the same game.",
+        "Series S uses less memory. PS5 Pro uses the Series X with Victoria's higher picture preset.",
         TextStyle::new(10.5),
         Color::white(0.42),
     );
     ui.space(8.0);
     let gap = 10.0;
     let row_w = ui.available_width();
-    let tile_w = ((row_w - gap) * 0.5).max(120.0);
+    let tile_w = ((row_w - gap * 2.0) / 3.0).max(120.0);
     let row = ui.allocate(vec2(row_w, 74.0));
     let left = Rect::from_min_size(row.min, vec2(tile_w, 74.0));
-    let right = Rect::from_min_size(vec2(row.min.x + tile_w + gap, row.min.y), vec2(tile_w, 74.0));
-    let mut chosen_s = *series_s;
-    if console_tile(ui, left, "SERIES S", "Less memory", chosen_s, glow) {
-        chosen_s = true;
+    let middle = Rect::from_min_size(vec2(row.min.x + tile_w + gap, row.min.y), vec2(tile_w, 74.0));
+    let right = Rect::from_min_size(vec2(row.min.x + (tile_w + gap) * 2.0, row.min.y), vec2(tile_w, 74.0));
+    let mut pick = if *series_s {
+        0
+    } else if *ps5_pro {
+        2
+    } else {
+        1
+    };
+    if console_tile(ui, left, "SERIES S", "Less memory", Icon::Xbox, pick == 0, glow) {
+        pick = 0;
     }
-    if console_tile(ui, right, "SERIES X", "Full fidelity", !chosen_s, glow) {
-        chosen_s = false;
+    if console_tile(ui, middle, "SERIES X", "Full fidelity", Icon::Xbox, pick == 1, glow) {
+        pick = 1;
     }
-    *series_s = chosen_s;
+    if console_tile(ui, right, "PS5 PRO", "Higher picture preset", Icon::PlayStation, pick == 2, glow) {
+        pick = 2;
+    }
+    *series_s = pick == 0;
+    *series_x = pick != 0;
+    *ps5_pro = pick == 2;
 }
 
 fn glass_slider(ui: &mut Ui, label: &str, value: &mut f32, range: std::ops::RangeInclusive<f32>) {
@@ -1429,6 +1507,18 @@ fn glass_preview(ui: &mut Ui, glow: Option<ImageId>, g: &settings::GlassSettings
     );
 }
 
+/// The hero's Save button, drawn as tinted glass like the Save button at the foot of the settings
+/// pages. On the hero's glass panel a plain prominent button would draw as a flat fill instead.
+fn save_button(ui: &mut Ui) -> bool {
+    let surface = ui.surface;
+    ui.surface = Surface::Content { dark: ui.ctx.theme.dark };
+    let clicked = ui
+        .add(Button::new("Save settings").icon(Icon::Check).prominent().width(174.0))
+        .clicked();
+    ui.surface = surface;
+    clicked
+}
+
 /// Settings: every preference the launcher keeps, grouped into cards with a sticky save bar.
 /// The sticky summary hero shared by Launcher settings and Game settings: the title and copy on
 /// the left above the current-settings chips, the Save button and the live note on the right.
@@ -1484,7 +1574,7 @@ fn settings_hero(
             } else {
                 let text = format!(
                     "{}  ·  Pipelines {}  ·  Intro {}  ·  Menyoo F4",
-                    if s.series_s { "Series S" } else { "Series X" },
+                    profile_name(s),
                     if s.precompile { "On" } else { "Off" },
                     if s.skip_intro { "Skipped" } else { "Plays" },
                 );
@@ -1493,7 +1583,7 @@ fn settings_hero(
         });
         ui.in_rect("settings-hero-right", right_rect, |ui| {
             ui.horizontal_right(|ui| {
-                if ui.add(Button::new("Save settings").icon(Icon::Check).prominent().width(168.0)).clicked() {
+                if save_button(ui) {
                     save = true;
                 }
             });
@@ -1694,7 +1784,6 @@ pub fn game_settings(app: &mut Launcher, ctx: &mut Context, body: Rect) {
     let material = ctx.theme.thick;
     let glow = app.glow();
     let note = app.note().map(str::to_string);
-    let bottom_note = note.clone();
     region(ctx, "game-settings", body, |ui| {
         let time = ui.ctx.time as f32;
 
@@ -1715,7 +1804,6 @@ pub fn game_settings(app: &mut Launcher, ctx: &mut Context, body: Rect) {
         ScrollArea::new()
             .id("game-settings-scroll")
             .show(ui, |ui| {
-                let mut save_bottom = false;
                 let native_there = commands::native_there(&app.settings, &app.repo);
                 let native_chosen = app.settings.engine == commands::NATIVE;
                 let mut ask_native = false;
@@ -1734,7 +1822,7 @@ pub fn game_settings(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                         let width = ui.available_width().min(660.0);
                         let row = ui.allocate(vec2(width, 124.0));
                         let rect = Rect::from_min_size(row.min, vec2(width, 124.0));
-                        ui.in_rect("console-profile", rect, |ui| console_profile_block(ui, &mut s.series_s, glow));
+                        ui.in_rect("console-profile", rect, |ui| console_profile_block(ui, &mut s.series_s, &mut s.series_x, &mut s.ps5_pro, glow));
                         if native_there || native_chosen {
                             ui.space(10.0);
                             ask_native |= engine_row(ui, &mut s.engine, native_there);
@@ -1796,20 +1884,6 @@ pub fn game_settings(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                         }
                     });
 
-                }
-                ui.space(GAP);
-                ui.horizontal(|ui| {
-                    if ui.add(Button::new("Save settings").icon(Icon::Check).prominent().width(174.0)).clicked() {
-                        save_bottom = true;
-                    }
-                    if let Some(n) = &bottom_note {
-                        ui.caption(n);
-                    } else {
-                        ui.caption("Changes preview live. Save writes the launcher settings.");
-                    }
-                });
-                if save_bottom {
-                    app.save();
                 }
                 if ask_native {
                     app.pending = Some(native_pending(&app.settings, &app.repo));
@@ -2962,7 +3036,7 @@ pub fn about(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                 );
                 for (name, detail) in [
                     ("Leonida (ItsNotRexed)", "The first public runtime, the Direct3D 12 layer and the research corpus. Private now."),
-                    ("Mandy (ProjectLeonida)", "The organised base: runtime folders, lineage docs and history. Mandy v2.2.4 is the base of this bench build."),
+                    ("Mandy (ProjectLeonida)", "The organised base: runtime folders, lineage docs and history. Mandy v2.2.5 is the base of this bench build."),
                     ("VIctory (Marvisak)", "Playability: a GameInput shim for keyboard, audio and media gaps, an in-game trainer menu."),
                     ("LARP (LarpCity)", "A rewrite of the host: console modules reimplemented, measured documentation, preview releases."),
                     ("Victoria (ponker)", "Packaging, safe defaults, crash recovery, the glass launcher, the Menyoo DX12 reskin and OptiScaler wiring."),
@@ -3002,7 +3076,7 @@ pub fn about(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                 ui.caption("BUILD");
                 ui.space(4.0);
                 for (title, detail) in [
-                    ("Build", "Victoria v2.2.4 (based on Mandy v2.2.4)".to_string()),
+                    ("Build", "Victoria v2.2.5 (based on Mandy v2.2.5)".to_string()),
                     ("Runtime", runtime),
                     ("F4 trainer", "Menyoo DX12 v4.3.2 (Victoria reskin)".to_string()),
                     ("Running from", repo_at),
@@ -3021,7 +3095,7 @@ pub fn about(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                 ui.space(4.0);
                 for (title, detail) in [
                     ("Victoria", "GPL-3.0-or-later, by ponker: the glass launcher, the Victoria palette, the Menyoo DX12 reskin and the runtime defaults."),
-                    ("Mandy and its lineage", "The runtime and launcher in this bench build are Mandy v2.2.4, built on the work of Leonida, VIctory and the LarpCity compatibility layer with the projects LARP credits."),
+                    ("Mandy and its lineage", "The runtime and launcher in this bench build are Mandy v2.2.5, built on the work of Leonida, VIctory and the LarpCity compatibility layer with the projects LARP credits."),
                     ("Menyoo DX12", "Menyoo DX12 v4.3.2 by joeplenty, with Victoria's theme, banner, language file and F4 key. Its core needs the author's permission to redistribute. The DLL comes from the Victoria 0.2.0 release."),
                     ("Rust glass", "The liquid-glass material is rust-glass, MIT/Apache-2.0, kept as a local fork. The Home beach backdrop is drawn on the GPU from shapes, with no bitmap."),
                 ] {
@@ -3436,7 +3510,6 @@ mod tests {
         // The slot sits under the hero buttons and clear of the right-hand box column.
         assert!(slot.max.x < screen.left() + (HERO_X + 420.0) * k);
     }
-
 }
 
 

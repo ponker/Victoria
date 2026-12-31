@@ -48,7 +48,6 @@ pub static ROWS: &[Row] = &[
     now("controls", "VICKI_CONTROLS", &["auto", "mnk", "pad"]),
     now("advisor", "VICKI_NATIVE_ADVISOR", &["1", "0"]),
     now("steadier_sound", "VICKI_STEADIER_SOUND", &["0", "1"]),
-    now("fps_line", "VICKI_NATIVE_FPS_LINE", &["1", "0"]),
     now("cores", "VICKI_NATIVE_CORES", &["free", "ccd"]),
     now("fog_filter", "VICKI_NATIVE_FOG_FILTER", &["0", "1"]),
     now("water_filter", "VICKI_NATIVE_WATER_FILTER", &["0", "1"]),
@@ -172,6 +171,8 @@ fn advise() {
 /// Before the card, the sound and the system: the rows as the environment has them, else as they are by themselves. The title's program is at `base`.
 pub(crate) fn begins(base: usize, bytes: usize) {
     let _ = TITLE.set((base, bytes));
+    // (The one check that is always stepped over has to be known by its place.)
+    victoria_native_loader::step_over_checks(base, bytes, false);
     for row in ROWS {
         let (Some(var), Does::Now(values)) = (row.var, row.does) else { continue };
         let asked = std::env::var(var).ok();

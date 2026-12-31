@@ -29,7 +29,7 @@ const NOT_WHOLE: i32 = 75;
 const TITLE: &str = "7952987A";
 
 /// What the other engine is told by names of its own, from what this one was told.
-const TOLD: [(&str, &str); 19] = [
+const TOLD: [(&str, &str); 20] = [
     ("VICKI_DLSS_PATH", "VICKI_NATIVE_DLSS_PATH"),
     ("VICKI_FSR_PATH", "VICKI_NATIVE_FSR_PATH"),
     ("VICKI_STREAMLINE_DIR", "VICKI_NATIVE_STREAMLINE_DIR"),
@@ -48,6 +48,7 @@ const TOLD: [(&str, &str); 19] = [
     ("VICKI_FRAME_GENERATION", "VICKI_NATIVE_FRAME_GENERATION"),
     ("VICKI_FRAME_GENERATOR", "VICKI_NATIVE_FRAME_GENERATOR"),
     ("VICKI_FG_BACKEND", "VICKI_NATIVE_FG_BACKEND"),
+    ("VICKI_FG_FRAME_CAP", "VICKI_NATIVE_FG_FRAME_CAP"),
     ("VICKI_DLSS_RR", "VICKI_NATIVE_RR"),
     ("VICKI_RT", "VICKI_NATIVE_RAY_TRACING"),
     ("VICKI_DLSS_RR_PRESET", "VICKI_NATIVE_RR_PRESET"),

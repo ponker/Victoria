@@ -5,6 +5,8 @@
 //! goes again some seconds after the last piece did. So the span can be as long as anybody ever wants, and a program that reads past a piece
 //! reads nothing or something else of the same buffer, but never an address that is nobody's. Pieces are dealt out from the front, where
 //! there is memory already if they fit, so what is used stays together and the blocks behind it run empty.
+//!
+//! On a Radeon the memory never goes again ([`super::rays::far`]).
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
@@ -35,6 +37,8 @@ pub(super) struct Field {
     mapper: Arc<Mapper>,
     resource: ID3D12Resource,
     pub(super) va: u64,
+    /// A block keeps its memory for good.
+    stays: bool,
     books: Mutex<Books>,
 }
 
@@ -137,7 +141,8 @@ impl Field {
                 taken: 0,
                 backed: 0,
             };
-            Ok(Field { device: device.clone(), mapper: mapper.clone(), va: resource.GetGPUVirtualAddress(), resource, books: Mutex::new(books) })
+            let stays = super::rays::far::stays_mapped();
+            Ok(Field { device: device.clone(), mapper: mapper.clone(), va: resource.GetGPUVirtualAddress(), stays, resource, books: Mutex::new(books) })
         }
     }
 
@@ -187,6 +192,7 @@ impl Field {
             // SAFETY: a plain creation.
             unsafe { self.device.CreateHeap(&desc, &mut heap) }.map_err(err("a field's memory"))?;
             let heap = heap.ok_or("no memory for a field")?;
+            super::ours::counted(super::ours::Kind::Rays, &heap, BLOCK);
             // SAFETY: a live heap. (Named for the record of where the card was when it stopped.)
             let _ = unsafe { heap.SetName(w!("a block of a field")) };
             card::stays(&self.device, &heap, true);
@@ -225,7 +231,7 @@ impl Field {
             if of.memory {
                 for n in blocks_of(at, bytes) {
                     b.blocks[n].pieces -= 1;
-                    if b.blocks[n].pieces == 0 {
+                    if b.blocks[n].pieces == 0 && !self.stays {
                         b.empty.push_back((now, n as u32, Instant::now()));
                     }
                 }
@@ -282,12 +288,14 @@ mod tests {
     #[test]
     fn pieces_have_memory_and_are_dealt_out_again_later() {
         let Some(gpu) = Gpu::get() else { return };
+        let books = crate::render::ours::tests::own_books();
         let f = Field::new(&gpu.device, &Mapper::new(&gpu.device).unwrap(), 64 << 20, false).expect("a field");
         let a = f.take(100).unwrap();
         let b = f.take(TILE).unwrap();
         let c = f.take(BLOCK + 5).unwrap();
         assert_eq!((a, b, c), (0, 256, 256 + TILE), "one behind the other");
         assert_eq!(f.bytes(), (256 + TILE + BLOCK + 256, 2 * BLOCK));
+        assert_eq!(books.of(crate::render::ours::Kind::Rays), [2, 2 * BLOCK, 0], "the log's line has the same");
         assert_eq!(f.end(), 256 + TILE + BLOCK + 256);
         // (So big a piece begins in the first block and ends in the second.)
         gpu.write_buffer(f.resource(), c + BLOCK - 8, &[1, 2, 3, 4, 5, 6, 7, 8]);
@@ -310,6 +318,26 @@ mod tests {
         assert_eq!(gpu.read_buffer(f.resource(), rest + (20 << 20), 16), [7; 16]);
         let said = gpu.complaints();
         assert!(said.is_empty(), "{said:?}");
+    }
+
+    /// On a Radeon it is there for the next piece, however long nobody had one.
+    #[test]
+    fn memory_never_goes_on_a_radeon() {
+        let Some(gpu) = Gpu::get() else { return };
+        card::TEST_RADEON.set(Some(card::Radeon::Later));
+        let f = Field::new(&gpu.device, &Mapper::new(&gpu.device).unwrap(), 64 << 20, false);
+        card::TEST_RADEON.set(None);
+        let f = f.expect("a field");
+        let at = f.take(3 * BLOCK).unwrap();
+        gpu.write_buffer(f.resource(), at + BLOCK, &[5; 8]);
+        f.leave(at, 3 * BLOCK, 1);
+        f.frame(1 + FRAMES);
+        f.frame(1 + FRAMES + 10 * KEPT);
+        assert_eq!(f.bytes(), (0, 3 * BLOCK));
+        assert_eq!(gpu.read_buffer(f.resource(), at + BLOCK, 8), [5; 8], "what was there is there still");
+        assert_eq!((f.take(BLOCK).unwrap(), f.bytes().1), (at, 3 * BLOCK), "the next piece needs no more");
+        let said = gpu.complaints();
+        assert!(said.is_empty(), "{}", said.join(" | "));
     }
 
     #[test]

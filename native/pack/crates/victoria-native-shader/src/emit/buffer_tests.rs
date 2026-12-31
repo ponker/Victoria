@@ -375,10 +375,6 @@ pub(super) mod gpu {
         }
     }
 
-    /// One GPU test at a time (several at once on WARP have hung or
-    /// crashed the test process in cool_fox's runs).
-    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     fn device(warp: bool) -> Result<Host, String> {
         if !warp && std::env::var("VICKI_NATIVE_TEST_CARD").as_deref() != Ok("1") {
             return Err("this PC's card is only for tests by hand (VICKI_NATIVE_TEST_CARD=1)".into());
@@ -1828,6 +1824,58 @@ pub(super) mod gpu {
         ops.iter().filter(|o| *o == "barrier").count()
     }
 
+    /// Each thread stores to the program's buffer, has what stands `between`, and reads there: translated for a group of 64 (one console wave) on
+    /// a host whose waves have 32 lanes.
+    fn stores_and_reads(between: u32, threads: u32) -> HostShader {
+        let mut body = buffer_store_dword(1, 8, 0).to_vec();
+        body.push(between);
+        body.extend(mubuf(0x0C, 0, 0, 8, false, 0)); // buffer_load_dword v0, s[8:11], 0
+        let was = lower::TEST_HOST_WAVE32.replace(Some(true));
+        let shader = build_cs_full(&body, false, [threads, 1, 1], true, false, 0, None, |_| {});
+        lower::TEST_HOST_WAVE32.set(was);
+        shader
+    }
+
+    /// `s_waitcnt_vscnt null, 0` (the wave's stores have landed) with no `s_barrier` beside it: where a group is one console wave, the console's
+    /// compiler took the group's barrier out there. It is translated as that barrier.
+    #[test]
+    fn a_wait_for_stores_alone_is_the_groups_barrier_it_stood_beside() {
+        const STORES_DONE: u32 = 0xBBFD_0000;
+        const S_NOP: u32 = 0xBF80_0000;
+        let (nothing, barrier) = (stores_and_reads(S_NOP, 64), stores_and_reads(S_BARRIER, 64));
+        assert_ne!(barrier.dxil, nothing.dxil);
+        assert_eq!(stores_and_reads(STORES_DONE, 64).dxil, barrier.dxil);
+        lower::store_waits::TEST_DROPPED.set(true);
+        let dropped = stores_and_reads(STORES_DONE, 64);
+        lower::store_waits::TEST_DROPPED.set(false);
+        assert_eq!(dropped.dxil, nothing.dxil, "as it was");
+        // In a group of several waves the others may never come there: only the views are fenced.
+        let several = stores_and_reads(STORES_DONE, 128);
+        assert!(several.dxil != stores_and_reads(S_BARRIER, 128).dxil && several.dxil != stores_and_reads(S_NOP, 128).dxil);
+    }
+
+    /// `by_hash::HALVES_MEET`: in a listed program the halves of the wave meet ahead of the instruction at the listed offset, as a barrier there makes
+    /// them.
+    #[test]
+    fn the_halves_of_a_wave_meet_where_a_program_is_listed_to() {
+        use super::super::by_hash::{Lowering, enter_lowering, lowering_of};
+        const S_NOP: u32 = 0xBF80_0000;
+        // (Behind seven dwords of the start, the store and what stands between.)
+        const BEHIND: &[usize] = &[4 * (7 + 2 + 1)];
+        let listed = |halves_meet| {
+            let _details = enter_lowering(Lowering { halves_meet, ..Lowering::default() });
+            stores_and_reads(S_NOP, 64)
+        };
+        assert_eq!(listed(BEHIND).dxil, stores_and_reads(S_BARRIER, 64).dxil);
+        assert_eq!(listed(&[]).dxil, stores_and_reads(S_NOP, 64).dxil);
+        let was = lower::TEST_HOST_WAVE32.replace(Some(true));
+        let culls = lowering_of(0x1c4b_3c05_47e3_e6fa).halves_meet;
+        lower::TEST_HOST_WAVE32.set(Some(false));
+        let whole = lowering_of(0x1c4b_3c05_47e3_e6fa).halves_meet;
+        lower::TEST_HOST_WAVE32.set(was);
+        assert_eq!((culls, whole), (&[0x51f8][..], &[][..]), "a host wave of 64 lanes is the console's");
+    }
+
     /// Clears, a loop of atomics in a region not every lane enters, and a read of another
     /// thread's part behind it, as the program `by_hash::OWN_PART_LDS` names. By hand, the
     /// meetings asked for: before each of the two clears, before the loop's region and behind it,
@@ -1946,6 +1994,27 @@ pub(super) mod gpu {
                 });
             }
         }
+    }
+
+    /// Three times a point's number, reckoned with floats: at the place that is named every one comes out whole, up to a picture of 11 million
+    /// points, and nothing else of the program changes.
+    #[test]
+    fn three_times_a_number_is_exact_where_named() {
+        // v_cvt_f32_u32 v0, v1; v_mul_legacy_f32 v0, 3.0, v0; v_cvt_u32_f32 v0, v0
+        let body = [vop1(0x06, 0, vgpr(1)), 0x07 << 25 | 0xFF, 3f32.to_bits(), vop1(0x07, 0, vgpr(0))];
+        let build = |place| lower::with_exact_thirds(place, || build_valu_cs(&body));
+        let first = 1 << 24;
+        let points = [0, 1, 1000, first / 3 - 1, first / 3, first / 3 + 1, first / 3 + 2, first / 3 + 3, 3840 * 2160 - 2, 3840 * 2160 - 1, 11_184_809, 11_184_810];
+        let cases = points.map(|n| [n, 0, 0, 0]);
+        let named = (0..64).step_by(4).filter(|&at| {
+            let mut right = true;
+            run_cases(&build(Some(at)), &cases, |_, [n, ..], got| right &= got == 3 * n);
+            right
+        });
+        assert_eq!(named.count(), 1, "one place of the program alone");
+        run_cases(&build(None), &cases, |backend, [n, ..], got| {
+            assert_eq!(got, (n as f32 * 3.0) as u32, "{backend}: {n} without the rule");
+        });
     }
 
     /// The lanes whose `v4` is their `v5`, both words of the mask in one, in `v0`.
@@ -2682,6 +2751,29 @@ pub(super) mod gpu {
         assert!(all_non_uniform(&handles), "{handles:?}");
     }
 
+    /// On an AMD card (`VICKI_NATIVE_SHADER_SPLIT_JOINS`) the skip is each lane's own from the start, the handle
+    /// non-uniform, and the program is still translated. No other card's answer moves.
+    #[test]
+    fn a_descriptor_joined_after_a_skip_is_each_lanes_own_on_an_amd_card() {
+        use crate::emit::{Radeon, TEST_RADEON};
+        let on = |card: Option<Radeon>| {
+            TEST_RADEON.set(card);
+            let got = [translated(&per_lane_skip(), 32, false, true), translated(&per_lane_skip64(), 64, true, false)];
+            TEST_RADEON.set(None);
+            got
+        };
+        for card in [Radeon::Rdna2, Radeon::Rdna3, Radeon::Later] {
+            for (handles, widened) in on(Some(card)) {
+                assert_eq!(widened, 0, "{card:?}: {handles:?}");
+                assert!(!handles.is_empty() && all_non_uniform(&handles), "{card:?}: {handles:?}");
+            }
+        }
+        for (handles, widened) in on(None) {
+            assert_eq!(widened, 1, "{handles:?}");
+            assert!(!handles.is_empty() && all_uniform(&handles), "{handles:?}");
+        }
+    }
+
     /// The same join after a branch on SCC of a scalar compare: the whole wave goes one way;
     /// uniform, nothing asked.
     #[test]
@@ -2987,7 +3079,7 @@ pub(super) mod gpu {
         let mut ran = Vec::new();
         let mut skipped = Vec::new();
         for (backend, warp) in [("hardware", false), ("WARP", true)] {
-            let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+            let _one = super::super::host::GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             let host = match checked_device(warp) {
                 Ok(host) => host,
                 Err(e) => {

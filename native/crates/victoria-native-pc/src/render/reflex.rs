@@ -205,10 +205,51 @@ fn follows_limit() {
     }
 }
 
+/// Whether the driver's sleep keeps the limit now. Our clock may go ahead then to drain the frames that wait for their turn ([`super::pace`]).
+/// `VICKI_NATIVE_REFLEX_LIMIT_DRAINS=0`: never. (Streamline is not told of the limit, and [`OURS`] is our own way to wait.)
+pub(super) fn keeps_limit() -> bool {
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| victoria_core::switch::on_by_default("VICKI_NATIVE_REFLEX_LIMIT_DRAINS"));
+    LEAST_US.load(Relaxed) != 0 && ACTIVE.load(Relaxed) && !BY_STREAMLINE.load(Relaxed) && GIVEN.load(Relaxed) & OURS == 0 && *ON
+}
+
 /// Never shorter than what our clock waits for (`every`), so that it does not wait on top. None while pictures are made between the engine's, which the driver
 /// counts too, and none under 20 frames a second (a game that rests): the sleep cannot be ended early.
 fn least_us(every: Duration, makes: bool) -> u32 {
     if makes || every > Duration::from_millis(50) { 0 } else { every.as_nanos().div_ceil(1000) as u32 }
+}
+
+/// `VICKI_NATIVE_REFLEX_WITHIN=0`: the driver's sleep weighs the frames alone, as before. By itself also what overlaps within one: the engine sends a
+/// frame in some ten submissions while it still records it, and a sleep that knows the frames alone lets the tick begin so late that the card runs
+/// dry between two of them. (Origin: NOTICE.md.)
+static WITHIN: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| victoria_core::switch::on_by_default("VICKI_NATIVE_REFLEX_WITHIN"));
+
+/// `NvAPI_D3D_SetSleepMode`.
+type SetSleepMode = unsafe extern "C" fn(*mut c_void, *mut SleepMode) -> i32;
+
+/// The mode for the driver, and again without [`WITHIN`] if it refuses it with that.
+fn set_mode(set: SetSleepMode, device: usize, mode: &mut SleepMode) -> i32 {
+    mode.least_queue_time = (mode.low_latency != 0 && *WITHIN).into();
+    // SAFETY: the renderer's device, and a structure of the version it names.
+    let answer = unsafe { set(device as *mut c_void, mode) };
+    if answer == 0 || mode.least_queue_time == 0 {
+        return answer;
+    }
+    mode.least_queue_time = 0;
+    // SAFETY: as above.
+    unsafe { set(device as *mut c_void, mode) }
+}
+
+/// Streamline has no word for [`WITHIN`]: the mode it just gave the driver is given once more, with it. If the driver refuses, Streamline's stays.
+fn within_behind_streamline(boost: bool) {
+    let Some(card) = super::card::get().filter(|_| *WITHIN) else { return };
+    let Ok(driver) = Driver::load() else { return };
+    // SAFETY: the driver's function of this number, with its signature from `nvapi.h`.
+    let Ok(set) = (unsafe { driver.get::<SetSleepMode>(SET_SLEEP_MODE) }) else { return };
+    // (The marks as Streamline is told.)
+    let mut mode =
+        SleepMode { version: version::<SleepMode>(), low_latency: 1, boost: boost.into(), least_us: 0, markers: 0, least_queue_time: 0, rest: [0; 30] };
+    let answer = set_mode(set, card.device.as_raw() as usize, &mut mode);
+    tracing::info!("Reflex: Streamline's mode is given again, weighing what overlaps within a frame ({}): answer {answer} (VICKI_NATIVE_REFLEX_WITHIN)", mode.least_queue_time);
 }
 
 #[cold]
@@ -230,6 +271,9 @@ fn give(wanted: u8) {
     let active = match api {
         None if through => {
             let answer = streamline::reflex_set(wanted.into());
+            if on && answer == 0 {
+                within_behind_streamline(wanted == BOOST);
+            }
             let raised = if wanted > WANTED.load(Relaxed) { " (its generated pictures need it, so it is on although the setting says off)" } else { "" };
             tracing::info!("Reflex by Streamline: low latency mode {}{raised}, answer {answer}", ["off", "on", "on, with boost"][usize::from(wanted.min(BOOST))]);
             on && answer == 0
@@ -253,8 +297,7 @@ fn give(wanted: u8) {
                 least_queue_time: 0,
                 rest: [0; 30],
             };
-            // SAFETY: the renderer's device, and a structure of the version it names.
-            let answer = unsafe { (api.set_sleep_mode)(api.device as *mut c_void, &mut mode) };
+            let answer = set_mode(api.set_sleep_mode, api.device, &mut mode);
             if answer != 0 {
                 tracing::warn!("Reflex: the driver refuses the low latency mode: {answer}");
             } else {

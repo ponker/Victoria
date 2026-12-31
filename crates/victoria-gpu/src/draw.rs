@@ -621,6 +621,8 @@ pub(crate) struct State {
     /// The host list ([`HostList::id`]) whose distant windows wait for their culling already
     /// (`crate::barriers::Wait::FarWindows`), with no dispatch recorded into it since; 0: none.
     far_windows_wait: u64,
+    /// The last [`State::bind`] that failed did so for want of a ray tracing structure (`crate::rt`).
+    unbound_for_rays: bool,
     /// Holds nothing but what a closed list's submission rests on
     /// ([`State::leaves_to`]): no list is recorded into it.
     bare: bool,
@@ -3475,6 +3477,7 @@ impl State {
             input_copies,
             recycled_clean,
             far_windows_wait,
+            unbound_for_rays,
             bare,
         } = self;
         // (Before the slots it names are given back.)
@@ -3567,6 +3570,7 @@ impl State {
         input_copies.reuse();
         *recycled_clean = false;
         *far_windows_wait = 0;
+        *unbound_for_rays = false;
         *bare = false;
     }
 
@@ -4523,9 +4527,10 @@ impl State {
         let Some(layer) = p.stages.first().and_then(|s| raw::Layer::of(&s.shader.hash)) else { return };
         let frame = self.numbers_on_card(list, raw::FRAME);
         let exposures = (layer == raw::Layer::Scene).then(|| self.numbers_on_card(list, raw::EXPOSURES)).flatten();
+        let camera = (layer == raw::Layer::Scene && raw::grain()).then(|| self.numbers_on_card(list, raw::CAMERA)).flatten();
         // (Memory the title placed is followed where a texture the host writes lies there.)
         let view = |place| self.rr_view(place).map(|view| crate::descriptor::host::placed_texture(&view).unwrap_or(view));
-        raw::gathered(list, layer, &view, &raw::Numbers { frame, exposures }, count);
+        raw::gathered(list, layer, &view, &raw::Numbers { frame, exposures, camera }, count);
         self.after_foreign(list);
     }
 
@@ -4543,9 +4548,22 @@ impl State {
             _ => None,
         };
         let views = |place| self.rr_view(place).map(|view| crate::descriptor::host::placed_texture(&view).unwrap_or(view));
-        if ambient::after(list, role, &Ran { views: &views, frame, first }) {
+        let places = (role == Role::Measured).then(|| self.written_on_card(list, ambient::MEASURED)).flatten();
+        if ambient::after(list, role, &Ran { views: &views, frame, first, places }) {
             self.after_foreign(list);
         }
+    }
+
+    /// Where the card wrote what the program just run has in the buffer its compute tables have at `place`, in the copy
+    /// that view's slot shows, which `list` holds: the buffer, the byte there and how many there are. None for no such view.
+    fn written_on_card(&self, list: &HostList, place: (usize, u64)) -> Option<(ID3D12Resource, u64, u64)> {
+        let view = self.rr_view(place).filter(|view| matches!(view, View::Unordered(..) | View::Placed(true, ..)))?;
+        let (copy, address, len) = crate::descriptor::host::buffer_copy(&view)?;
+        let (at, bytes) = (copy.offset_in(address)?, len.min(copy.left(address)));
+        let copy = copy.shared();
+        let buffer = copy.buffer.clone();
+        list.hold(Box::new(copy));
+        Some((buffer, at, bytes))
     }
 
     /// Where the card reads the first `len` bytes of the numbers the title's compute tables have at
@@ -4869,6 +4887,7 @@ impl State {
     pub(crate) fn bind(&mut self, list: &HostList, p: &HostPipeline, compute: bool) -> bool {
         let _zone = victoria_tracy::zone_fine!("draw: bind (pipeline, roots, tables)");
         let _work = crate::phasework::enter(crate::phasework::Kind::Bind);
+        self.unbound_for_rays = false;
         // Where freed memory is held for the lists that may read it, the list is live from before any address is looked up
         // (`HostList::hold_copy` has the commands that bind nothing).
         if crate::pieces::holds_freed() {
@@ -4983,12 +5002,14 @@ impl State {
             // Structures it picks from the view heap: kept for the list, or the dispatch is
             // dropped before the host side is ready.
             if stage.heap_structures && !crate::rt::heap_structures(list, &stage.shader.hash) {
+                self.unbound_for_rays = true;
                 return false;
             }
             // A program that reads title memory by address and traces no host structure walks
             // the console's structures, which nothing builds: dropped where `rt::drop_unbuilt`
             // says (an AMD card), else run with them. (One whose rays all miss walks nothing.)
             if plan.memory && !plan.structures && !stage.rays_miss && !crate::rt::walks_unbuilt(&stage.shader.hash) {
+                self.unbound_for_rays = true;
                 return false;
             }
             STORES.set(t.stores);
@@ -5108,6 +5129,7 @@ impl State {
                         let title = plan.structure_user[k as usize]
                             .and_then(|(slot, dword)| self.structure_view_address(compute, slot, dword));
                         let Some((gpu, array)) = crate::rt::structure(list, title, &stage.shader.hash, k) else {
+                            self.unbound_for_rays = true;
                             return false;
                         };
                         // (its instance array, from the same look-up, for `u<SLOT_INSTANCES + k>`)
@@ -5233,6 +5255,7 @@ impl State {
                     };
                     let Some(gpu) = gpu else {
                         once!(slot, "dispatch: dropped, its shader reads positions the host side does not have (or its structure view is not bound)");
+                        self.unbound_for_rays = true;
                         return false;
                     };
                     // SAFETY: an open list; the pool lives as long as the process, the array
@@ -5242,7 +5265,10 @@ impl State {
                 }
                 if slot == victoria_shader::emit::sites::SLOT_RT_COUNTS {
                     // Ours: comparison mode's counters (`crate::rt`).
-                    let Some(gpu) = crate::rt::counters() else { return false };
+                    let Some(gpu) = crate::rt::counters() else {
+                        self.unbound_for_rays = true;
+                        return false;
+                    };
                     // SAFETY: an open list; the buffer lives as long as the process.
                     unsafe { self.sent.set(list, compute, param, Arg::Uav, gpu) };
                     continue;
@@ -6237,6 +6263,16 @@ impl State {
         stores
     }
 
+    /// A dispatch is left out because [`State::bind`] could not bind what it reads: what it writes stays old memory
+    /// (`crate::unwritten`). Not one of the rays without a structure: on some cards those are left out for a whole run
+    /// (`crate::rt::walks_unbuilt`), and the calls would be bounded, and slow, all along.
+    #[cold]
+    fn note_unbound(&self) {
+        if !self.unbound_for_rays {
+            crate::pipeline::note_unwritten(self.pipeline as This);
+        }
+    }
+
     /// Runs a dispatch on the host. `threads`: x, y and z count threads
     /// (`DispatchX` with the hardware's `USE_THREAD_DIMENSIONS`), else
     /// thread groups.
@@ -6292,6 +6328,7 @@ impl State {
         list.first_use_begin();
         if !self.bind(list, p, true) {
             DROPPED.fetch_add(1, Ordering::Relaxed);
+            self.note_unbound();
             #[cfg(feature = "diagnostics")]
             list.first_use_end(false);
             return;
@@ -9535,12 +9572,18 @@ impl State {
         const COUNT: &str = "count outside title buffers";
         if self.memo.find(arguments, len, Asker::Indirect).is_none() {
             why(ARGUMENTS);
+            if kind == DISPATCH {
+                crate::pipeline::note_unwritten(self.pipeline as This);
+            }
             return false;
         }
         if let Some(at) = count
             && self.memo.find(at, 4, Asker::Indirect).is_none()
         {
             why(COUNT);
+            if kind == DISPATCH {
+                crate::pipeline::note_unwritten(self.pipeline as This);
+            }
             return false;
         }
         let Some(signature) = matches!(kind, DRAW | INDEXED | DISPATCH | MESH)
@@ -9698,6 +9741,9 @@ impl State {
         };
         if !ran {
             why("prepare failed");
+            if kind == DISPATCH {
+                self.note_unbound();
+            }
             return false;
         }
         if kind == DISPATCH && crate::rr::hit::armed() && !crate::rr::raw::live() {

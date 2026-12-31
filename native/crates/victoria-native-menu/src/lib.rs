@@ -89,8 +89,9 @@ pub trait Engine: Send {
     fn functions(&self, keys: Functions);
     /// The trainer (F4) is there, or not.
     fn trainer(&self, on: bool);
-    /// The game ends, its saves whole, and begins again with what the player's files say by then (`small`: with the settings of the smaller console).
-    fn restart(&self, small: bool);
+    /// The game ends, its saves whole, and begins again with what the player's files say by then (`small`: with the settings of the smaller console;
+    /// `pro`: with the PS5 Pro's picture).
+    fn restart(&self, small: bool, pro: bool);
     /// How an option of the usual engine's stands here right now, for the player to read; none: there is nothing to say.
     fn runs(&self, key: &str) -> Option<String>;
     /// The picture is shown without the filters of the player, to compare, or with them again.
@@ -103,8 +104,14 @@ pub trait Engine: Send {
     fn screen(&self) -> Option<(u32, u32)>;
     /// Whether DLSS is what this card gets while no upscaler is chosen.
     fn has_dlss(&self) -> bool;
+    /// The card is a Radeon RX 9000.
+    fn is_rx_9000(&self) -> bool {
+        false
+    }
     /// This run has the settings of the smaller console.
     fn small_console(&self) -> bool;
+    /// This start has the PS5 Pro's picture (a variable says it, or the player's files).
+    fn pro_console(&self) -> bool;
     /// Whether the settings could be measured in the game now, but for the menu; if so, the frames a second it is held to.
     fn can_measure(&self) -> Option<Option<f64>> {
         None

@@ -96,6 +96,11 @@ engine's own pacer (`classic/steady.rs`). It stands aside while pictures are gen
 under its rate (116 for 120 Hz, 138 for 144), divided by how many pictures there are to each of the engine's frames now, and never under 30. The screen's
 rate is what Windows says of the one the window is on, asked again when that changes. Off unless the player turns it on.
 
+`total_frame_rate` (`VICKI_NATIVE_FG_FRAME_CAP`; `VICKI_FG_FRAME_CAP` is handed on to it) is the player's own number for the same: the most finished
+frames a second, generated ones too. The engine's rate is that number divided by the pictures there are to each of its frames, never under 30 (or the
+number itself where that is less): four to each under a cap of 60 still shows 120, and F1 says so. `auto` is `stay_under_screen`. The lowest of all limits
+counts. Unlimited unless the player chooses.
+
 `refresh.rs` counts by the screen instead: `sync_interval` has every present wait for so many of its refreshes, and `pace` keeps each frame of the world
 for the same number of them. Its `auto` begins near 30 frames a second and goes down by a refresh every 48 frames while nearly all of them have the time
 for it; after the first one that does not hold it tries only now and then. The wait lies in the present, so the figures (F3) show it as PRESENT with a
@@ -162,11 +167,22 @@ six frames after the last one went (frames that count, see below). It is card me
   what is done, but a context takes room in its page from the end downwards, and the card reads none of it before the segment is submitted: what was
   taken since the last segment's end goes along with this one's lists. Looked at as pages came back, 13.2 million pieces of 64 bytes in two runs: 1189 were another
   on the card, each in one of the two places where the engine writes 24 bytes for itself (what to let go of once the page comes back).
+  One thing is written behind the end of the segment it was taken in. A pass that draws meshlets takes three tables for them (88 KiB). When its context has had more
+  than half of the pages it may have, the engine closes the list in the middle of the pass (`+0x93250`) and goes on filling the same tables behind it (`+0x399a10`);
+  the card read there what an earlier frame had left, with a number that was right. So a thread's tables go along again, whole, at every segment's end while its
+  pass has them, and once more at the end behind that (`VICKI_NATIVE_RENDER_TABLES_AGAIN=0`: not). Read in the engine's code, not seen in the game: the line
+  "the engine's sizes" counts such lists, with Resizable BAR too, where they do no harm. A fourth block from the same function (`+0x5574d60`: 0x240 bytes, the
+  dispatches' numbers of groups) is not concerned: it is written and given back before the close.
 * **Crawling** (`crawl.rs`): on a few PCs the card reads what the processor wrote into its memory in place hundreds of times too slowly: half a frame a second,
   1.9 s of the card's time a frame, nearly all of it in programs that read buffers. By copies the same PC had 54 frames a second. Nothing the card, its
   driver or Windows says tells such a PC apart, and why it is so is not known. So where the frames looked at (`clock.rs`) take the card 180 ms or more, and it is not more than a tenth over its memory, a
   note goes into `card-by-copies.txt` beside the settings, the log says so, and the next starts go by copies. If the card crawls by copies
   too, the note says so and they are not tried again. It counts for this card, driver and Windows; `VICKI_NATIVE_RENDER_GPU_UPLOAD` goes before it.
+  Such a PC crawls from the first picture of the world on. A card that needed less than 90 ms at three looks while somebody played (a look comes with every
+  3,600th frame, so that is some minutes) and crawls then is a full one, and nothing is written down. The notes of 2.2.3 and 2.2.4,
+  "copies" and "no use", which did not tell the two apart, no longer count: a player whose PC does need copies sees it crawl for one start more, until the new
+  note is there, and one whose card was only full goes without copies again from the next start on. NVIDIA's cards under Wine never go by copies for a note's sake: the frames' data would be ordinary
+  memory, and one PC lost the card at both starts that did so.
 * **Under Wine** Direct3D 12 is somebody else's, and tiles of a reserved buffer go another way through the driver than buffers of their own. Whether the
   card reads there what the processor wrote is looked at (`alike.rs`): once as the first frame is over, with memory that nobody else has, by each of a
   tile's 16 pages, through a window and as a buffer of its own ("at the start the card ..."); and later now and then in the memory in use. The log
@@ -198,9 +214,11 @@ six frames after the last one went (frames that count, see below). It is card me
   nothing: they read as noughts, and no stray read finds memory that is somebody else's or nobody's. The field that structures for rays lie in
   does the same with blocks of 2 MiB (`field.rs`). (Until 12-22 nothing went back: at 2560x1440 a trip from the street to the beach left 3.5 GB of
   heaps for 1.4 GB of buffers and 1.6 GB for 0.2 GB of structures, the card's 12 GB ran over, and the game went at 3 to 5 frames a second.)
-* **The reserve goes by the card.** With at most 10 GiB, or while the card is short of memory, 16 MiB of free granules are kept ready, wherever they lie,
+* **The reserve goes by the card.** With at most 10 GiB, or on a larger card with less than 256 MiB left, 16 MiB of free granules are kept ready, wherever they lie,
   and no empty heap stays while more than 20 are free; else it is 32 MiB, and up to 48 in empty heaps. (In a simulation of two recorded runs: some 30 MiB
   back.) Short begins with less than 768 MiB left and ends with 1 GiB. `VICKI_NATIVE_RENDER_RESERVE_IN_HOLES=0`: the same reserve on every card.
+  (Until 12-29 a larger card gave its empty heaps back as soon as it was short, which the textures of a street that is being loaded make it; the
+  frames that needed heaps then made them one by one.)
 * **What no hole takes goes beside a card of 8 GB that is short**, into ordinary memory the processor writes in place (`SPILL`), and likewise with Ray
   Reconstruction once 1.75 GiB of buffers are on it. Something has to go there then; else Windows chooses what, late, and brings it back later still. What
   lies on the card stays there. Only with `VICKI_NATIVE_RENDER_BUFFERS_BESIDE=1`: measured on an RTX 4070 of 8 GB it cost 10 ms of the card's time a frame. Not without Resizable BAR.
@@ -241,7 +259,8 @@ six frames after the last one went (frames that count, see below). It is card me
 * **What is to be mapped goes to that queue in one go.** One call and its signal take 40 to 60 us, for one tile or a hundred, and until 12-23 each buffer had
   its own, under the lock all others wait at: when a street came into sight, 283 of them took 12 ms of a frame of 38. Now it is only written down, and a thread
   that does nothing else takes it to the queue a moment later, or whoever submits lists before that. Of a place that was asked for twice the last counts.
-* A buffer the processor fills is copied there when it is made and at each unlock (`buffers.rs`).
+* A buffer the processor fills is copied there when it is made and at each unlock (`buffers.rs`). At six places the engine fills large
+  buffers from the first byte on and unlocks them without a word about how far: of those only what it wrote is copied (`written.rs`).
 * Memory both read and write at any time is shown to the card where it lies (a placed cross-adapter buffer over it). That takes whole granules of
   64 KiB that Windows gave in one piece. The title commits its heap for both processors page by page, so for this mode it is laid out larger and
   committed in granules, and those the card sees are not given back (`system/memory.rs`).
@@ -427,14 +446,33 @@ at registers now (`.compute.tabled`). Nobody has yet looked at leaves with it in
 The engine gives up few of the textures it draws into: what the map, a photograph or a lamp in some room once needed keeps its memory. In long sessions of
 players their number grows (1268 MiB after five minutes, 1794 after 95 on a card with 6 GB). The log's line of the textures says how many nobody wrote for
 3,600 frames and which sizes have most of it (`stale.rs`), and how much is surely over with: another one was written since in the same memory of the engine's,
-or it is as large as the pictures of a frame and none of them. The others may be read without being written, as maps of shadows are.
+or it is as large as the pictures of a frame and none of them, or it has their shape and is larger than any (what the map and the menus draw into is
+3840x2160 at every output: five of them, 169 MiB, on a player's card of 8 GB at 1920x1080 that was 150 MiB over its memory). The others may be read without being written, as maps of shadows are.
 
 Some starts keep a second set of the frame's pictures that was drawn into in one frame of loading: 250 MiB at 2560x1440, 500 at 3840x2160 (measured
 in six short starts; at 3840x2160 the three starts that had it were the slow ones).
 
 What is surely over with counts least for Windows (`SetResidencyPriority`), so it leaves a full card before the files' textures do; a picture of the frame's
-size after 1,200 frames, others after 3,600. (Sizes are compared rounded up to 32: the second set is 3840x2176 beside a frame of 3840x2160.) It counts as before as soon as something is done with it. With room on the card nothing changes. What it gives in
-the game is not measured.
+size after 1,200 frames, others after 3,600. (Sizes are compared rounded up to 32: the second set is 3840x2176 beside a frame of 3840x2160.) It counts as before as soon as something is done with it. With room on the card nothing changes. By itself that gives
+nothing on an RTX 4070 (below).
+
+### Pictures that sleep
+
+On a card with at most 10 GiB that is short of memory, what is surely over with leaves it (`asleep.rs`): its texels are copied into a texture in ordinary memory,
+which every view shows from then on, and once no list has the picture any more it is taken off the card (`Evict`). Whoever writes it has the very same one back
+(`MakeResident`), with all that was in it. One picture at a time, of 1 MiB and more, no depth; the log's line of the textures counts them ("old pictures ... left a full card").
+`VICKI_NATIVE_PICTURES_SLEEP=0`: they stay.
+
+Measured on an RTX 4070 Laptop of 8 GB that had 800 MiB too much, five pictures of 3840x2160 (160 MiB) among it, by a pass that reads all the rest
+(`asleep_tests.rs`, `what_a_full_card_gains`; the medians of two runs each):
+
+| the five | ms |
+|---|---|
+| count as what is drawn into does | 161.2 |
+| count least, from before the rest was there or from after it | 161.3 |
+| sleep | 149.9, 150.8 |
+
+One comes back in 4 ms. That is the most it can give, for a frame does not read all there is. With 150 MiB too much Windows had moved nothing out yet, and nothing was slower.
 
 ### Textures with nothing in them
 
@@ -537,13 +575,38 @@ Snapshots exist only for evicted textures; while a texture lies in VRAM there is
 is not renewed by restoring the texture into VRAM; evicting the same texture again within that time keeps and renews it. Admission only snapshots
 when the card is really short of memory (`room - used < 3/4` of the reserve) or the texture has a live snapshot to renew, so an 11–16 GB card that
 fits its working set does not copy cold evictions caused only by the reserve. Captures in flight hold their source VRAM until the copy fence and are
-bounded in bytes; failed copies never publish a texture or enter the cache. `VICKI_NATIVE_HOST_CACHE` is `auto`
+bounded in bytes; failed copies never publish a texture or enter the cache. Snapshots lie in blocks of 4 MiB, the oldest one with room first; one of more than
+2 MiB takes an empty block that is long enough, or gets one of its own size. A block goes back when nothing is in it any more, some 16 MiB of them every 25 ms, so
+one small snapshot that is wanted again and again keeps 4 MiB (16 until 12-29: what outlived a rush held several times its own bytes). When the limit falls far
+below what lies there, that goes at the same pace: until then a new snapshot is only made where an empty block has room for it, and no old one is dropped for it.
+`VICKI_NATIVE_HOST_CACHE` is `auto`
 (default, a quarter of the PC's memory at the most, from free RAM and commit headroom up to 16 GiB), `0` for none, or a size in MiB; the log has a line of it.
 
-Memory comes in heaps of 64 MiB, dealt out in steps of 64 KiB; textures whose finest level has at most 64 KiB come from heaps of 4 MiB in steps of 4 KiB. The
+Memory comes in heaps of 16 MiB, dealt out in steps of 64 KiB; textures whose finest level has at most 64 KiB come from heaps of 4 MiB in steps of 4 KiB. The
 first heap with room is taken, so that the last ones run empty and go. When the card is short of memory, and when many heaps have holes, the textures that are
 left in the emptiest move together: each is copied into a new place, its slots change over, and the old one goes when the last list that read it
-is done. (A trip into the rain went 824 MB over the card's memory before, 52 MB with it.)
+is done. (A trip into the rain went 824 MB over the card's memory before, 52 MB with it.) What moves so only goes into heaps others are in already, and
+never gets a heap made for it: as soon as one texture of a heap finds no room, the heap takes others in again, the rest of its textures stay, and it is not tried
+again for 20 seconds.
+
+An empty heap stays for five seconds. While the card is short of memory it goes at once, but for one of each kind (`Heap::goes`): given back, it had to be made again a
+moment later, and Windows had to put something away for that. Nothing moves into that one only to leave another one empty, its room is no reason to
+choose a heap, and what goes beside the card (`VICKI_NATIVE_RRB=1`) does not go into it. None stays while textures go there because the card is over its limit: new
+ones would go into it and be moved out again, and the card would keep all of its heaps. `VICKI_NATIVE_HEAP_STAYS=0`: none stays at all (what moves together gets no
+heap made for it then either, on any card, so that is not quite what it was: the whole change is only measured against a build without it).
+
+A new heap on the card has no memory at first (`D3D12_HEAP_FLAG_CREATE_NOT_RESIDENT`): Windows is asked for it with `EnqueueMakeResident` and a fence
+(`Card::new_heap`). On a card that is nearly full Windows puts something away first, up to 90 ms as measured elsewhere, and the files' own thread, which makes the
+textures, stood in `CreateHeap` for that with the heaps locked: whoever of the engine asks how much of the card is left (its streaming does) stood behind it. Now a heap
+is made with nothing locked. **What is gained is the lock, not the time**: that thread waits for the memory all the same, before it sends the first list that writes
+there, and meanwhile neither gives memory back nor says what the card is through with. (The queue waits for nothing of the kind.) On an RTX 3090 with room the
+making took 0.2 ms instead of 0.8 to 2.3, and the memory of 16 MiB was there after 0.9 to 2.2 ms; on a full card it is not measured. A heap does not go back before its memory
+was there. Windows counts it from the call that asks for its memory on, so nothing is added to its figure: on the same card that had grown by 1 GiB 0.7 ms after a heap of that size was
+asked for, whose memory came after 30 ms. Under Wine, and where Windows will not do that, a heap is made as before; so is one beside the card.
+
+The log's line of the files' textures ends with how many heaps were made and how long that took, how many lists waited for a heap's memory and how long, and the longest of either since
+the last line: to compare, add the two up. `VICKI_NATIVE_HEAPS_LATER=0`: every heap has its memory at once, though no longer with the lock held, so the whole
+change is only measured against a build without it.
 
 **Nobody hands a slot what it is to show.** A slot hears "look again" and looks itself, under its own lock (`Shows::arrived`, `awaited`: they get a
 function to ask, not an answer). Two threads that each carry an answer of their own time to a slot may arrive in the wrong order: the older one stood
@@ -567,12 +630,48 @@ files move into new heaps, one heap of each kind at a time (`Card::fetch_back`).
 starts it again. When less than 16 MiB are left meanwhile (or, with `VICKI_NATIVE_RRB=1`, new heaps would lie beside the card), they stop, and begin again after ten
 more seconds with room; `VICKI_NATIVE_FETCH_BACK=whole` goes on regardless. The log says when it begins and what is left; the line of the files' textures and those
 about the card's memory say how much is outside now. Not under Wine, which has no
-such counter. `VICKI_NATIVE_FETCH_BACK=0` leaves it outside. That new heaps bring it back is not yet measured in the game.
+such counter. `VICKI_NATIVE_FETCH_BACK=0` leaves it outside. On Intel's cards it stays there by itself, and `1` brings it back: of 14 lost ones whose logs players sent 4 had brought textures back, 3 were in the middle of it, and none of 9 of other makes had. That new heaps bring it back is not yet measured in the game.
+
+### What lies beside the card, and on it
+
+A line of the log, `beside the card: …`, has what Windows counts of the PC's memory as this process' for the card, what of it is ours, by kind and with how many
+there are, and the rest (`ours.rs`):
+
+* the title's memory the card is shown in place; and what of it stays in the card's reach from when it is new, once with what was shown since and once with what
+  was not yet. **With AMD's cards that is up to 3 GiB, by design** (`VICKI_NATIVE_PIECES_STAY`): a Radeon lost the device reading such memory that had been
+  put away. With the others it is none. What is put away until it is shown is in no kind, and Windows does not count it (seen on an
+  RTX 3090).
+* what the processor writes in place where it does not reach the card's memory (the frames' data and tables); heaps of buffers and of the files' textures there was
+  no room for on the card; old pictures that left a full card ("Pictures that sleep"); snapshots of textures that left it.
+* what the processor lays out for copies to the card, and what the card writes for the processor.
+
+Each thing is counted where it is made and goes from the sum by itself when Direct3D lets go of it. The rest is what the driver keeps for itself, and
+what DLSS, FSR, XeSS, Streamline and the usual engine's frame generation make with the same device. So the line also says how many command allocators, lists,
+pipelines and descriptor heaps there are, which is what a driver takes memory for. Nobody else knows the bytes of those. For descriptor heaps an estimate stands
+there, so many descriptors of the size the card says one has, and where they lie is the driver's choice too: it is in no sum. Not counted at all are root
+signatures, heaps of queries, what Windows keeps for each object, and addresses without memory (the windows of the title's memory, the field of the structures for
+rays, textures that stand in for others): those own no bytes, but the driver keeps tables for them. Where ours is more than Windows counts, the line says by how
+much and leaves the rest out: nobody knows it then. What did not take the mark it is counted by (a wrapper of somebody's around an object, say) is told of at
+the end of the line, with how many: that is in the rest too.
+
+A second line, `on the card: …`, has the same of what is made *for* the card: heaps for buffers and what of them nobody has, the frames' data, heaps for the textures
+of the game's files, textures the engine makes, structures for rays, tables, what our own programs use, the window's pictures. The driver, the pipelines and an
+upscaler are in its rest. On an RTX 3090 such memory counts from when it is made, whether anything was in it or not; other cards were not seen. When there is more
+of it than Windows counts on the card at all, the line says how much is not there at the least. That it was moved out is not said: a driver may have put it beside
+the card in the first place. Then it is in the rest of the first line, which says up to how much of that may be ours. What Windows moved out itself it goes on
+counting as the card's: that is named by itself. An old picture that sleeps is put away (`Evict`): it is in neither number until it wakes.
+
+On a card that shares the PC's memory Windows counts all of ours on the card. There both sums are taken off in the second line, and the first has no rest.
+
+Both lines stand in the log once more at each moment of a start: when the device is just made, when the first pipelines that were asked for are there, when the
+world is up, and when the card is over its budget for the first time (what Windows gives the game, or the player's limit). So it also says when the rest came.
 
 ## A limit for the card's memory
 
 By itself the renderer goes by what Windows gives the game of the card's memory, and keeps a part of that free (`SHORT`, `RESERVE`). `limit.rs` takes
-less than that as the whole: `VICKI_NATIVE_CARD_BUDGET_MB`, or the menu's "Video memory limit" while the game runs. Everything that asks how much there is goes
+less than that as the whole: `VICKI_NATIVE_CARD_BUDGET_MB`, or the menu's "Video memory limit" while the game runs. It is a limit of the whole card, as
+the system's own tools show it: what other programs hold comes off it (an eighth of it at the most), looked at every three seconds and followed by steps of
+128 MiB. Everything that asks how much there is goes
 by it: whether a card counts as a small one (at the start only), when textures of the files are taken away, the figures, the log.
 
 `VICKI_NATIVE_RRB=1` (the menu's "Reverse ReBAR") is for a card that is too small for the textures of the files: when there is no more room, further heaps for
@@ -583,6 +682,27 @@ gives its textures back and they come again into the card. 2 GiB of the PC's mem
 
 F3 names what nobody shows any more and only stays while there is room "KEPT FOR LATER", beside the files' textures. It fills a card up to 1 GiB below what
 Windows gives (one of 24 GB up to 3.3 GiB below), and goes first when anything needs the room; so it does not count where F3 decides whether to write the card's memory in red.
+
+### Local residency and the WDDM governor
+
+Windows can move a local heap into system RAM while DXGI still charges it to the local budget, and DXGI's non-local figure also includes intentional
+uploads. To tell them apart, `residency.rs` asks `D3DKMTQueryStatistics` at most every 50 ms, at frame end (`card::look`), for this process's local
+segment group (`D3DKMT_QUERYSTATISTICS_PROCESS_SEGMENT_GROUP2`: requested and demoted across the five priority classes) and for the adapter's local
+total across all processes (`D3DKMT_QUERYSTATISTICS_SEGMENT_GROUP_USAGE`). The frame log then adds `WDDM` figures in MiB beside DXGI's: requested,
+resident (requested less demoted), demoted, local across all processes, allowed, free, and whether cache pressure is on.
+
+`governor.rs` estimates what fits as 95 % of the card's dedicated memory less other processes' resident bytes (the adapter total less our resident
+bytes), bounded above by the budget Windows gives (`limit::of`). Free space is that ceiling less our whole request (or DXGI's use, if higher). It never
+raises the player's limit, and neither texture detail nor Ray Reconstruction goes by it. When free space is below the reserve or 8 MiB or more is
+demoted, the governor is tight: `card::short()` is on, and so is the file worker's short flag (`files_card.rs` `Card::budget`), which decides spare
+heaps, heap compaction and the rate heaps move at; the host cache counts as under pressure (`files.rs` `under_pressure`). The reserve is 960 MiB,
+640 MiB on cards of 7 GiB or less and 1,536 MiB from 10 to under 14 GiB (`card.memory`). It stays tight until there is 256 MiB more free than that
+and fewer than 8 MiB are demoted, for 750 ms. Below 400 MiB free (750 MiB once urgent) or 32 MiB demoted it is urgent too: idle buffer and ray heaps
+go back early (`card::is_done_with`), and the file worker counts as short.
+
+`VICKI_MEMORY_GOVERNOR=0` or `off` before launch turns both queries and the added pressure off (`docs/environment-variables.md`). Wine, unified
+memory (`Card::shares_memory`), multi-node devices and missing or inconsistent counters keep the DXGI policy alone; a failed query is tried again
+after 30 s. From Tequila v1.0.0 (`docs/credits.md`).
 
 ## Views
 
@@ -634,7 +754,7 @@ whatever the scratch place held last: the sky's light came out orange.)
 
 ## Barriers
 
-`layouts.rs`. Every texture is in the layout `COMMON` at both ends of every list of ours. In a list, three things leave it: what shaders write
+`layouts.rs`. Every texture is at home at both ends of every list of ours: in the layout `COMMON`, or in the one below. In a list, three things leave it: what shaders write
 (the engine says so by its barriers and by first uses), targets while they are bound, and depth. A barrier of memory waits for everything before it.
 A texture's change of layout names exactly what is done in the layout it is written in (`Layout::uses`): with "anything by anybody" on both
 sides such a change costs the card 2.6 us, with the use named 0.5 us, whatever else is in the call (`barriers_cost.rs` measures it). With 2,000 to
@@ -643,6 +763,18 @@ sides such a change costs the card 2.6 us, with the use named 0.5 us, whatever e
 No command sees a layout between two changes that wait for it. So what changed a texture several times in front of one command becomes one step from the first
 layout to the last, in as few parts as neighbouring levels and slices allow, in one call (`Tracker::settle`). A part that went to and fro still has everything
 before it waited for, and depth textures that hand texels to another one stay as they were said. `VICKI_NATIVE_BARRIERS_SETTLE=0`: step by step, a call each.
+
+**Where targets and depth rest.** AMD's cards keep them packed, and unpack the whole of one on its way to `COMMON`, which is a layout for every queue.
+Measured elsewhere on an RX 6600, a target of 2560x1440 that is drawn into and goes home costs 47 us that way and depth 51 us; by way of
+`DIRECT_QUEUE_COMMON`, which allows the same on the graphics queue alone, 1 to 4 us each (`barriers_cost.rs` measures it on any card). So with AMD's cards, where all the
+title does runs on the graphics queue, that is home for targets and depth (`Tex::near`). It does with the added recording threads, which switch async compute off
+(`engine::threads::one_queue`; the log's line "lists:" has how many ran on each queue); with the title's own five (`VICKI_NATIVE_SUBRENDER_WORKERS=5`) home is
+`COMMON` for all. What only shaders write, the twins of depth and the files' textures rest in `COMMON` always. Lists of ours that say their own
+barriers (`Recorder::aside`: the upscalers, Ray Reconstruction, the filters of fog, glass and water) get their textures in `COMMON`, the one layout the older barriers of AMD's,
+Intel's and NVIDIA's libraries can begin with, and give them back in it. Frame Warp is given the title's finished picture in the window's list, which has no
+tracker: `layouts::lay_open` does it there. Who generates pictures is given copies of ours, which rest in `COMMON`; they are copied on the graphics
+queue. Should a list for a compute queue come all the same, the log has a warning ("a list for a compute queue, though async compute is off"). Not by itself under
+Wine, where somebody else decides what a layout means. `VICKI_NATIVE_RENDER_NEAR=0` leaves everything in `COMMON`, `=1` does it with any maker's card, to compare the two; the log says at the start which it is.
 
 ## The recorder
 
@@ -679,7 +811,8 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
 
 * **`compiled.rs`: what the driver made** (its "cached blob") is kept in `pipelines/pc/` of the cache folder: `pipelines.bin` with the blobs one
   behind the other, `pipelines.list` with a line of 48 bytes for each. Both only grow, a blob first and its line behind it, so breaking off costs one
-  pipeline at the most. They begin with the card, the driver's version and the build of Direct3D (the program's own, `D3D12\D3D12Core.dll`; what
+  pipeline at the most. Behind a preparation that ends whole, what no version asks for any more goes and the rest moves together (`unused.rs`); the version
+  before keeps its own on a drive with 30 GB free (`VICKI_CACHE_CLEANUP=0`: everything stays). They begin with the card, the driver's version and the build of Direct3D (the program's own, `D3D12\D3D12Core.dll`; what
   one build kept another refuses, Windows' own too): with another one both begin anew. The name of a blob is made of the
   pipeline's description, its root signature and the digests of both programs, so a changed program makes only its own pipelines compile again.
   A blob the driver refuses is counted and made anew. From disk a pipeline takes about a millisecond, but only if its other half is there, too:
@@ -689,6 +822,13 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   ("D3D Background Thread") go on for 0.28 s behind the game's back. So `finished.rs` writes down the names of those that were made in a program at this
   path (`finished-<number>.bin`, beside the blobs). It begins with the time Windows' file was made: if somebody empties the folder, as Windows
   offers when it tidies up, there is another file afterwards, and nothing counts as finished.
+  The file can also stay and lack some of what it is to have; why is not known. Two things say so. It is shorter than it was when nothing was missing, or
+  on NVIDIA's cards has less than 4 KB for each name (111,000 took 12.8 KB each). Or draws waited for six pipelines from disk in one run whose threads
+  were at work for 50 ms and more each: of the players' logs of 12-27 and 12-28 with any at all, two had one or two and nine 11 to 41, those all on AMD's
+  cards with v2.2.2, which did not yet compile before the game had the card. Then the next step before play believes no name and goes through all
+  pipelines: what is there loads in a millisecond or two, the rest is made from its first half (2.9 minutes if all of it is gone, below). That is done
+  once for each file and driver (`repaired-<number>.bin`; on AMD's cards once for each driver), and the log says when it did not help.
+  `VICKI_NATIVE_RENDER_REPAIR=0`: not at all.
 * **And Windows' file is not always at hand.** It is a database that every lookup of the driver's goes through. While the game runs the driver compiles some
   programs again by what it saw of them, and puts them in there; once a minute or so Windows works 4 MB of its journal into the file, which takes 60 to 90 ms on
   this PC's disk, and whoever looks for a program meanwhile waits that long (`D3DSCache.dll` holds a lock; seen in the stacks of the long frames of 12-23). In
@@ -779,6 +919,13 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
     (The longest of 1,043 pipelines that players' draws waited for was there after 3.3 seconds.)
     After 30 crashes, or three in a row that brought nothing, it is over, and the next start goes on there. Only an end by an error of
     Windows' (0xc...) is a crash; one that was ended from outside is none.
+  * **When the card is lost** (Windows starts its driver again, or another program brings it down) nothing can be made any more, and every pipeline that is
+    left fails at once. Up to 2.2.4 those counted as ones that cannot be made: the step said that all was compiled, no later start looked again, and they
+    were compiled in play until another driver came. Now the process ends (0x887a0005), also while it still looks for what is missing, as it does where
+    the driver finds no memory for a pipeline (0xc000012d; only where the PC had little left at some time since that pipeline was begun, for a driver may
+    say so of one it merely failed on). Another goes on after five seconds, longer each time none was made, or once the PC has memory again (a minute at the most), with
+    what was in hand made alone, as behind a crash. A card that is lost whatever is made ends the step after three processes. `ready-<number>.bin` has
+    another first word since, so that every PC looks once more whether something is missing.
   * How far it is goes by what is left to do and not by how many: a pipeline whose two programs the driver has just had takes it 3 ms, the first of a pair
     220 on average and one of the large programs of compute 15 seconds. The driver's time goes with the length of a program's code
     (`Pipelines::work`: so many milliseconds for each KiB, by kind), and what is expected this way was within 5 % of what it took.
@@ -840,8 +987,8 @@ order it hears of them, and what it compiles has their places in that table in i
 whatever the places are then: the pipeline reads through other samplers, and neither an error nor the log says so. (Seen as few colours and
 blotches on faces: the table the last pass looks colours up in was read without mixing. The driver's own files do not have this mistake.)
 
-Hence `sampler_places.rs`: the 27 samplers of the game's 27,649 programs are named to the driver before anything else is made with the device, always in
-one order, and stay. **The list may only grow at its end.** A pipeline with a sampler that is not in it is not kept. And because somebody else may
+Hence `sampler_places.rs`: the 27 samplers of the game's 27,649 programs, and three more of ours (below), are named to the driver before anything else is
+made with the device, always in one order, and stay. **New ones may only go behind the last of ours (`WIDE`).** A pipeline with a sampler that is not in it is not kept. And because somebody else may
 have been first, an overlay or a mod, one program is kept with the others (`places.bin`) that reads through all 27 and has to read what it should;
 if it does not, the kept pipelines are left alone in this run, and the log says why. That takes 5 ms.
 
@@ -849,6 +996,15 @@ if it does not, the kept pipelines are left alone in this run, and the log says 
 driver frees their places with the last such pipeline. The places then came from whatever was compiled first, which is another pipeline in the game
 than in the step before play. The driver does see this there, and compiles again: about half of what was kept was of no use, and the first picture of the world
 took minutes. So on Wine the program that reads through all 27 is made with the device, too, and stays (`take`).
+
+Four of the 27 are anisotropic with 4 or 8 samples: 254 pixel programs have such ones, and most of them read the ground and other surfaces through them. They
+get 16 in the root signature, as the engine's own samplers do (`samplers.rs`). (15 compute programs have some, too, and keep them: they name the level they read,
+where more samples change nothing.) A fifth with 2, in 22 programs (the cracks in car windows),
+has a level bias of its own, -1.5, and stays as it is. The three that makes have places behind the 27, whether they are used or not, so the places
+before them and `places.bin` stay good; on Wine a second program reads through them. Pipelines with them have other names, and one more preparation
+compiles those. The program that draws the water's surface (`87e1b24c2ba5f304`) reads nine textures through the plain sampler that goes round, and gets
+16 for that one too: the ripples of far water are fine with it and a smear without (seen on an RTX 3090). That the foam is among the nine is taken from its
+name and its reads. `VICKI_NATIVE_STATIC_ANISO=0`: as the game has them.
 
 ## Structures for rays
 
@@ -921,7 +1077,8 @@ A left-out draw counts as `left out` in the log's line of counts.
 `estimate.rs`, `shaders/estimate.hlsl` (from an earlier port's `ambient.rs`, `mirror.rs` and `light_records.rs`). With `ray_tracing` off the engine's rays find
 nothing, and its programs leave the sky's light or none where walls, floors and lamps should give some. Programs are known by the sums of their code, and
 passes of ours follow right behind them in the same list; with rays on none of this runs. The engine's own scene for the rays rests then
-(`engine/ray_scene.rs`): nothing is built of it, and going through it in every frame is work for nobody.
+(`engine/ray_scene.rs`): nothing is built of it, and going through it in every frame is work for nobody. The sun's shadows reach 160 metres then, in
+four layers, where the consoles' profiles stop at three and 40 metres (`engine/small.rs`).
 
 | Behind the engine's program that | Ours | Setting |
 | --- | --- | --- |
@@ -930,7 +1087,7 @@ passes of ours follow right behind them in the same list; with rays on none of t
 | the same | writes one grey light everywhere instead | `neutral_probe` (off) |
 | lights the air, and the layer one sees through | no brighter than a multiple of the light around | `fog_cap` (1; for the second always 1) |
 | gives reflections without a hit the sky | the sky is left out; with the setting, the gathered light along the reflected ray | `reflection_estimate` (off) |
-| measures light at places (a phone's screen has its light from there) | no less than an eighth of the light around, for lamps are off where it is light | |
+| measures light at places (a phone's screen has its light from there) | by day no less than the light around, at night no less than an eighth of it, for lamps are off where it is light (by the game's clock, an hour in between from 6:00 and from 19:00 on) | |
 | makes a mirror's mask, then draws the sky into the mirror's view | the light around on the colours of what the mirror shows | `mirror_light` (1) |
 
 A light of the engine's without end counts as the brightest there is, and one that is no number as none: dimmed as it was it became no number, and that spread.
@@ -945,7 +1102,7 @@ of the line of counts and the engine's light stays.
 
 `smooth.rs`, after another port's filters. Two of the engine's steps make a picture of a few rays a frame and lean on the frames before for the rest. Ours run
 right behind them, over what they wrote, in a list by itself (`Recorder::aside`). Whatever is not as it has to be (a texture that is not found, another
-size or format, a camera that is none) leaves the engine's picture as it is, and the log says once why. Both are off until the player asks (F1) and count
+size or format, a camera that is none) leaves the engine's picture as it is, and the log says once why. Both are off until the player asks, but for lone dots in the fog of RX 9000 cards, which go by themselves (F1) and count
 at once.
 
 * **Fog and smoke** (`smooth/fog.rs`, `fog_even.hlsl`). The engine traces one point in four of them in a frame. Where the light in them moves, new points
@@ -953,6 +1110,11 @@ at once.
   and then along columns; points far before or behind count for nothing. Only the picture the engine goes on with is changed, not the one it keeps for the
   next frame. The program is found by its hash: `db967f7b25eba39a` and `e1a4af1d3785a7ab` for the whole picture, `982f3cccd5c04294` for tiles, which runs
   behind `d9978c76c746d809` (the tiles where something hides part of the fog). For tiles all textures are one entry further in the table.
+  On an RX 9000 one point of each block of 8 by 4 that the engine traces comes out too bright and blue, a grid of dots; why is not known. There, asked for
+  or not, a point is held between the least and the most of those of the eight three points around it that are about as far away as it is (a tenth of the
+  distance, as above). Where none is, as on a leaf or a wire, its light is only no brighter than the brightest of the eight: a dot there that is wrong in
+  another way stays. Without the depth a dot beside the edge of a wall stayed as bright as the fog behind it, and something small before the fog got that fog.
+  A lamp's light less than about four points wide goes with the dots (`VICKI_NATIVE_RENDER_FOG_DOTS`).
 * **What water mirrors** (`smooth/water.rs`, `water_gather.hlsl`). The engine sends one ray for each four points of water and blends the frames before over
   them (`9a33a94e28209a2f`). Ours takes for each point the rays around it that fit the slope of its own wave, and its own light of the frames before from
   where that wave was, held to what the rays around it say. The camera of the frame before stands in the engine's constants (at 0x1a0). Two pictures of 8
@@ -997,6 +1159,14 @@ wait goes to the card in one call (110 calls a frame before, about 5 now).
 * **Allocators.** The engine has an object "memory for lists" for each page of its arena (216 for each kind) and nobody there checks for an empty
   pool. Two noted on one page are one too many when many threads record, so `tokens.rs` gives the older one back. Ours are only there to be asked for: the
   allocators of our lists are the recorders'.
+* **The card's queues are made and let go of one at a time** (`queues.rs`). One thread that makes them while another lets go of them loses the card on
+  NVIDIA's driver 621.40 (RTX 3090): with nothing else on the card three times of three, after 19 to 718 queues, and with one lock around both never. Six
+  of the things the tests do, at once, lost it in each of nine runs, after four of 60 rounds at the most, and with the lock went through all of them five
+  times. In play the window's queue comes and goes with generated pictures, one beside the engine's comes with the first of them, DLSS 5 (RTX 50) has one
+  each time it is made, and one is asked for the card's clock at frame 328, with the first regular lines of the log (`work.rs`; before that if F1 or F3
+  asks). So every queue of ours is a `Queue`, whose end takes the lock too. A test looks through the sources for any other, and one that somebody else
+  still has when we let go of it fails the tests, and is said once in the log of a game. By hand, with no game open: `queues_alone` in `queues_tests.rs`,
+  which may lose the card with `VICKI_NATIVE_QUEUES_BESIDE=1`. Not known: other cards and drivers, and what libraries do with queues of theirs.
 
 What this brought: the frames of a still camera follow each other within 0.1 ms (2.3 to 2.8 ms before), and computing beside the graphics works
 (50 frames a second at the beach against 47 without, with five recording threads instead of eight).
@@ -1069,8 +1239,12 @@ from the next start, and `hud_scale` does nothing there. The log's line "MiB for
 
 On an output wider than 16:9 the interface's picture is as wide as the output (`engine/budget.rs`: 7680x2160 for 5120x1440, 64 MiB more on the card), and
 `engine/wide_interface.rs` has the engine use all of it. Until then what stands beside something in the world was too close to the middle: the engine works
-out its place for the whole picture, and the interface lay in the middle 16:9. The radar is where the game puts it then, at the left end, and its two
-options are left out. `VICKI_NATIVE_INTERFACE_SHAPE=disabled` keeps the engine's 16:9 interface; `enabled` also gives one of its own shape to a picture that is
+out its place for the whole picture, and the interface lay in the middle 16:9. What the engine lays out, draws or shows for 16:9 is put back to the place
+and the shape it has there by `crates/victoria-wide`, which the usual engine has too: the HUD, menus and whole pages, films, title cards and what cameras lay
+over the picture, and the mini-games. Cutscenes have no black bars at the sides, `cutscene_bars` says whether they have those above and below. The world,
+backgrounds, fades and the map have the whole picture. `hud_placement` says, from the next start on, whether
+the HUD and the menus stand in the 16:9 middle or at the screen's edges; `hud_scale`, the radar's, does nothing there.
+`VICKI_NATIVE_INTERFACE_SHAPE=disabled` keeps the engine's 16:9 interface; `enabled` also gives one of its own shape to a picture that is
 narrower than 16:9 (16:10, 4:3). `VICKI_NATIVE_INTERFACE_SCALE` (80, 100, 120) is how large it is where it has a shape of its own; it never has
 fewer lines than the output, so 120 does nothing on a wide output of 2160 lines. Both count from the next start, and neither has a row in F1.
 
@@ -1117,12 +1291,12 @@ start on. It is settled once, before the card is opened, because Streamline has 
   `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll` and `nvngx_dlssg.dll` are there, Streamline's five signed. They are looked for where `VICKI_NATIVE_STREAMLINE_DIR`
   says or in `streamline` beside `victoria.exe`, then where DLSS's libraries are (`nvidia_files.rs`). Else ours. Ours too with the RTX 40's unlocker on (Streamline
   stays at 2x with it), with Frame Warp on, and under Wine.
-* `streamline`: tried on any NVIDIA card. `an earlier port`: ours, and nothing of Streamline is loaded.
+* `streamline`: tried on any NVIDIA card, and loaded at the start even if frame generation is off then (DLSS-G off until asked for), so F1 turns it on live. `an earlier port`: ours, and nothing of Streamline is loaded.
 * An RTX 20 or 30 has it only with MFG Unlocker: the launcher's option, which names that mod's file (`VICKI_MFG_UNLOCKER`: its path, or `1` for
   `mfg/MFGUnlocker.dll` beside `victoria.exe`). It is loaded before Streamline and works through that alone, so automatic is Streamline then, with Frame Warp and
-  under Wine too. It asks NVIDIA's `nvcuda.dll` which card this is. Under Linux that is GE-Proton's, which the launcher has it set up; without it nothing is loaded.
+  under Wine too; loaded at the start even if frame generation is off then, DLSS-G off until F1 asks for it, so F1 turns frame generation on live. It asks NVIDIA's `nvcuda.dll` which card this is. Under Linux that is GE-Proton's, which the launcher has it set up; without it nothing is loaded.
   Under Wine the window's buffers then keep the size they were made with, and the picture is fitted into them: made anew, they faulted an RTX 3060 (Xid 31).
-* Turned on in F1 after a start without it, frame generation is ours until the next start.
+* Turned on in F1 after a start where Streamline was not loaded, frame generation is ours until the next start. On an RTX 20 or 30 with MFG Unlocker there is no own path for DLSS: it then waits for DLSS at the next start instead of using FSR in its place, and the menu says so. `VICKI_SL_PRELOAD=1` loads Streamline at the start on an RTX 40 or 50 whose backend is automatic. Where Streamline was loaded at the start (named, with MFG Unlocker on an RTX 20 or 30, or preloaded), F1 turns it on and off live.
 
 The queue for graphics is then the one behind Streamline's, and the window has four buffers, made by its factory. Before each present it is told the frame's
 constants (camera, jitter, scale of the movements) and given depth, movements and the picture without interface and panels, if there are any over it. Reflex and its
@@ -1199,7 +1373,7 @@ when the usual time and the longest of all are taken away, the card's memory aga
 again what it learnt: `VICKI_NATIVE_RENDER_LEARN=0`). Then what the PC did meanwhile: the longest of the engine's last ticks and how much of it its thread was
 at work (`tick.rs`), and (`meanwhile.rs`) how many processors this program and all others had, the pages Windows put in place for it and what it read. Many
 pages at once mean memory that was taken away or is new; a tick mostly not at work waited for somebody. `compiling programs`: a pipeline that was not on disk; `programs from disk that stood still`: Windows'
-lock; `lines for the log`: the many lines every 300 frames, which are spread over 34 frames in play, one part in each: made in one frame, with every lock of the
+lock; `lines for the log`: the many lines every 300 frames, which are spread over 35 frames in play, one part in each: made in one frame, with every lock of the
 renderer, they were a hitch of their own every few seconds (`VICKI_NATIVE_REPORT_SPREAD=0`: all in one).
 
 If next to nothing is there, the engine itself was slow. `VICKI_NATIVE_RENDER_LOOKS=1` shows with what (`render/looks.rs`): a thread waits for the next picture,
@@ -1234,7 +1408,11 @@ may make the same one at once; the first in stays), and each of the engine's sha
   The word `rays` among the hashes keeps all that rays can hit: each list of instances (`-top-<address>.bin`, 64 bytes an instance), every
   structure's line (`-structures.txt`), what became of each since the start (`-past.txt`), the corners of every triangle (`-corners.bin`) and
   where each structure's are (`-places.bin`).
-* `VICKI_NATIVE_D3D12_DRED=1` (by itself in the one start after a lost card, where a frame takes the card about a fifth longer, without the slow look at ray lists, not under Wine, where the record stays empty and each draw takes four times as long; `0`: never): when the card is lost, the host's failure line says which command of which of our lists it was at, by name (an indirect one with the size the card read for it), and what other list (the window's, Streamline's) it stopped in (`crash.rs`:
+* `VICKI_NATIVE_CARD_MARKS=0`: the card does not note how far it is. It does unless told not to, on every card and from the first start: a number
+  as it begins each of our lists, one once all of the list is done, and one as each program or piece of our own work is begun (`stood.rs`), in memory
+  of the process that stays when the device goes. When the card is lost, the failure line says how many lists it had finished, which it had begun and
+  not finished, the program it went on with last there, those before it, and which of them were in use for the first time.
+* `VICKI_NATIVE_D3D12_DRED=1` (by itself in the one start after a lost card, where a frame takes the card about a fifth longer, without the slow look at ray lists, not under Wine, where the record stays empty and each draw takes four times as long; `0`: never): when the card is lost, the host's failure line says which command of which of our lists it was at, by name (an indirect one with the size the card read for it), what other list (the window's, Streamline's) it stopped in, and where it stood in none the end of the last list it finished and the beginning of the first it did not; and which textures' memory went in the 8 s before (`crash.rs`:
   a marker in front of every draw, dispatch and build), and the address it could not read, if it kept one, with what lies there and what went
   lately. (Windows' system log has the driver's own record beside it, source `nvlddmkm`: the same `ESR` address in two losses is the same
   instruction.) With it the lists of instances are also gone through on the processor, slowly, and the first bad instance of each kind is
@@ -1261,13 +1439,15 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `VICKI_NATIVE_ONLY_PREPARES=1` | the program ends where the game would begin, with 0 when nothing is missing for it and 3 otherwise (`victoria-native prepare`, "Compile only" of the launcher) |
 | `VICKI_NATIVE_DLSS_AUTO_EXPOSURE=<0\|1>` | by itself a program of ours says how bright DLSS is to take the picture, from the light in it: as it is by day, up to 8 times brighter at night (`exposure.rs`), for fewer dark specks on roads under headlights. `1`: the library finds it, as before; `0`: 8 times always, too much by day. `VICKI_NATIVE_DLSS_EXPOSURE_LIGHTS=<day>,<night>`: other lights than -3 and -7 (logarithms, base 2), to find them |
 | `VICKI_NATIVE_RENDER_PREPARE=0` | the start does not look whether pipelines are missing, and compiles none before play |
+| `VICKI_NATIVE_RENDER_REPAIR=0` | the game does not look whether the driver's finished pipelines were lost, and none are gone through again for that |
 | `VICKI_NATIVE_RENDER_READ_FINISHED=0` | the finished programs are not read into memory at the start; draws want them from the drive one by one |
 | `VICKI_NATIVE_LATENCY_MARKS=0` | programs that measure latency are not told of the frames, as it was, and their pings go to the engine |
 | `VICKI_NATIVE_LATENCY_REPORT=0` | no line in the log of how old frames are, as it was |
 | `VICKI_NATIVE_REFLEX_LIMIT=0` | not: the limit of frames a second is also kept by the driver's sleep before a tick, not only by our clock before a present, where finished frames wait and grow old; while no pictures are generated. On by itself: at a limit of 24 on an RTX 4070 Laptop a frame was 69 ms old when the card was through with it, and 121 without |
+| `VICKI_NATIVE_REFLEX_LIMIT_DRAINS=0` | not: while the driver's sleep keeps the limit, our clock takes a finished frame off the line that waits before the screen. The clock and the sleep have the same period, so such a line never got shorter: at a limit of 60 with the camera still, 46 ms from a tick to the card's end, and 22 with this on (RTX 5090). After 32 presents in a row that all waited the clock goes ahead by 1/32 of a frame each, until 1/8 of a frame is left; one that comes late ends it. On by itself |
 | `VICKI_NATIVE_RENDER_KEEP=0` | compiled pipelines are neither kept nor used from disk |
 | `VICKI_NATIVE_RENDER_PIPELINES=<n>` | so many pipeline states stay at the most, whatever memory the PC has (few of them: a test of taking away and making again) |
-| `VICKI_NATIVE_CARD_BUDGET_MB=<n>` | the game takes no more of the card's memory than this (4096, 6144, 8192, 10240, 12288) |
+| `VICKI_NATIVE_CARD_BUDGET_MB=<n>` | no more of the card's memory than this is to be in use, other programs included (4096, 6144, 8192, 10240, 12288) |
 | `VICKI_NATIVE_RRB=1` | textures of the files that the card has no room for lie in the PC's memory |
 | `VICKI_NATIVE_PIPELINE_RELEASE=0` | no pipeline state is taken away while the game runs, however many there are |
 | `VICKI_NATIVE_PIPELINES_ELSEWHERE=0` | pipelines met on other PCs, which a build can carry, are not compiled before play |
@@ -1282,12 +1462,21 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `VICKI_NATIVE_SOONER_WAITS=0` | the engine's own function runs, as it did, not ours with the same outcome (`engine/sooner.rs`, `victoria-sooner`): when a job is done, one is taken from what the others wait for by 32 bytes at once |
 | `VICKI_NATIVE_SOONER_BALLS=0` | the engine's own function runs, as it did, not ours with the same outcome (`engine/sooner.rs`, `victoria-sooner`): which of many balls a place is in |
 | `VICKI_NATIVE_SOONER_KEYS=0` | the engine's own function runs, as it did, not ours with the same outcome (`engine/sooner.rs`, `victoria-sooner`): the values that change with time (movements) are added up from their packed keys once at the end, not step by step |
+| `VICKI_NATIVE_SOONER_STAGES=0` | the engine's own functions run, as they did, not ours with the same outcome (`engine/sooner.rs`, `victoria-sooner`): what waited for a piece of work is let go with its nodes given back to their pool together, not one by one |
+| `VICKI_NATIVE_SOONER_MARKS=0` | the engine's own functions run, as they did, not ours with the same outcome (`engine/sooner.rs`, `victoria-sooner`): the marks of what is streamed and used are looked at before they are written, so that threads do not take the same memory from each other when nothing changes |
+| `VICKI_NATIVE_REFLEX_WITHIN=0` | the driver's Reflex sleep weighs the overlap from frame to frame alone, as before, not that of a frame's own submissions (`render/reflex.rs`) |
+| `VICKI_NATIVE_LOADS_SOONER=0` | the load waits for the loading screen's next picture again, as the engine has it (`victoria-sooner`, `loads.rs`) |
+| `VICKI_NATIVE_FAR_TREES_FADE=0` | flat trees far away and the far model of their group fade into each other over the engine's own 25 m, not 50 (`victoria-sooner`, `trees.rs`) |
+| `VICKI_NATIVE_SOONER_LINES=0` | the engine's own functions run, as they did, not ours with the same outcome (`engine/sooner.rs`, `victoria-sooner`): what becomes of what is seen (marks, what is to be loaded and how urgent it is) in one pass over the lines, not two |
+| `VICKI_NATIVE_SOONER_GRIDS=0` | the engine's own functions run, as they did, not ours with the same outcome (`engine/sooner.rs`, `victoria-sooner`): the bounds of grids of small things, and whether one is near, eight cells at a time |
 | `VICKI_NATIVE_RENDER_CONSTANTS_KEPT=0` | the address of a program's constants is looked up for every draw; without this, one found through a table put together for the draw is used until that table, the list or the root signature is another (`Recorder::lasts`; the line "recorded" counts them) |
+| `VICKI_NATIVE_RENDER_ROWS_END=0` | a view of up to 64 bytes is named to a dispatch by its short address, which has no end; without this it is a view, behind whose end there are noughts: what a ray hits is shaded by such a row, and props in windows turned black for single frames |
 | `VICKI_NATIVE_RENDER_PLACES_KEPT=0` | where vertices, indices and root views lie on the card is looked up for every draw; without this a recorder keeps it until memory goes or is other memory (`Space::gone`) |
 | `VICKI_NATIVE_RENDER_VIEWS_APART=0` | a view of a buffer made for one draw is written into both heaps at once; without this into the one runs are copied from only when it is copied (the line "recorded" counts both) |
 | `VICKI_NATIVE_RENDER_LIST_COUNTED=1` | every call counts a reference to the list it records into, as before |
 | `VICKI_NATIVE_RENDER_DRAWN_BESIDE=0` | the thread that draws with a new pipeline writes it into `drawn.bin` itself, as before; without this a thread of its own does |
 | `VICKI_NATIVE_JOB_ORDER=0` | the recording threads take the frame's jobs in the engine's order, not the longest first (`engine/order.rs`); the lists are handed over in the engine's order either way |
+| `VICKI_NATIVE_JOB_SHORT_RAISED=0` | only whoever records a job of 3 ms or more is raised meanwhile, above the engine's workers; without this whoever records a short one is too: above them with twelve processors or fewer, level with them with more (`engine/order.rs`) |
 | `VICKI_NATIVE_JOB_RULES=0` | when a job can go ahead of its turn is learnt from the frames before, as it was, not read from what it waits for; it goes without looking at the pages left for commands, at the structures for rays built before it and at the distance; and the longest of all has no place of its own (`engine/order.rs`) |
 | `VICKI_NATIVE_PHASES_WAKE_LATE=0` | the engine's recording threads are woken with the first job of a frame, as it has it, not once all are queued (the usual engine's `wakes.rs`; with the engine's own five threads they always are) |
 | `VICKI_NATIVE_LISTS_NOTED=1`, `=0` | the driver's part of the lighting, the job the frame waits for, is done by a thread of its own: the calls on its lists are noted and made there in the same order (`noted.rs`; the log's line "noted" says what that took and who waited). Without it, on where the processor has 12 logical processors and six fast cores or more, as in the classic renderer |
@@ -1296,34 +1485,49 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `VICKI_NATIVE_WAIT_LOOK=<microseconds>` | the main thread looks on for so long whether its jobs are done before it sleeps (`engine/waits.rs`; it keeps a processor busy). Without it 50 where the lighting's lists are noted by themselves (12 logical processors, six fast cores), else 0; `0`: it sleeps at once, as the engine has it |
 | `VICKI_NATIVE_WAITS=1` | says with the log's other lines where the main and the render thread wait, for how long a frame, and what the engine's workers do meanwhile (`waits: ...`). Off without it; it is only there to measure with |
 | `VICKI_SPARE_JOBS=0` | a thread that finds the engine's pool of jobs empty waits for one, and the engine ends the game after 10,000 looks (the usual engine's fix, `victoria-native-usual`: without this the job is one of 16,384 of ours) |
-| `VICKI_SCRIPT_READS=0` | what a script reads through nothing ends the game, where this engine's own guard (`VICKI_NATIVE_SCRIPT_NULL`) has no answer (the usual engine's: the value is 0 at 49 places of the interpreter) |
+| `VICKI_SCRIPT_READS=0` | what a script reads through nothing ends the game, where this engine's own guard (`VICKI_NATIVE_SCRIPT_NULL`) has no answer (the usual engine's: the value is 0 at 49 places of the interpreter, and two copies onto the script's stack leave zeros) |
 | `VICKI_SCRIPT_GUARD=0` | a part of an object that goes between two looks at it (`+0x19bb7f5`) ends the game (the usual engine's guard, asked after this engine's own; the crashes of the scripts are only all back with this, `VICKI_SCRIPT_READS=0` and `VICKI_NATIVE_SCRIPT_NULL=0`) |
+| `VICKI_NATIVE_HAIR_SHADOW=0` | no hair stands in the sun's shadow, as the engine has it where lamps' traced shadows are not at a high level: with the sun behind a head all of its hair glows (`engine/hair_shadow.rs`) |
 | `VICKI_DETAIL_POINTS=0` | the list of points a car's detail goes by grows without end while the game is paused, and past 35 the function that reads it writes over its own way back (the usual engine's fix; in place before `VICKI_NATIVE_FAST_SIM=1`, which leaves that function out in most frames for cars that stand) |
 | `VICKI_PHOTO_FLASH=0` | the phone's photo is taken so many frames after the press, with the shutter's white still over it at a high frame rate (the usual engine's fix) |
 | `VICKI_SCRIPT_RATE=0` | with no limit of the frame rate the game's scripts are told 1,000 frames a second, and wait too long by it (the usual engine's fix) |
 | `VICKI_NATIVE_PARTICLES_BOUND=0` | the program of the screen's particles (`186de5778eb555c8`) is dispatched with whatever count the engine has, not with 65,535 groups along an axis at the most and none past 2^20 (`runaway.rs`; dispatches whose numbers the card reads are the engine's either way) |
 | `VICKI_NATIVE_LAMP_SHADOWS=0` | with "Ray-traced local shadows" above Low the pack's own seven programs of the lamps' shadows run, as they did: the lighting reads the root of the visibility (`renewed.rs`, "The lamps' shadows") |
 | `VICKI_NATIVE_RR_ENDLESS=0` | with Ray Reconstruction, a mirrored sample that is endlessly bright is black, as it was, not the brightest the picture holds (`rr/energy.rs`) |
+| `VICKI_NATIVE_RR_RAW_GRAIN=0` | with raw reflections (`rr_raw`), each point of a dull surface shows its own ray alone, as it was, not the average of its surface's rays around it: more grain at rest (`rr/energy.rs`) |
 | `VICKI_MESH_PLAIN_RASTER` | `0`: an RX 7000 under Windows draws mesh pipelines with the conservative rasterization the engine asks for, with which AMD's driver was seen to hang there; `1`: every card goes without. The classic renderer's switch |
 | `VICKI_NATIVE_CONSTANTS_END` | on AMD's cards 19 compute programs that work out where in their constants they read get those as a view with an end: past it lies nought, as on the console, where a root address leads on into whatever follows, and a Radeon can stop over it. `0`: root addresses for all, as before; `1`: the 19 on every card; `all`: every program that does so (`pipelines.rs`, `ANYWHERE`). Their pipelines have other names on disk |
 | `VICKI_RT_FAST_UPDATES` | `0`, `1`: ray structures of geometry that the engine brings up to date later are built as it asks, fast to trace, or fast to build; by itself `1` on Intel's cards under Windows but the Arc A series and the graphics of a Core Ultra 100 or 200H, `0` on every other card. The classic renderer's switch, for an Arc B580 that stopped at such an update (`rays.rs`) |
 | `VICKI_DEPTH16_AS_32` | `0`, `1`: the title's 16-bit depth textures are made in 32-bit float, with their views, their pipelines and the bias of those; by itself `1` on an Arc B570 or B580 and the graphics of a Core Ultra 200V under Windows, `0` on every other card. The classic renderer's switch, for an Arc B580 that stopped reading arrays of 16-bit shadow maps; the memory of these textures doubles |
 | `VICKI_MESH_REST` | `0`, `1`: a mesh pipeline stays in place behind its draws, or a plain pipeline that draws nothing takes its place before anything else is recorded; by itself `1` on Intel's cards under Windows, `0` on every other card. The classic renderer's switch, for an Arc B580 that stopped (`0x887A0006`) with one left in place (`mesh_rest.rs`) |
-| `VICKI_LIST_CUT=<n>`, `VICKI_LIST_CUT_MESH=<n>` | a list of ours goes on in the next one once it is so long (4 a draw or dispatch, the second number, 8, a mesh draw, 1 a barrier, a copy or a clear); `0`: never. By itself 256 on Intel's cards under Windows but the Arc A series and the graphics of a Core Ultra 100 or 200H, `0` on every other card. The classic renderer's switches, for an Arc B580 whose driver went wrong behind the first 64 KiB of a list's memory |
+| `VICKI_LIST_CUT=<n>`, `VICKI_LIST_CUT_MESH=<n>` | a list of ours goes on in the next one once it is so long (4 a draw or dispatch, the second number, 16, a mesh draw that puts its pipeline in place, 10 a copy or a clear, 4 a ray structure's build, 1 a barrier; `mesh_rest.rs` has the measurement these come from); `0`: never. By itself 256 on Intel's cards under Windows but the Arc A series and the graphics of a Core Ultra 100 or 200H, `0` on every other card. The classic renderer's switches, for an Arc B580 whose driver went wrong behind the first 64 KiB of a list's memory |
 | `VICKI_NATIVE_RENDER_RAYS_WAIT` | `0`, `1`: work whose ray structure is not built yet gets an empty one, or is left out until it is there; by itself `1` on AMD's and Intel's cards, where it was seen to stop the card as the world is entered, `0` on NVIDIA's (`Rays::waits`; `VICKI_DROP_UNBUILT_RT` in the classic renderer) |
 | `VICKI_NATIVE_PLANTS_IN_TURN` | `0`, `1`: the plants a car throws up in a field (mesh program `b09233175cb86373`) are drawn as the engine asks, or each draw waits for the one before it; by itself `1` on an RX 7000 under Windows, where they are reported to have stopped an RX 7900 XT, `0` on every other card (`programs.rs`) |
 | `VICKI_MASKED_BLEND` | `0`, `1`: a colour target the engine masks whole is not written, or written with what it holds, which is the same picture; by itself `1` on Intel's cards under Windows but the Arc A series: their compiler ended the game over some pixel programs with such a target |
+| `VICKI_COPY_QUEUE_BARRIER` | `0`, `1`: a list of copies of the files' textures has a barrier before each texture that takes levels from an older one, or it ends before one whose older texture it fills itself, which the next list then copies (`Card::next`); and where what the processor writes goes by copies (without Resizable BAR, for one), a list of those has one before each piece that lies over another, or that piece begins a list of its own (`Carrier::send`); by itself `0` on AMD's cards under Windows, `1` on every other card and under Wine. The classic renderer's switch, for AMD cards that stopped (`0x887A0006`) over a global barrier on a queue that only copies (`card.rs`, `files_card.rs`, `carry.rs`) |
+| `VICKI_KEEP_COMMAND_MEMORY` | `0`, `1`: the memory of the few lists of our own that run once (the empty ray structure, the samplers' check) stays until the game ends; by itself `1` on Intel's cards under Windows, `0` on every other card. The frames' lists keep theirs on every card. The classic renderer's switch (`card.rs`) |
+| `VICKI_RT_EMPTY_TOP` | `0`, `1`: the ray structure with nothing in it has one instance of a triangle ten thousand kilometres away, which no ray reaches: Radeon cards stopped for good walking one of no instances. By itself `1` on AMD's cards under Windows, `0` on every other card, as in the classic renderer |
+| `VICKI_RT_STAYS_MAPPED` | `0`, `1`: memory behind the addresses of structures for rays, and of what is kept beside them, stays there once it was needed, and does not go some seconds after the last piece in it did. A Radeon of another port was lost where it went. By itself `1` on AMD's cards under Windows, `0` on every other card, as in the classic renderer |
+| `VICKI_RT_GATHER_BARRIER` | `0`, `1`: a full barrier before and behind each dispatch of the two ray traced gathers of far light, where Radeon cards stopped on the way into the world. By itself `1` on AMD's cards under Windows, `0` on every other card, as in the classic renderer |
 | `VICKI_RT_EMPTY_APART` | `0`, `1`: the ray structure with nothing in it, which rays get where the engine names none that is built, is a piece of the memory of all structures, or has a buffer of its own; by itself `1` on Intel's cards under Windows, `0` on every other card. The classic renderer's switch (`rays.rs`) |
 | `VICKI_NATIVE_SHADER_NO_LIVE_QUADS=0` | the programs for Intel's cards have killed pixels ask their quad whether to go on, as on the console; by itself none asks: they leave, or all go on where the quad is read behind the kill (Intel's compiler read a null pointer over the other form). For this switch and the three below: the shaders are made ready again at the next start, and once more when it is taken away; that is the way back. Read for the cards named alone |
 | `VICKI_NATIVE_SHADER_BYTES_APART=0` | the programs for Intel's cards swap bytes by shifts and masks of the whole word; by itself each byte is taken alone, for Intel's compiler made a wrong swap of the other form on the B series |
 | `VICKI_NATIVE_SHADER_LDS_FENCE=0` | the programs for Intel's cards have no fence before each access to a group's memory; by itself they do where a console wave is one of the host's, for Intel's compiler moved reads ahead of writes (tiles of shadow lit or dark at random) |
 | `VICKI_NATIVE_SHADER_DWORD_COMPARES=0` | on AMD's cards 64-bit whole numbers are compared at once, which AMD's compiler gets wrong where both have a dword alike; by itself dword by dword |
+| `VICKI_NATIVE_SHADER_HEAP_INDICES_APART=0` | on AMD's cards the clean-up of the programs makes one of two equal places in the heap, whatever is opened there; by itself a view that differs between the lanes and one that does not keep a place each, for AMD's compiler crashed where a buffer's size and its bytes were asked for at one (`VICKI_HEAP_INDICES_APART` in the classic renderer) |
+| `VICKI_NATIVE_SHADER_SPLIT_JOINS=0` | on AMD's cards the whole wave takes a branch behind which a compute program goes on with a descriptor of either side; by itself each lane goes its own way and keeps its own descriptor, for AMD's compiler crashed on the other form, and RX 7000 and RX 9000 cards were lost on the way into the world (`VICKI_SPLIT_JOINS` in the classic renderer) |
+| `VICKI_NATIVE_SHADER_RAY_SOUND=0` | on AMD's cards a ray that comes from or goes to infinity, or goes nowhere, is traced like any other; by itself it is a miss and never reaches the card, for Radeon cards were lost at times where the title traces such rays |
+| `VICKI_NATIVE_SHADER_EXACT_REPLACEMENTS=0` | on AMD's cards our own programs are the builds every other card has; by itself they are compiled without the `fast` flag (dxc's `-Gis`), which lets AMD's compiler take out guards against infinite numbers and those that are none (another pack, made at the next start) |
+| `VICKI_NATIVE_SHADER_FOG_TRANSLATED=0` | on RX 9000 cards (under Wine on RX 7000 ones too) one program of the fog, that of its tiles of class 4, is ours as on other AMD cards; by itself it is the translation, as on NVIDIA's: tried against blue points in the fog, one place in each group of 8 x 4, seen on an RX 9070 XT; whether it helps is not known (another pack, made at the next start) |
+| `VICKI_NATIVE_SHADER_FOG_EXACT=0` | on RX 9000 cards (under Wine on RX 7000 ones too) that translation has the fast floats every other one has, which suppose that no number is infinite or none; by itself it is made as with `VICKI_NATIVE_FAST_FP=0`: tried against the same blue points; whether it helps is not known, and what it costs was not measured on such a card (another pack, made at the next start) |
+| `VICKI_NATIVE_SHADER_CABLES=0` | power cables are as the game has them: a thin one up to half again as wide as it is, with the pixels that are too many taken away by a noise of the frame, which is made for the game's own filter and which an upscaler makes a frayed rope of; by itself a cable of the main picture keeps all of its pixels (another pack, made at the next start) |
 | `VICKI_NATIVE_SHADER_LIGHT_APART=0` | on RX 6000 cards the light around says that its lanes have one place in the heap together; by itself that they differ, for a card was lost in it |
-| `VICKI_NATIVE_SHADER_HELPER_AT_ENTRY=0` | on RX 7000 cards six pixel programs ask in each round of their loops whether a pixel is a helper; by itself they ask once, as they begin, for AMD's driver hung in them |
+| `VICKI_NATIVE_SHADER_HELPER_AT_ENTRY=0` | on RX 7000 cards the pixel programs that discard ask in each round of their loops whether a pixel is a helper; by itself they ask once, as they begin, for AMD's driver hung in some of them |
 | `VICKI_NATIVE_RENDER_COMPILE_ROOM=0` | before play as many pipelines are compiled at once as there are threads, whatever that takes of the memory; by itself fewer begin on an Intel card of the Arc A kind or inside a Core Ultra 100 or 200H, and on every PC one waits for another while the process has much already (`filling.rs`) |
 | `VICKI_NATIVE_RAY_INPUTS_ANEW=0` | corners of a ray structure in streamed memory whose buffer is gone are not copied where another such copy lies in the same 64 KiB, as it was: rays may see old ones (`Space::only_copied`; the log's line "space" counts the copies) |
 | `VICKI_NATIVE_BUILDS_ROOM_MB=<n>` | each context that records has so many MiB for the builds of structures for rays to work in, at first; without it 32, and 8 on a card with at most 10 GiB (there are eight contexts: 64 MiB of the card and not 256). A build that needs more gets it (`structures.rs`) |
 | `VICKI_NATIVE_TWINS_WHEN_WRITTEN=0` | a depth texture shaders may write has the second one for that from the beginning and as long as it is there, as it was, not from the first time one does (`Textures::to_be_written`; the log's line "textures" says what this saves) |
+| `VICKI_NATIVE_PICTURES_SLEEP=0` | on a card with at most 10 GiB that is short of memory old pictures stay on it (`asleep.rs`) |
 | `VICKI_NATIVE_NOUGHTS_REST=0` | on a card with at most 10 GiB textures the card finds nothing but noughts in keep their memory (`noughts.rs`) |
 | `VICKI_NATIVE_SHOWN_IN_ONE=0` | on a card with at most 10 GiB the two pictures the window shows in turn, and the two of the interface, are textures of their own, as they were, and not one each (`Textures::share`) |
 | `VICKI_NATIVE_RENDER_TABLES_MB=<n>` | the buffer for the draws' tables has so many MiB (32 to 256); without it 64, and 32 on a card with at most 10 GiB (the log's "pieces: at most 23 a frame, 0 too many" says whether that lasts: there are about 100 for each frame) |
@@ -1336,17 +1540,18 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `VICKI_NATIVE_BVH_LOW_CORNERS=0` | on a card of 8 GB with memory to spare, structures for rays at Low have the engine's own room for the corners of moving objects, 1,048,576 a frame, and not Medium's 3,145,728 for 40 MiB of the card (`engine/bvh_pool.rs`); then cars can leave the reflections while others are near the camera |
 | `VICKI_NATIVE_RENDER_SHORTCUTS=0` | a format's family is looked for in a list each time, and materials' constants are marked as taken 16 bytes at a time, not by a table and by whole words (`decode.rs`, `pool.rs`; the results are the same) |
 | `VICKI_NATIVE_FILES_AGAIN=0` | every texture of the files is made anew; without this one that nobody has any more is the next of its shape for three seconds (`files_spares.rs`; the log's line about the files' textures counts them) |
-| `VICKI_NATIVE_FETCH_BACK=whole` | textures on their way back into the card's memory do not stop when the room runs out; `0`: none come back |
+| `VICKI_NATIVE_FETCH_BACK=whole` | textures on their way back into the card's memory do not stop when the room runs out; `0`: none come back (so by itself on Intel's cards), `1`: they do |
 | `VICKI_NATIVE_RAYS_DROP=0` | buffers of old builds of structures are freed at the end of a frame, not on a thread beside it |
 | `VICKI_NATIVE_RAY_SCENE_REST=0` | with ray tracing off the engine still prepares its scene for the rays in every frame |
 | `VICKI_NATIVE_REPORT_SPREAD=0` | the lines of the log are all made in one frame of 300 |
 | `VICKI_NATIVE_GLASS_PANES=0` | each pane of double glass keeps its own direction, and what they mirror jumps where they are not parallel; without this both get one (`smooth/panes.rs`) |
+| `VICKI_NATIVE_RENDER_FOG_DOTS` | `0`, `1`: a point of the fog stays as the engine makes it, or is no brighter or darker than all those three points around it that are about as far away; by itself `1` on Radeon RX 9000 cards under Windows, where one point of each block of 8 by 4 comes out too bright and blue, `0` on every other card. The cause is not known (`smooth/fog.rs`) |
 | `VICKI_NATIVE_FOG_FILTER=1` | the pattern in fog and smoke is evened out (`smooth/fog.rs`) |
 | `VICKI_NATIVE_WATER_FILTER=1` | what water mirrors is gathered from its rays (`smooth/water.rs`) |
 | `VICKI_NATIVE_WHAT_LIMITS_FPS=1` | the panel that says what limits the frames (F2) is there from the start |
 | `VICKI_NATIVE_RENDER_LEARN=0` | tells the driver every second that what it learnt about the programs is of no use any more, so that it compiles none again beside the game (`driver.rs`) |
 | `VICKI_NATIVE_RENDER_LEARN=enough`, `1` | `enough` tells it every ten seconds that it has learnt enough, which ends that work: so by itself while DLSS generates pictures, for NVIDIA's compiler can fail in it then and end the game. `1`: it is told nothing |
-| `VICKI_NATIVE_DRIVER_ASIDE=<0\|1>` | on by itself on Intel's cards: what the driver compiles behind the game goes on on the processor's slow cores, or on the last eighth of twelve or more of one kind, in Windows' efficiency mode (`driver_aside.rs`); not measured yet |
+| `VICKI_NATIVE_DRIVER_ASIDE=<0\|1>` | on by itself on Intel's cards, and with any card on a processor with four slow cores or more: what the driver compiles behind the game goes on on the slow cores, or on the last eighth of twelve or more of one kind, in Windows' efficiency mode (`driver_aside.rs`). RTX 4070 Laptop, 22 processors of two kinds, one run between two without it: 1, 0 and 6 frames over 50 ms in its three laps, against 6, 3, 13 and 13, 6, 28; as many frames a second |
 | `VICKI_NATIVE_SCALE=<0.2 to 1>` | how much of the output's width and height the title draws itself under its own upscaler (`scale.rs`). Its own is two thirds: 1706x960 for 2560x1440. 1 draws every pixel |
 | `VICKI_NATIVE_RENDER_RESERVE_IN_HOLES=0` | the reserve for buffers is empty heaps on a card with little memory too, and not the holes in the others |
 | `VICKI_NATIVE_RENDER_HEAP_MB=1`, `2`, `4` | the size of the heaps buffers are dealt out of |
@@ -1355,6 +1560,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `VICKI_NATIVE_RENDER_GPU_UPLOAD=0` | Windows is taken not to have heaps of the card's that the processor writes, to try those of NVIDIA's driver (`VICKI_NATIVE_CVV=1`), or copies in their place |
 | `VICKI_NATIVE_RENDER_FRAMES_ON_CARD=0` | by copies, the card reads the frames' data that the processor reads too over the bus, and not in its own memory (`mirror.rs`); the pages of the next line too |
 | `VICKI_NATIVE_RENDER_PAGES_ON_CARD=0` | by copies, the card reads the pages that contexts fill while they record over the bus, and not in its own memory (`filled.rs`) |
+| `VICKI_NATIVE_RENDER_TABLES_AGAIN=0` | by copies, the tables a pass goes on filling behind a list closed in its middle go to the card only as far as they were filled then, as before (`filled.rs`) |
 | `VICKI_NATIVE_VSYNC=1` | every present waits for the screen's refresh (as `sync_interval`) |
 | `VICKI_NATIVE_NO_TEARING=1` | presents are left to the desktop, which shows them with the refresh (the menu's VSync, `VICKI_VSYNC` of the usual engine); pictures of Streamline's frame generation wait for the refresh, where it says that they can |
 | `VICKI_FPS_PANEL=off`, `=small`, `=full` | what F3 shows from the start, whatever it was left at |
@@ -1362,12 +1568,16 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `VICKI_NATIVE_SHADER_LANES=1`, `=0` | NVIDIA's cards under Windows: some mesh programs take several of the console's lanes in a thread (on; "Several lanes in a thread"). The first start with it makes `render.woven.pack` within seconds and compiles the pipelines of those programs; `0` is the way back, and finds the usual pipelines as they were |
 | `VICKI_NATIVE_HALF_PAIRS=1`, `=0` | NVIDIA's cards under Windows: 16-bit values go from mesh to pixel programs two to a dword (on; "16-bit values two to a dword"). The first start with it makes `render.packed.pack` and compiles the pipelines of those pairs; `0` is the way back, and finds the usual pipelines as they were |
 | `VICKI_NATIVE_ANISO=<0 to 16>`, `VICKI_NATIVE_ANISO_ALL=0` | samples for surfaces seen at a slant (16); only where the engine's sampler asks for several itself |
+| `VICKI_NATIVE_STATIC_ANISO=0` | the anisotropic samplers in programs (the ground and other surfaces) keep the engine's 4 or 8 samples instead of 16. They keep them too where `VICKI_NATIVE_ANISO` or the player's `anisotropic_16` says something else than 16 |
 | `VICKI_NATIVE_PRESENT_UNLOCKED=0` | the thread that shows generated pictures keeps the window's lock while it presents |
 | `VICKI_NATIVE_RENDER_PICTURES_BESIDE=<0\|1>` | generated pictures are made on the engine's queue (`0`) or beside its next frame (`1`); by itself beside it on cards with more than 10 GiB |
 | `VICKI_NATIVE_RENDER_WAIT=0` | a draw whose pipeline is not made yet is left out instead of waiting up to 5 s |
 | `VICKI_NATIVE_RENDER_NOTHING_BY_KIND=0` | views of nothing that programs write to are views to read, as they were |
+| `VICKI_NATIVE_RENDER_NEAR=0`, `=1` | targets and depth rest in `COMMON` also with AMD's cards, or in the graphics queue's own layout with any card ("Where targets and depth rest"), to compare |
 | `VICKI_NATIVE_RENDER_RAYS=0` | no structures for rays are built: all are empty |
 | `VICKI_NATIVE_RENDER_ROWS_ASKED=0` | every row is carried to the title, as it was. Without it the rows of textures the game made without a processor view (function at 0x29134B0, water query targets excepted) are not carried to the title, until it asks for that view (`rows_asked.rs`; lines "rows asked") |
+| `VICKI_NATIVE_WRITTEN_PARTS=0`, `=check` | large buffers the engine fills in part only are copied whole at each unlock, as they were; or it is looked at whether anything had changed behind what was copied, and the `buffers:` line says how often (`written.rs`) |
+| `VICKI_NATIVE_LISTS_NEAR=0` | a list in the title's own memory that a vertex program reads itself, by an address the title sets, is read over the bus, and not copied to the card before the draw (`transfer.rs`, `list_near`: the lights of the city at night are 25 such lists; 0.21 ms a frame less, give or take 0.11, where this is from, on an RTX 5080) |
 | `VICKI_NATIVE_RENDER_RINGS=0` | the bounds of the particles' emitters stay in the title's memory, across the bus, as they were; without this they are the card's own and come back by a copy (`rings.rs`) |
 | `VICKI_NATIVE_RENDER_TIMES=1`, `=2`, `=0` | the card's clock for all frames, or for none (else a few of every 3,600) |
 | `VICKI_NATIVE_RENDER_TIMES_NAMED=<n>` | how many kinds of work it names (36, and 14 kinds of draws) |
@@ -1377,6 +1587,8 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `VICKI_NATIVE_TARGETS_AHEAD=0` | the engine's own pictures for the entry to the world, some 650 at once, are each made when they are needed; without this a thread makes those of the last run while the game loads, as long as 2 GiB of the card stay free, and lets go what nobody wanted |
 | `VICKI_NATIVE_UNHELD=0` | the last job of a view looks without end for a thing the frame's map does not have, which stops the game; without this such a thing is left out of that view for the frame |
 | `VICKI_NATIVE_CACHED_PARTS=0` | a block of 64 KiB in which a thread was at work while it was copied is copied again whole; without this only the parts of 2 KiB somebody was at |
+| `VICKI_NATIVE_HEAPS_LATER=0` | a new heap for the files' textures has its memory when it is made, and whoever makes it stands for that; without this Windows finds it meanwhile (`Card::new_heap`) |
+| `VICKI_NATIVE_HEAP_STAYS=0` | while the card is short of memory every empty heap of the files' textures goes at once; without this one of each kind stays five seconds for the next texture (`Heap::goes`) |
 | `VICKI_NATIVE_SIZES_KNOWN=0` | the driver is asked for the bytes of every texture that is made; without this once for each shape |
 | `VICKI_NATIVE_CACHED_LASTING_DIFF=1` | the lasting data is sent to the card only where it changed, not whole every frame (to compare) |
 | `VICKI_NATIVE_RENDER_CACHED_CHECK=1` | looks for what the engine wrote into memory it shares with the card and never said it is done with (slow) |
@@ -1420,7 +1632,7 @@ list of ours where they stand.
 | `ray_reconstruction` | `VICKI_NATIVE_RR` | DLSS takes the noise out of traced light too (`rr.rs`): `off` if not set |
 | `rr_preset` | `VICKI_NATIVE_RR_PRESET` | the model for that, a letter: the library's own choice if not set |
 | `rr_raw` | `VICKI_NATIVE_RR_RAW` | from the next start, with that: the five programs behind the reflections in their raw forms (`render.raw.pack`: random numbers of its own for every pixel and frame, no ray left out), and the picture cleaned for the library (`rr/light.rs`): `off` if not set |
-| `dlss_preset` | `VICKI_NATIVE_DLSS_PRESET` | DLSS's model, a letter: M if not set, and K at the full size |
+| `dlss_preset` | `VICKI_NATIVE_DLSS_PRESET` | DLSS's model, a letter. Not set, or `auto` in the menu: K, and on an RTX 40 or 50 M at Performance and L at Ultra Performance, by the usual engine's own rule (`crates/victoria-gpu/src/dlss/by_mode.rs`, taken as it stands). A letter counts at every quality |
 | `fsr4_int8` | `VICKI_NATIVE_FSR4_INT8` | from the next start: FSR with the player's `amd_fidelityfx_upscaler_dx12.dll` in `fsr4-int8` in the earlier port folder (`VICKI_NATIVE_HOME`, else `%LOCALAPPDATA%\an earlier port`), in a copy of AMD's folder, whichever of those below that is |
 | `upscaler_sharpening` | `VICKI_NATIVE_SHARPENING` | how much the picture is sharpened after it (`sharpen.rs`), 0 to 1: 0.2 if not set. Nothing with the engine's own |
 | `upscaler_sharpener` | `VICKI_NATIVE_SHARPENER` | with what after DLSS: `rcas` or `cas` |
@@ -1454,6 +1666,11 @@ What the model gets besides, each found by a program of the engine's and each by
   without its filters writes them as they are, and their plain mean is brighter than the engine's picture. So right behind it each traced point's own sample is
   scaled by its weight in that mean. Only with the engine's filters off. The log: `mirrored light is as bright as the engine makes it`, or `may be too bright`
   and why.
+* **Dull surfaces without their grain** (`rr/energy.rs`, `rr_energy.hlsl` with `GRAIN`), only with raw reflections: with a ray of its own for each point the
+  model leaves much of a dull floor's grain at rest. So a point shows the weighted average of the rays of its own surface around it, no wider than the
+  surface spreads what it mirrors (by how rough it is, how far the ray went and how far the eye is): 9 x 9 points, then one in four of 17 x 17 where it
+  spreads wider. What mirrors sharply is as its rays gave it, to the bit. Four bytes a point of the card's memory. The log: `dull surfaces show the average of
+  their rays`, or `keep their grain` and why. `VICKI_NATIVE_RR_RAW_GRAIN=0` turns it off. Not seen in the game yet, nor its time on the card measured.
 * **Each point's own ray in glass and water** (`rr/own.rs`, `rr_own.hlsl`): the engine's resolves of those take bits of the ray's word for which of four points
   it went from. With a ray for each point they are 0, and three of four points get a neighbour's sample, so that what a window mirrors is blurred before the
   model sees it. Right behind them each point with a ray gets its own sample. Only with the engine's filters off. The log: `glass and water mirror by each
@@ -1467,9 +1684,6 @@ What the model gets besides, each found by a program of the engine's and each by
 * **How mirrored things move by themselves** (`rr/objects.rs`, `rr_objects.hlsl`): the ray's hit names an instance of the scene it was traced in; where that
   instance stood in the scene before is added to the above. The last four scenes are kept for it, on the card.
 * **Water** (`rr/water.rs`, `rr_water.hlsl`): the same guides as for glass, for its surface. Glass before water goes over it. The log: `knows of water`.
-* **Light under skin** (`rr/skin.rs`, `rr_skin.hlsl`): the engine lays its scattering over the lit picture in draws of their own. How bright the picture is
-  is measured before the first and behind the last of them, and the difference goes to DLSS. `VICKI_NATIVE_RR_SSS_GUIDE=0` leaves it out. The log: `knows of skin`.
-  Nobody has yet seen the game run with it.
 * **Raw reflections** (`rr_raw`, "a contributor RR", off by default; from an earlier port and an earlier port). Five programs run in another form while the engine's filters are off
   (`rr::raw`): the three that begin rays take their two random numbers from a hash of the pixel and the frame in place of a table of 128 by 128 that repeats
   (`victoria-native-shader`, `emit/lower/raw_rays.rs`), the one that leaves rays out for the budget keeps all of them, and the one that says which points get a ray takes

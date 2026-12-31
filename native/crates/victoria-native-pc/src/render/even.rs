@@ -8,6 +8,8 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
+use super::queues::Queue;
+
 /// Pictures on their way at the most whose times are asked for; more than the window ever has.
 const PLACES: usize = 32;
 /// How often it is said.
@@ -19,7 +21,7 @@ pub(super) struct Even {
     heap: ID3D12QueryHeap,
     back: ID3D12Resource,
     at: *const u64,
-    queue: ID3D12CommandQueue,
+    queue: Queue,
     /// Ticks a millisecond, the card's and the processor's, and a moment as both of them have it.
     ticks: [f64; 2],
     both: [u64; 2],
@@ -46,7 +48,7 @@ struct Shown {
 unsafe impl Send for Even {}
 
 impl Even {
-    pub(super) fn new(device: &ID3D12Device, queue: &ID3D12CommandQueue) -> windows::core::Result<Even> {
+    pub(super) fn new(device: &ID3D12Device, queue: &Queue) -> windows::core::Result<Even> {
         let bytes = PLACES as u64 * 8;
         let desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
@@ -66,6 +68,7 @@ impl Even {
             device.CreateCommittedResource(&place, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, None, &mut back)?;
             let gone = || windows::core::Error::from(windows::Win32::Foundation::E_FAIL);
             let (heap, back): (ID3D12QueryHeap, ID3D12Resource) = (heap.ok_or_else(gone)?, back.ok_or_else(gone)?);
+            super::ours::buffer(D3D12_HEAP_TYPE_READBACK, &back, bytes);
             back.Map(0, None, Some(&mut at))?;
             // (Neither of these fails on any Windows there is.)
             let mut second = 0;

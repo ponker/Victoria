@@ -242,7 +242,13 @@ impl Menu {
             Some(console) => console == "series-s",
             None => self.engine.small_console(),
         };
-        if small { 0 } else { 1 + usize::from(self.pick_of(IN_CONSOLE_ROW).is_some_and(|text| text != "off")) }
+        if small {
+            return 0;
+        }
+        // (Chosen here: the choice counts. Before that: what this start has, which the launcher's variables say as well as the files.)
+        let kept = self.pick_of(IN_CONSOLE_ROW).is_some_and(|text| text != "off");
+        let pro = if self.console_chosen { kept } else { self.engine.pro_console() || kept };
+        1 + usize::from(pro)
     }
 
     /// What stands in the place of an option's default: the screen's size, or the PS5 Pro's picture.
@@ -518,9 +524,8 @@ impl Menu {
             }
             Item::Own(Own::Console) => {
                 self.remember(item);
-                if (self.console() == 0) != (raw == 0) {
-                    self.set_style("console", Some(if raw == 0 { "series-s" } else { "series-x" }));
-                }
+                // (Every choice is written down, the Series X too: it takes the place of a picture a variable of the launcher's gave this start.)
+                self.set_style("console", Some(if raw == 0 { "series-s" } else { "series-x" }));
                 if let Some(o) = Self::option(IN_CONSOLE_ROW) {
                     let pro = SETTINGS[o].choices.iter().position(|c| c.value != 0.0);
                     self.change(&[(o, pro.filter(|_| raw == PRO))]);
@@ -558,28 +563,41 @@ impl Menu {
             return;
         }
         let these = PERFORMANCE_SETTINGS.iter().filter_map(|&(key, value)| Some((Self::option(key)?, key, value)));
-        let these: Vec<_> = these.filter(|(o, ..)| self.fixed(Item::Opt(*o)).is_none()).collect();
-        if these.is_empty() {
-            self.place.note = Some(t("look.preset.performance.fixed").to_owned());
-            return;
-        }
-        let mut picks = Vec::new();
-        for (o, key, value) in these {
-            let aside = performance_backup_key(key);
-            let to = if on {
+        if on {
+            // Activation: only set options that are not pinned
+            let these: Vec<_> = these.filter(|(o, ..)| self.fixed(Item::Opt(*o)).is_none()).collect();
+            if these.is_empty() {
+                self.place.note = Some(t("look.preset.performance.fixed").to_owned());
+                return;
+            }
+            let mut picks = Vec::new();
+            for (o, key, value) in these {
+                let aside = performance_backup_key(key);
                 let was = self.picks[o].map_or("default", |i| SETTINGS[o].choices[i].text);
                 self.set_style(&aside, Some(was));
-                crate::files::choice(&SETTINGS[o], value)
-            } else {
-                let was = self.style.get(&aside).and_then(|was| crate::files::choice(&SETTINGS[o], was));
+                picks.extend(crate::files::choice(&SETTINGS[o], value).map(|to| (o, to)));
+            }
+            self.set_style(PERFORMANCE_BACKUP_MARKER, Some("1"));
+            self.change(&picks);
+            self.place.note = Some(t("look.preset.performance.applied").to_owned());
+        } else {
+            // Deactivation: restore only options that are not pinned
+            let mut picks = Vec::new();
+            for (o, key, _value) in these {
+                let aside = performance_backup_key(key);
+                // Only restore if the option is not pinned
+                if self.fixed(Item::Opt(o)).is_none() {
+                    if let Some(was) = self.style.get(&aside).and_then(|was| crate::files::choice(&SETTINGS[o], was)) {
+                        picks.push((o, was));
+                    }
+                }
+                // Always clean up the backup
                 self.set_style(&aside, None);
-                was
-            };
-            picks.extend(to.map(|to| (o, to)));
+            }
+            self.set_style(PERFORMANCE_BACKUP_MARKER, None);
+            self.change(&picks);
+            self.place.note = Some(t("look.preset.performance.restored").to_owned());
         }
-        self.set_style(PERFORMANCE_BACKUP_MARKER, on.then_some("1"));
-        self.change(&picks);
-        self.place.note = Some(t(if on { "look.preset.performance.applied" } else { "look.preset.performance.restored" }).to_owned());
     }
 
     /// The row given its value `to`, by its place in the list.
@@ -746,7 +764,7 @@ impl Menu {
             Item::Own(Own::Restart) if enter => {
                 self.place.armed = !armed;
                 if armed {
-                    self.engine.restart(self.console() == 0);
+                    self.engine.restart(self.console() == 0, self.console() == PRO);
                 } else {
                     self.place.note = Some(t("look.restart.again").to_owned());
                 }

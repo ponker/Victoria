@@ -23,6 +23,7 @@ use super::driver_profile::NVIDIA;
 use super::generate::{self, Copies, Inputs, Said, View, single};
 use super::arch::{self, Arch};
 use super::nvidia_files;
+use super::queues::Queue;
 
 #[path = "streamline_abi.rs"]
 mod abi;
@@ -72,6 +73,8 @@ struct Start {
     nvidia: bool,
     card: Arch,
     wine: bool,
+    /// The generator the settings name is DLSS, or left open (DLSS where it can).
+    dlss: bool,
     /// Pictures of DLSS's are asked for, and of an upscaler that says what they are made of.
     generates: bool,
     upscaled: bool,
@@ -80,6 +83,8 @@ struct Start {
     unlocked: bool,
     /// The last starts with it did not come to their first pictures.
     unfinished: bool,
+    /// `VICKI_SL_PRELOAD=1`: loaded at the start even where frame generation is off then.
+    preload: bool,
 }
 
 /// Why ours makes the pictures, before Streamline's files are looked at; none: they decide.
@@ -87,11 +92,15 @@ fn stays_out(s: &Start) -> Option<&'static str> {
     let without = s.card == Arch::AmpereTuring;
     // (With MFG Unlocker, which works through Streamline alone, there is no other way to choose from.)
     let auto = s.wish == Wish::Auto && !(without && s.unlocked);
+    // Loaded even where frame generation is off at the start, so that F1 can turn it on live: chosen by name, with the
+    // MFG Unlocker of an RTX 20 or 30 (DLSS has no path of its own there), or with `VICKI_SL_PRELOAD=1`.
+    let loads_early = s.wish == Wish::Streamline || (without && s.unlocked) || s.preload;
     [
         (s.wish == Wish::Own, "it was chosen"),
         (!s.nvidia, "Streamline's frame generation is for NVIDIA's cards"),
-        (!s.generates, "DLSS frame generation was off at the start, and Streamline has to be there from the start on"),
+        (!s.dlss, "another generator than DLSS is chosen"),
         (!s.upscaled, "the upscaler was off at the start, and Streamline has to be there from the start on"),
+        (!s.generates && !loads_early, "DLSS frame generation was off at the start, and Streamline has to be there from the start on"),
         (auto && s.wine, "Streamline is not tried by itself under Wine"),
         (auto && without, "DLSS frame generation needs an RTX 40 or 50, or MFG Unlocker"),
         (auto && s.card == Arch::Other, "this card is not known to have DLSS frame generation"),
@@ -292,6 +301,14 @@ pub(super) fn retire(why: impl Into<String>) {
 /// MFG Unlocker is loaded: Streamline is the only way to DLSS's pictures here.
 static UNLOCKED: AtomicBool = AtomicBool::new(false);
 
+/// MFG Unlocker is there for an RTX 20 or 30, and Streamline was left out only because frame generation was off at the start: turning frame generation on in the menu waits for DLSS at the next start (there is no own DLSS path on such a card, and FSR must not take its place).
+static NEXT_START: AtomicBool = AtomicBool::new(false);
+
+/// Whether frame generation turned on in this start waits for DLSS at the next start, on a card that has it only through MFG Unlocker and Streamline.
+pub(super) fn unlocker_waits_for_next_start() -> bool {
+    NEXT_START.load(Relaxed)
+}
+
 /// A frame with black beside it (`bars`) goes to our own way with Frame Warp on, which turns it too: Streamline's field is for a picture that fills the window.
 /// Not with MFG Unlocker: ours makes nothing there, so the picture is shown as it is, and others are made of it.
 fn leaves_to_ours(bars: bool, warps: bool, unlocked: bool) -> bool {
@@ -367,7 +384,7 @@ struct Functions {
 /// Its device, and its queue in front of the one the engine's lists run on.
 struct Fronts {
     _device: ID3D12Device,
-    queue: ID3D12CommandQueue,
+    queue: Queue,
 }
 
 // SAFETY: D3D12's objects are free-threaded.
@@ -586,12 +603,19 @@ pub(super) fn before_device(card: &DXGI_ADAPTER_DESC1, name: &str) {
         nvidia: card.VendorId == NVIDIA,
         card: kind,
         wine: crate::panels::on_wine(),
+        dlss: generate::dlss_chosen(),
         generates: generate::asked_of_streamline() > 0,
         upscaled: super::upscaler::may_be_ours() && !crate::settings::upscaler_kept(),
         warp: super::warp::meant(),
         unfinished: held(&TRIES).as_ref().is_some_and(|t| t.1.too_many()),
+        preload: std::env::var("VICKI_SL_PRELOAD").is_ok_and(|v| v.trim() == "1"),
     };
     NAMED.store(start.wish == Wish::Streamline, Relaxed);
+    // (If it was left out only because frame generation was off at the start, the next start would load it.)
+    NEXT_START.store(
+        older && unlocker.is_some() && !start.generates && stays_out(&Start { generates: true, ..start }).is_none(),
+        Relaxed,
+    );
     let folders = folders();
     if unlocker.is_none() {
         super::unlocker::raise(&folders);
@@ -624,7 +648,7 @@ pub(super) fn before_device(card: &DXGI_ADAPTER_DESC1, name: &str) {
 }
 
 /// The device is there: the queue for graphics behind Streamline's own; none: it is made as ever.
-pub(super) fn device_made(device: &ID3D12Device) -> Option<ID3D12CommandQueue> {
+pub(super) fn device_made(device: &ID3D12Device) -> Option<Queue> {
     if phase() != LOADED {
         return None;
     }
@@ -644,7 +668,7 @@ pub(super) fn device_made(device: &ID3D12Device) -> Option<ID3D12CommandQueue> {
     }
 }
 
-fn hands_over(sl: &Sl, device: &ID3D12Device) -> Result<ID3D12CommandQueue, String> {
+fn hands_over(sl: &Sl, device: &ID3D12Device) -> Result<Queue, String> {
     // SAFETY: a plain question.
     if CHECKED.get() != Some(&unsafe { device.GetAdapterLuid() }) {
         return Err("the game runs on another card than the one it was asked about".into());
@@ -674,14 +698,13 @@ fn hands_over(sl: &Sl, device: &ID3D12Device) -> Result<ID3D12CommandQueue, Stri
     let front: ID3D12Device = in_front(sl, device)?;
     // SAFETY: a plain creation; then the queue behind that one, which comes with a reference of its own.
     let (queue, native) = unsafe {
-        let desc = D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() };
-        let queue: ID3D12CommandQueue = front.CreateCommandQueue(&desc).map_err(|e| format!("its queue: {e}"))?;
+        let queue = Queue::of_kind(&front, D3D12_COMMAND_LIST_TYPE_DIRECT).map_err(|e| format!("its queue: {e}"))?;
         let mut native = std::ptr::null_mut();
         well((sl.get_native_interface)(queue.as_raw(), &mut native), "slGetNativeInterface")?;
         if native.is_null() {
             return Err("there is no queue behind its own".into());
         }
-        (queue, ID3D12CommandQueue::from_raw(native))
+        (queue, Queue::from_raw(native))
     };
     let mut version = abi::FeatureVersion { base: abi::BaseStructure::new(abi::FEATURE_VERSION, 1), version_sl: Default::default(), version_ngx: Default::default() };
     // SAFETY: a structure to fill.
@@ -706,7 +729,7 @@ fn in_front<T: Interface, F: Interface>(sl: &Sl, of: &T) -> Result<F, String> {
 }
 
 /// The factory and the queue for a window's buffers that are Streamline's. `rests`: as buffers only, after it was left alone; else for its pictures.
-pub(super) fn makes_buffers(factory: &IDXGIFactory5, rests: bool) -> Option<Result<(IDXGIFactory2, ID3D12CommandQueue), String>> {
+pub(super) fn makes_buffers(factory: &IDXGIFactory5, rests: bool) -> Option<Result<(IDXGIFactory2, Queue), String>> {
     let its = if rests { phase() == RETIRED } else { has_reflex() };
     let (sl, fronts) = (SL.get()?, FRONTS.get().filter(|_| its)?);
     Some(in_front(sl, factory).map(|front| (front, fronts.queue.clone())))

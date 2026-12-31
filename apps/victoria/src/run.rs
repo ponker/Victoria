@@ -35,7 +35,9 @@ pub fn run(
     let title = victoria_hle::runtime::Title::beside(title_dir);
     let settings = settings_path(&cfg, title_dir);
     // The trainer menu's favourites and positions, beside the settings.
-    victoria_menu::shelf::open(&settings.with_file_name("trainer.txt"));
+    if let Err(e) = victoria_menu::shelf::open(&settings.with_file_name("trainer.txt")) {
+        tracing::warn!("the trainer's file is left as it is: {e}");
+    }
     use_caches(&cfg, &settings)?;
     let images = cfg.cache_subdir("images")?;
     // DirectStorage's decoded results, beside the translations.
@@ -235,12 +237,21 @@ pub fn run(
     crate::spare_jobs::install(&hash, image.base());
     crate::photo_flash::install(&hash, image.base());
     crate::late_mark::install(&hash, image.base());
+    crate::world_clear::install(&hash, image.base());
     crate::texture_room::install(&hash, image.base());
     crate::reset_pass::install(&hash, image.base());
     crate::first_move::install(&hash, image.base());
     crate::broken_halves::install(&hash, image.base());
     crate::missing_part::install(&hash, image.base());
     crate::script_end::install(&hash, image.base());
+    crate::cutscene_question::install(&hash, image.base());
+    crate::many_doors::install(&hash, image.base());
+    crate::no_model::install(&hash, image.base());
+    crate::named_room::install(&hash, image.base());
+    crate::tree_reflections::install(&hash, image.base());
+    crate::sound_effects::install(&hash, image.base());
+    crate::lists_of_returns::install(&hash, image.base());
+    crate::vehicle_search::install(&hash, image.base());
     crate::script_rate::install(&hash, image.base());
     crate::record_sets::install(&hash, image.base());
     crate::water_order::install(&hash, image.base());
@@ -305,7 +316,14 @@ pub fn run(
     crate::raw_reflections::install(&hash, image.base());
     crate::world_light::install(&hash, image.base());
     crate::no_rays::install(&hash, image.base());
+    // Where the title keeps its clock, for the estimate that stands in for its rays (`victoria_gpu`'s `ambient`).
+    if let Some(weather) = victoria_game::hooks::hooks(&hash).and_then(|h| h.weather) {
+        // SAFETY: the clock of this exact image (its hash), mapped at that base for the run.
+        unsafe { victoria_gpu::title_clock_at(image.base() + weather.schedule.clock) };
+    }
     crate::glass_under_water::install(&hash, image.base());
+    crate::light_cache::install(&hash, image.base());
+    crate::trees::install(&hash, image.base());
     crate::phone_exposure::install(&hash, image.base());
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { crate::title_fixes::install(&hash, image.base()) }.map_err(anyhow::Error::msg)?;
@@ -349,6 +367,8 @@ pub fn run(
     }));
     #[cfg(windows)]
     crate::virage::title_mapped(exe, &image)?;
+    // Everything of victoria's own is written into the title: the mods' turn.
+    crate::mods::load_after_the_title(image.base(), image.info().size_of_image as usize);
     // Start only after setup succeeds, immediately before title code can run.
     // The guard joins its worker before the mapped image is released.
     let _title_watchdog = quiet_title_watchdog(image.base(), &original_hash);
@@ -437,6 +457,8 @@ pub(crate) fn use_caches(cfg: &victoria_core::Config, settings: &Path) -> Result
     // Our replacement shaders (shader-replace beside the exe, or the folder VICKI_SHADER_REPLACE names; none with
     // VICKI_SHADER_REPLACE=0), before the title starts.
     victoria_hle::modules::d3d12x::shader_replace::open().map_err(anyhow::Error::msg)?;
+    // The samplers in the shaders are part of the blobs' names too.
+    victoria_hle::settings::ask_aniso_16(settings);
     Ok(())
 }
 
@@ -491,11 +513,16 @@ pub(crate) fn precompile_for(title: &Path) {
 /// ([`precompile_title`]), as `run` takes it for that title's executable.
 pub(crate) fn pipelines_folder() -> Result<std::path::PathBuf> {
     let cfg = victoria_core::Config::load()?;
+    pipelines_dir(&cfg, &precompile_settings(&cfg))
+}
+
+/// The settings file of the precompile's title ([`precompile_title`]).
+pub(crate) fn precompile_settings(cfg: &victoria_core::Config) -> std::path::PathBuf {
     let title = precompile_title(
         std::env::var_os(PRECOMPILE_TITLE).as_deref(),
         cfg.game_dir.as_deref(),
     );
-    pipelines_folder_for(&cfg, &title)
+    settings_path(cfg, &title)
 }
 
 /// The folder compiled pipelines are kept in for the title in `title` (its

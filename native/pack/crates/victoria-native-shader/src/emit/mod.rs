@@ -105,7 +105,7 @@ mod buffer_tests;
 #[cfg(test)]
 mod cards_tests;
 pub(crate) mod by_hash;
-pub use by_hash::{code_key, rules_for};
+pub use by_hash::{code_key, draws_cables, fences_its_group, halves_meet, rules_for};
 pub mod sites;
 mod container;
 mod counted;
@@ -121,6 +121,7 @@ mod postfx;
 mod rect;
 mod sampler;
 mod shader;
+mod thirds;
 mod threading;
 pub mod validator;
 mod wave;
@@ -131,6 +132,7 @@ use crate::{ShaderError, io, ir, resource, structure};
 
 pub use postfx::{Strips, postfx_asked, postfx_key, postfx_strip_flags, postfx_strips_for, with_postfx_strips};
 pub use sampler::StaticSampler;
+pub use thirds::has_thirds;
 pub use lower::{with_agreed_branches, with_first_bits_of_nothing, with_idle_lds_reads, with_own_turns, with_rooted, with_tables, with_typed_counts, with_unknown_rows,
     host_amd, host_float_bits, host_nvidia, host_ray_queries, host_uses_wave32, set_host_amd, set_host_max_wave,
     host_sparing_barycentrics, set_host_nvidia, set_host_ray_queries, set_host_sparing_barycentrics,
@@ -306,13 +308,36 @@ thread_local! {
 /// program tests no float class and no factor may be infinite (`lower.rs`). With `0`,
 /// every translation is as it was before the switch. Part of the translation: the shader
 /// cache keys on it ([`crate::SWITCHES`]).
-pub(crate) fn fast_fp() -> bool {
+pub fn fast_fp() -> bool {
+    if EXACT_FLOATS.get() {
+        return false;
+    }
     #[cfg(test)]
     if let Some(on) = TEST_FAST_FP.get() {
         return on;
     }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| on_by_default(std::env::var("VICKI_NATIVE_FAST_FP").ok().as_deref()))
+}
+
+thread_local! {
+    /// See [`with_exact_floats`].
+    static EXACT_FLOATS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with (`on`) [`fast_fp`] off on this thread, whatever its switch says: a program translated in it is the one `VICKI_NATIVE_FAST_FP=0` gives.
+/// For the programs the caller names (the maker of the pack), so that every other is translated as before, also behind one that gives up.
+pub fn with_exact_floats<R>(on: bool, f: impl FnOnce() -> R) -> R {
+    struct Before(bool);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            EXACT_FLOATS.set(self.0);
+        }
+    }
+    let was = EXACT_FLOATS.get();
+    let _before = Before(was);
+    EXACT_FLOATS.set(on || was);
+    f()
 }
 
 /// `VICKI_NATIVE_CLASS_CONE=1` (off), with [`fast_fp`]: in a program that
@@ -429,6 +454,29 @@ fn no_live_quads() -> bool {
     intel() && *ON.get_or_init(|| on_by_default(std::env::var("VICKI_NATIVE_SHADER_NO_LIVE_QUADS").ok().as_deref()))
 }
 
+/// `VICKI_NATIVE_SHADER_RAY_SOUND` (on; `0` off, [`on_by_default`]): on an AMD card the programs that trace are the form that keeps a ray which comes
+/// from or goes to infinity, or goes nowhere, from the card (`shaders/replace/sound_rays.hlsli`; every program that traces is one of ours there). The
+/// title traces some where it sorts its reflections' rays, and Radeon cards were lost there at times. In [`crate::SWITCHES`]. (Origin: NOTICE.md.)
+pub fn ray_sound() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    lower::host_amd() && *ON.get_or_init(|| on_by_default(std::env::var("VICKI_NATIVE_SHADER_RAY_SOUND").ok().as_deref()))
+}
+
+/// `VICKI_NATIVE_SHADER_EXACT_REPLACEMENTS` (on; `0` off, [`on_by_default`]): on an AMD card our own programs are the builds without the `fast` flag
+/// (dxc's `-Gis`), as in the usual engine. The flag lets AMD's compiler suppose that no number is infinite or none, and take out the guards against
+/// them. In [`crate::SWITCHES`].
+pub fn exact_replacements() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    lower::host_amd() && *ON.get_or_init(|| on_by_default(std::env::var("VICKI_NATIVE_SHADER_EXACT_REPLACEMENTS").ok().as_deref()))
+}
+
+/// `VICKI_NATIVE_SHADER_CABLES` (on; `0` off, [`on_by_default`]): a power cable keeps all of its pixels (`by_hash::CABLES`).
+/// In [`crate::SWITCHES`].
+fn cables() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| on_by_default(std::env::var("VICKI_NATIVE_SHADER_CABLES").ok().as_deref()))
+}
+
 /// `VICKI_NATIVE_SHADER_BYTES_APART` (on; `0` off, [`on_by_default`]): on an Intel card a `v_perm_b32` that puts bytes together from more than one
 /// distance, a swap of a word's bytes among them, takes each by itself (`lower/perm.rs`, `bytes_apart`). Intel's compiler knows a byte swap in the
 /// shifts and masks of the whole word, and made a wrong one of it on the B series, the low byte twice. In [`crate::SWITCHES`]. (Origin: NOTICE.md.)
@@ -455,6 +503,39 @@ fn dword_compares() -> bool {
     radeon().is_some() && *ON.get_or_init(|| on_by_default(std::env::var("VICKI_NATIVE_SHADER_DWORD_COMPARES").ok().as_deref()))
 }
 
+/// `VICKI_NATIVE_SHADER_SPLIT_JOINS` (on; `0` off, [`on_by_default`]): on an AMD card a descriptor joined where lanes that took a branch of their own
+/// meet again is each lane's own from the start (`lower.rs`, `Lower::split_join`), as the classic renderer has it. The whole wave does not take the
+/// branch instead: AMD's compiler crashed on that wider form, and RX 7000 and RX 9000 cards were lost on the way into the world. In
+/// [`crate::SWITCHES`]. (Origin: NOTICE.md.)
+fn joins_apart() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    radeon().is_some() && *ON.get_or_init(|| on_by_default(std::env::var("VICKI_NATIVE_SHADER_SPLIT_JOINS").ok().as_deref()))
+}
+
+/// `VICKI_NATIVE_SHADER_HEAP_INDICES_APART` (on; `0` off, [`on_by_default`]): on an AMD card the clean-up does not make one value of two equal places in
+/// the heap where a view opened at one differs between the lanes and one at the other does not (`bitcode/opt.rs`, `heap_places`). The lowering keeps
+/// them apart for a buffer's size and its bytes (`Lower::size_view_handle`), and AMD's compiler crashed over the two made one again. In
+/// [`crate::SWITCHES`]. (Origin: NOTICE.md.)
+fn heap_indices_apart() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    radeon().is_some() && *ON.get_or_init(|| on_by_default(std::env::var("VICKI_NATIVE_SHADER_HEAP_INDICES_APART").ok().as_deref()))
+}
+
+/// `VICKI_NATIVE_SHADER_FOG_TRANSLATED` (on; `0` off, [`on_by_default`]): in the pack `amd-64-later` (the RX 9000 cards, Radeons nobody knows here, and
+/// under Wine the RX 7000 ones) one program of the fog is the translation in place of ours (`TRANSLATED_LATER` in the pack's `ours.rs`). In [`crate::SWITCHES`].
+pub fn fog_translated() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    radeon() == Some(Radeon::Later) && *ON.get_or_init(|| on_by_default(std::env::var("VICKI_NATIVE_SHADER_FOG_TRANSLATED").ok().as_deref()))
+}
+
+/// `VICKI_NATIVE_SHADER_FOG_EXACT` (on; `0` off, [`on_by_default`]): in the pack `amd-64-later` (the RX 9000 cards, Radeons nobody knows here, and
+/// under Wine the RX 7000 ones) one program of the lit fog is translated without the fast floats ([`with_exact_floats`]; `FOG` in the pack's
+/// `lib.rs`). The usual engine has the `fast` flag on NVIDIA's cards alone. In [`crate::SWITCHES`].
+pub fn fog_exact() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    radeon() == Some(Radeon::Later) && *ON.get_or_init(|| on_by_default(std::env::var("VICKI_NATIVE_SHADER_FOG_EXACT").ok().as_deref()))
+}
+
 /// `VICKI_NATIVE_SHADER_LIGHT_APART` (on; `0` off, [`on_by_default`]): on an RX 6000 card the light around, too, says of its places in the heap that
 /// they differ between the lanes (`shader.rs`, `LIGHT_AROUND`). In [`crate::SWITCHES`].
 fn light_apart() -> bool {
@@ -464,7 +545,7 @@ fn light_apart() -> bool {
 
 /// `VICKI_NATIVE_SHADER_HELPER_AT_ENTRY` (on; `0` off, [`on_by_default`]): on an RX 7000 card the programs of [`HELPERS`] ask once, as they begin,
 /// whether a lane is a helper. In [`crate::SWITCHES`].
-fn helper_at_entry() -> bool {
+pub fn helper_at_entry() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     radeon() == Some(Radeon::Rdna3) && *ON.get_or_init(|| on_by_default(std::env::var("VICKI_NATIVE_SHADER_HELPER_AT_ENTRY").ok().as_deref()))
 }
@@ -474,6 +555,43 @@ fn helper_at_entry() -> bool {
 /// a helper behind the entry there, for all are killed at the export, so one answer stands. (As the classic renderer does; origin: NOTICE.md.)
 const HELPERS: [u64; 6] =
     [0x1af4_a50c_7fb4_0c97, 0x35df_f737_5942_8365, 0x43fc_2af1_f709_20f1, 0x59b1_ba49_4f18_c894, 0xb375_6505_5f2f_7d3b, 0xc10e_7d95_d826_6d2a];
+
+/// Whether `p` asks in a loop whether a lane is a helper, and nowhere behind an export, where a lane may have become one: then the answer at the entry
+/// stands for it too. All 3162 of the game's programs that ask in rounds are so. The driver was seen to hang in two more of them than [`HELPERS`] has.
+fn asks_in_rounds(p: &ir::Program) -> bool {
+    let reach = |from: usize| {
+        let (mut seen, mut todo) = (vec![false; p.blocks.len()], p.blocks[from].exit.successors().to_vec());
+        while let Some(b) = todo.pop() {
+            if !std::mem::replace(&mut seen[b], true) {
+                todo.extend(p.blocks[b].exit.successors().iter());
+            }
+        }
+        seen
+    };
+    let asks = |i: &crate::ir::Inst| i.name() == "v_readfirstlane_b32";
+    let within = |insts: &[crate::ir::Inst]| insts.iter().any(asks);
+    let mut round = false;
+    for (b, block) in p.blocks.iter().enumerate() {
+        round |= within(&block.insts) && reach(b)[b];
+        if let Some(at) = block.insts.iter().position(|i| i.name().starts_with("exp")) {
+            let after = reach(b);
+            if within(&block.insts[at..]) || (0..after.len()).any(|o| after[o] && within(&p.blocks[o].insts)) {
+                return false;
+            }
+        }
+    }
+    round
+}
+
+/// Whether the program of `container` is made otherwise on this card since the packs of number 4 ([`asks_in_rounds`]).
+pub fn asks_once_now(container: &[u8]) -> bool {
+    let built = || {
+        let c = Container::parse(container).ok()?;
+        let native = translated_program(&c).ok().filter(|n| n.stage == HwStage::Ps)?;
+        crate::spill::build(&native).ok()
+    };
+    helper_at_entry() && built().is_some_and(|p| asks_in_rounds(&p))
+}
 
 thread_local! {
     /// See [`without_lean`].
@@ -972,15 +1090,20 @@ pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
     // The PostFX effects F1 leaves out, as this thread is asked ([`with_postfx_strips`]).
     postfx::apply(&mut native);
     let p = crate::spill::build(&native)?;
+    lower::with_exact_thirds(thirds::place(&c), || translated(&c, &native, &p))
+}
+
+/// The program of `c`, built as `p`.
+fn translated(c: &Container, native: &NativeProgram, p: &ir::Program) -> Result<HostShader, ShaderError> {
     // Host ray queries in place of listed structure walks ([`sites`]); as before if that
     // form does not translate.
-    if let Some(q) = sites::substituted(&c, &native, &p) {
-        match translate_built(&c, &native, &q) {
+    if let Some(q) = sites::substituted(c, native, p) {
+        match translate_built(c, native, &q) {
             Ok(shader) => return Ok(shader),
-            Err(e) => sites::note(by_hash::hash(&c), &format!("translated with its walks: {e}")),
+            Err(e) => sites::note(by_hash::hash(c), &format!("translated with its walks: {e}")),
         }
     }
-    translate_built(&c, &native, &p)
+    translate_built(c, native, p)
 }
 
 /// [`translate`] of a pixel program's container, as the variant that takes the
@@ -1119,7 +1242,7 @@ fn kills(hash: u64, p: &ir::Program) -> Kills {
         Some(Radeon::Rdna2) => Kills::Leave,
         Some(_) if hash == TEXTURED_EIGHT => Kills::Leave,
         // (One that kills in another way may make helpers on its way.)
-        Some(_) if helper_at_entry() && HELPERS.contains(&hash) && !structure::live_quad_sources(p).is_empty() => Kills::GoOnAskedOnce,
+        Some(_) if helper_at_entry() && (HELPERS.contains(&hash) || asks_in_rounds(p)) && !structure::live_quad_sources(p).is_empty() => Kills::GoOnAskedOnce,
         Some(_) => Kills::GoOn,
         None if !no_live_quads() => Kills::AskTheirQuad,
         None if lower::reads_quad_behind_a_kill(p) => Kills::GoOn,
@@ -1313,6 +1436,15 @@ fn emit_forms(
         if matches!(&local, Ok((_, wave)) if *wave != Some(64)) {
             return local.map(|(shader, _)| shader);
         }
+    }
+    // A program named in [`by_hash`]: as the console runs it, two console lanes to a host thread ([`lane_pairs`]), though its first form may be a
+    // 32-lane program.
+    if by_hash::rule(c) == Some(by_hash::Rule::LanePairsFirst) && native.stage == HwStage::Cs && native.wave64 && host_uses_wave32() {
+        let paired = lane_pairs(c, native, p);
+        if matches!(&paired, Ok((_, wave)) if *wave != Some(64)) {
+            return paired.map(|(shader, _)| shader);
+        }
+        lower::take_live_quads();
     }
     let original = emit_program(c, native, p, st, io, res);
     // A console wave64 compute program on a host of 32-lane waves that

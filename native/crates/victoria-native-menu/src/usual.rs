@@ -38,14 +38,12 @@ pub(crate) struct ControlMeta {
 pub(crate) struct Free {
     pub(crate) local: bool,
     pub(crate) gi_ultra: bool,
-    pub(crate) trees: bool,
 }
 
 include!(concat!(env!("OUT_DIR"), "/usual.rs"));
 
 /// The start options only this engine has: rows of its `rows.rs` by their keys, with the same words. The usual engine's menu has none of them.
 const NATIVE_STARTS: &[Start] = &[
-    Start { key: "fps_line", store: Store::Menu, values: &[("1", "menu.choice.on"), ("0", "menu.choice.off")], first: None },
     Start { key: "cores", store: Store::Menu, values: &[("free", "look.start.cores.free"), ("ccd", "look.start.cores.ccd")], first: None },
     Start { key: "fog_filter", store: Store::Menu, values: &[("0", "menu.choice.off"), ("1", "menu.choice.on")], first: None },
     Start { key: "water_filter", store: Store::Menu, values: &[("0", "menu.choice.off"), ("1", "menu.choice.on")], first: None },
@@ -64,7 +62,6 @@ const NATIVE_STARTS: &[Start] = &[
 pub(crate) const ADDED: &[(&str, &str, &str)] = &[
     ("look.tab.quality", "look.section.water", "+fog_filter"),
     ("look.tab.quality", "look.section.water", "+water_filter"),
-    ("look.tab.display", "look.section.menu", "+fps_line"),
     ("look.tab.controls", "look.section.ds_triggers", "+ds_speed_limiter"),
     ("look.tab.controls", "look.section.pad", "+sc_haptics"),
     ("look.tab.controls", "look.section.pad", "+sc_gyro"),

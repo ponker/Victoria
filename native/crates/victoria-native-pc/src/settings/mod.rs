@@ -161,6 +161,13 @@ fn meant(of: &Setting, text: &str) -> Option<f64> {
             n @ 1..=6 => Some(f64::from(n.max(2) - 1)),
             _ => None,
         },
+        // (Any rate, as the usual engine's `VICKI_FG_FRAME_CAP`, but whole.)
+        Target::TotalFrames => match (word.as_str(), text.parse::<f64>()) {
+            ("off" | "0" | "unlimited", _) => Some(0.0),
+            ("auto" | "1", _) => Some(1.0),
+            (_, Ok(n)) if (10.0..=1000.0).contains(&n) => Some(n.floor()),
+            _ => None,
+        },
         // (A letter or its number, also of models the menu does not have; 0: the library's own choice.)
         Target::DlssPreset | Target::RrPreset => match (text.parse::<u32>(), word.as_bytes()) {
             (Ok(n @ 0..=15), _) => Some(f64::from(n)),
@@ -323,12 +330,12 @@ pub fn load(path: PathBuf, mandys: &[(&'static str, &'static str)], turns_off: i
 }
 
 /// For the process that only compiles, before it opens the card: tells of the one option without which the card may not do there though it does in the
-/// game. Writes nothing.
+/// game, and of the one that the samplers in programs go by, which the pipelines' names have in them. Writes nothing.
 pub fn of_the_card(path: &Path, mandys: &[(&'static str, &'static str)]) {
     let text = read(path).ok().flatten().unwrap_or_default();
     let mut opts = options(path, &file::File::parse(&text));
     follow(&mut opts, mandys);
-    opts.iter().filter(|o| matches!(o.def.target, Target::NvapiCvv)).for_each(tell);
+    opts.iter().filter(|o| matches!(o.def.target, Target::NvapiCvv | Target::Anisotropic16)).for_each(tell);
 }
 
 /// What the player should know of the file.
@@ -434,9 +441,11 @@ fn tell(o: &Opt) {
         Target::NeuralLocalTone => crate::render::neural::ask_local_tone(value.map(|v| v as f32)),
         Target::NeuralAutoMask => crate::render::neural::ask_auto_mask(value == Some(1.0)),
         Target::NeuralKeepLights => crate::render::neural::ask_keep_lights(value == Some(1.0)),
+        Target::NeuralForce => crate::render::neural::ask_force(value == Some(1.0)),
         Target::FrameGeneration => crate::render::generate::ask(value.unwrap_or(0.0) as u32),
         Target::FrameGenerator => crate::render::generate::ask_generator(value.map(|v| v as u32)),
         Target::UnderScreen => crate::render::frames::keep_under_screen(value == Some(1.0)),
+        Target::TotalFrames => crate::render::frames::limit_all(value.unwrap_or(0.0) as u32),
         Target::SharperTextures => engine::finer::want(engine::finer::Want::of(value)),
         Target::TextureDetail => engine::leave_out_levels(value.unwrap_or(0.0) as u32),
         Target::FirstPerson => engine::first_person::set(value == Some(1.0)),
@@ -470,6 +479,7 @@ fn tell(o: &Opt) {
         Target::RrRaw => crate::render::rr::ask_raw(value == Some(1.0)),
         Target::Fsr4Int8 => crate::render::fsr::ask_own(value == Some(1.0)),
         Target::RayReconstruction => crate::render::rr::ask(value == Some(1.0)),
+        Target::RayRegeneration => crate::render::fsr::regeneration::ask(value == Some(1.0)),
         Target::Sharpening => crate::render::sharpen::ask(value),
         Target::Sharpener => crate::render::sharpen::ask_kind(value.map_or(0, |v| v as u32)),
         Target::Field { .. } if o.def.key == "sync_interval" => crate::render::refresh::set_interval(value.map(|v| v as u32)),
@@ -486,6 +496,7 @@ fn tell_ours(what: Ours, value: Option<f64>) {
         Ours::Pace => crate::render::refresh::set_pace(value.unwrap_or(0.0) as i32),
         Ours::DarkTitle => crate::system::comfort::dark_title(value.filter(|&v| v < 2.0).map(|v| v != 0.0)),
         Ours::KeepAwake => crate::system::comfort::keep_awake(value != Some(0.0)),
+        Ours::QuietBehind => crate::system::comfort::quiet_behind(value == Some(1.0)),
         Ours::PauseIdle => crate::render::idle::set(Duration::from_secs(value.unwrap_or(0.0) as u64)),
         Ours::RecordSide => crate::system::hold_render_threads(value == Some(1.0)),
         Ours::SkipIntro => crate::system::skip_films(value.unwrap_or(0.0) as u8),
@@ -690,8 +701,8 @@ fn take(key: &str, pick: Option<usize>) -> Result<(PathBuf, &'static Setting), S
         CHANGED.store(true, Release);
     }
     if def.target == Target::Upscaler {
-        // (It goes by who upscales: [`level_bias`].)
-        s.changed.push(LEVEL_BIAS);
+        // (They go by who upscales: [`by_upscaler`].)
+        s.changed.extend([LEVEL_BIAS, FLARES]);
         CHANGED.store(true, Release);
     }
     // (What the engine gets of its own anti-aliasing depends on who upscales, too.)
@@ -848,6 +859,21 @@ fn level_bias(key: &str, own: f64, ours_upscales: bool) -> Option<f64> {
     (key == LEVEL_BIAS && own < 0.0).then_some(if ours_upscales { 0.0 } else { own })
 }
 
+const FLARES: &str = "lens_flares_screen_res_div_exponent";
+
+/// The engine takes what shines out of a picture made smaller by this power of two, and lays its stars and halos over the frame by the pixel. With an
+/// upscaler of ours that picture is as large as the screen and not as what the engine drew, so from 1440 lines on lamps at night had stars twice as
+/// large. So it is made smaller once more where it has more than 270 lines, as many as on the console. (Origin: NOTICE.md.)
+fn flares(key: &str, own: f64, ours_upscales: bool, lines: Option<u32>) -> Option<f64> {
+    let large = ours_upscales && lines.is_some_and(|lines| lines >> 2 > 270);
+    (key == FLARES).then(|| if large { own.max(3.0) } else { own })
+}
+
+/// What goes by who upscales, where the player chose nothing.
+fn by_upscaler(key: &str, own: f64, ours_upscales: bool, output: Option<(u32, u32)>) -> Option<f64> {
+    level_bias(key, own, ours_upscales).or_else(|| flares(key, own, ours_upscales, output.map(|(_, lines)| lines)))
+}
+
 /// The engine is about to make these settings current: the player's go in. What there is to say, the first time.
 ///
 /// # Safety
@@ -860,10 +886,14 @@ unsafe fn applying(s: &mut State, block: Block) -> Option<String> {
     let mut ours = Vec::new();
     // SAFETY: by contract; the places of the fields are the table's.
     unsafe {
+        let output = s.output.or_else(|| chosen(&s.opts).map(|(shape, _)| shape.output)).or_else(|| {
+            let o = s.opts.iter().find(|o| o.def.at_launch())?;
+            Some(shape::listed(size_of(block.has(o.def.target)?)))
+        });
         for o in &mut s.opts {
             let Some(was) = block.has(o.def.target) else { continue };
             let own = *o.own.get_or_insert(was);
-            let now = o.for_engine(upscaled).or_else(|| at_distance(o.def.key, own, scale?)).or_else(|| level_bias(o.def.key, own, ours_upscales));
+            let now = o.for_engine(upscaled).or_else(|| at_distance(o.def.key, own, scale?)).or_else(|| by_upscaler(o.def.key, own, ours_upscales, output));
             if now.is_none() && o.value().is_some() {
                 ours.push(format!("{} stays {} ({} is only for the engine's own upscaler)", o.def.key, o.text(was), o.text(o.value().unwrap_or_default())));
             }
@@ -894,6 +924,7 @@ unsafe fn applying(s: &mut State, block: Block) -> Option<String> {
 /// # Safety
 /// As for [`applying`]; it is only read.
 unsafe fn otherwise(s: &State, block: Block) -> String {
+    let ours_upscales = crate::render::upscaler::to_be_ours();
     let upscaled = upscaled(&s.opts);
     let scale = s.opts.iter().find(|o| o.def.target == Target::DrawScale).and_then(Opt::value);
     let mut found = Vec::new();
@@ -901,7 +932,8 @@ unsafe fn otherwise(s: &State, block: Block) -> String {
     for o in s.opts.iter().filter(|o| !o.def.at_launch() && !s.changed.contains(&o.def.key)) {
         // SAFETY: by contract; the places of the fields are the table's.
         let (Some(own), Some(is)) = (o.own, unsafe { block.has(o.def.target) }) else { continue };
-        let meant = o.for_engine(upscaled).or_else(|| at_distance(o.def.key, own, scale?)).unwrap_or(own);
+        let of_upscaler = || by_upscaler(o.def.key, own, ours_upscales, s.output);
+        let meant = o.for_engine(upscaled).or_else(|| at_distance(o.def.key, own, scale?)).or_else(of_upscaler).unwrap_or(own);
         if (is - meant).abs() > 1e-3 {
             found.push(format!("{} = {} (F1 has {})", o.def.key, o.text(is), o.text(meant)));
         }
@@ -1078,7 +1110,7 @@ unsafe fn changing(s: &mut State, block: Block) -> String {
     for o in &s.opts {
         let key = o.def.key;
         let Some(own) = o.own.filter(|_| changed.contains(&key) || (farther && BY_DISTANCE.contains(&key))) else { continue };
-        let v = o.for_engine(upscaled).or_else(|| at_distance(key, own, scale?)).or_else(|| level_bias(key, own, ours_upscales)).unwrap_or(own);
+        let v = o.for_engine(upscaled).or_else(|| at_distance(key, own, scale?)).or_else(|| by_upscaler(key, own, ours_upscales, s.output)).unwrap_or(own);
         // SAFETY: by contract.
         unsafe { block.takes(o.def.target, v) };
         if key == "object_detail_distance" {
@@ -1187,11 +1219,16 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
             engine::budget::fit(base, w, h)?;
             engine::shapes::fit(base, w, h)?;
             if engine::budget::wide() {
+                let interface = engine::budget::interface_size(w, h);
                 engine::wide_interface::install(base)?;
-                // (What F3 shows stands at the left end of the game's interface, which is the screen's now.)
-                victoria_native_menu::hud::interface_to_the_edges();
+                let edges = wanted(Target::HudPlacement) == Some(1.0);
+                engine::wide_interface::keep_shapes(base, (w, h), interface, edges);
+                if edges {
+                    // (What F3 shows stands at the left end of the game's HUD, which is the screen's then.)
+                    victoria_native_menu::hud::interface_to_the_edges();
+                }
                 // (A mod may have its own there. The map works without it.)
-                if let Err(why) = engine::map_cursor::install(base, engine::budget::interface_size(w, h)) {
+                if let Err(why) = engine::map_cursor::install(base, interface) {
                     tracing::warn!("{why}");
                 }
             }
@@ -1395,9 +1432,13 @@ mod tests {
             assert_eq!(crate::render::cvv::asked(), on, "{text}");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         }
+        // (Nor would the game find what was compiled with other samplers in programs than its own.)
+        std::fs::write(&path, "anisotropic_16 = off\n").unwrap();
+        of_the_card(&path, &[]);
+        assert!(!crate::render::samplers::finer_asked());
         std::fs::remove_file(&path).unwrap();
         of_the_card(&path, &[]);
-        assert!(!path.exists() && !crate::render::cvv::asked());
+        assert!(!path.exists() && !crate::render::cvv::asked() && crate::render::samplers::finer_asked());
         std::fs::remove_dir(&folder).unwrap();
     }
 
@@ -1620,6 +1661,15 @@ mod tests {
         assert_eq!([true, false].map(|ours| level_bias(LEVEL_BIAS, 0.0, ours)), [None; 2]);
         assert_eq!(level_bias("grass_lod", -1.5, true), None);
         assert!(SETTINGS.iter().any(|def| def.key == LEVEL_BIAS));
+    }
+
+    #[test]
+    fn stars_around_lamps_are_no_larger_with_an_upscaler_of_ours() {
+        let at = |own, ours, lines| by_upscaler(FLARES, own, ours, Some((0, lines)));
+        assert_eq!([720, 1080, 1440, 2160].map(|lines| at(2.0, true, lines)), [Some(2.0), Some(2.0), Some(3.0), Some(3.0)]);
+        assert_eq!((at(2.0, false, 2160), at(4.0, true, 2160)), (Some(2.0), Some(4.0)));
+        assert_eq!((by_upscaler(FLARES, 2.0, true, None), by_upscaler("grass_lod", 2.0, true, Some((0, 2160)))), (Some(2.0), None));
+        assert!(SETTINGS.iter().any(|def| def.key == FLARES));
     }
 
     #[test]

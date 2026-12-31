@@ -33,7 +33,7 @@ Console titles expect a 16 GB **Unified Memory Architecture (UMA)** where CPU an
 
 ### 4. I don't see `series-s.cmd`, `series-x.cmd`, or `configure.cmd`!
 Those were the old launcher scripts and are not part of Victoria any more. Start **`Victoria Launcher.exe`** and pick the console profile (`series-x` or `series-s`) on its Play page, or pass `--console series-x` / `--console series-s` to `victoria.exe run`. The game folder is chosen in the launcher (or with the `VICKI_GAME_DIR` environment variable).
-If `Victoria Launcher.exe` or `victoria.exe` is missing, you downloaded the GitHub *Source code* ZIP instead of the release package: download the **`Victoria-v2.2.4-win64.zip`** asset from the releases page (not "Source code (zip)"). It holds the complete package folder (`Victoria Launcher.exe`, `victoria.exe`, `mods\`, `shader-replace\`, `pipeline-recipes.bin`, `dlss\`, `fsr\`, `d3d12\`, ...). A newer package is extracted over the same folder; saves and caches in `%LOCALAPPDATA%\Victoria` are kept.
+If `Victoria Launcher.exe` or `victoria.exe` is missing, you downloaded the GitHub *Source code* ZIP instead of the release package: download the **`Victoria-v2.2.5-win64.zip`** asset from the releases page (not "Source code (zip)"). It holds the complete package folder (`Victoria Launcher.exe`, `victoria.exe`, `mods\`, `shader-replace\`, `pipeline-recipes.bin`, `dlss\`, `fsr\`, `d3d12\`, ...). A newer package is extracted over the same folder; saves and caches in `%LOCALAPPDATA%\Victoria` are kept.
 
 ---
 

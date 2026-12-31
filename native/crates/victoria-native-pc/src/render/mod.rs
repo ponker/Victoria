@@ -45,6 +45,7 @@ pub(crate) mod dlss;
 mod dlssg;
 mod many;
 pub(crate) mod neural;
+mod asleep;
 mod noughts;
 mod nvidia_files;
 pub(crate) use nvidia_files::signed as is_signed;
@@ -71,6 +72,7 @@ mod filling;
 mod finished;
 pub mod generate;
 mod given_back;
+mod governor;
 pub(crate) mod files;
 pub(crate) mod host_cache;
 mod files_card;
@@ -99,6 +101,7 @@ mod mvfg;
 pub(crate) mod noted;
 mod objects;
 mod on256;
+pub(crate) mod ours;
 pub(crate) mod idle;
 mod pace;
 #[allow(unused_imports, reason = "the line is for the menu")]
@@ -119,10 +122,12 @@ mod prepare;
 pub(crate) mod refresh;
 pub(crate) mod programs;
 pub(crate) mod promise;
+pub(crate) mod queues;
 pub(crate) mod rays;
 pub(crate) mod read_back;
 pub(crate) mod recorder;
 mod rectangles;
+mod residency;
 pub(crate) mod reflex;
 pub(crate) mod records;
 pub(crate) mod renewed;
@@ -141,6 +146,7 @@ pub(crate) mod space;
 mod stale;
 mod start;
 mod stock;
+mod stood;
 mod strangers;
 pub(crate) mod strayed;
 pub(crate) mod streamline;
@@ -153,6 +159,7 @@ mod unlocker;
 pub mod upscaler;
 mod tokens;
 mod trial;
+mod unused;
 mod usual;
 mod tick;
 mod turns;
@@ -161,6 +168,7 @@ pub(crate) mod warp;
 pub(crate) mod xess;
 mod work;
 pub mod woven;
+mod written;
 #[cfg(test)]
 pub(crate) mod testgpu;
 #[cfg(test)]
@@ -293,6 +301,11 @@ fn is_off(said: Option<&str>) -> bool {
 /// Whether DLSS is to be had on this card.
 pub(crate) fn has_dlss() -> bool {
     dlss::there()
+}
+
+/// The card is a Radeon RX 9000 with AMD's own driver.
+pub(crate) fn is_rx_9000() -> bool {
+    card::is_rx_9000()
 }
 
 /// NVIDIA's driver keeps so many MiB for this program's programs, from the next start on.

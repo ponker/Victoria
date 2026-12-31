@@ -355,7 +355,7 @@ checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
 
 [[package]]
 name = "larp-overlay"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "ab_glyph",
  "png",
@@ -978,7 +978,7 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "victoria"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1001,13 +1001,14 @@ dependencies = [
  "victoria-time-left",
  "victoria-tracy",
  "victoria-ultrawide",
+ "victoria-wide",
  "walkdir",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "victoria-coop"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "anyhow",
  "tempfile",
@@ -1023,7 +1024,7 @@ dependencies = [
 
 [[package]]
 name = "victoria-core"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "anyhow",
  "thiserror",
@@ -1033,7 +1034,7 @@ dependencies = [
 
 [[package]]
 name = "victoria-formats"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "fast-bcpack",
  "tracing",
@@ -1041,7 +1042,7 @@ dependencies = [
 
 [[package]]
 name = "victoria-game"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "memchr",
  "thiserror",
@@ -1055,7 +1056,7 @@ dependencies = [
 
 [[package]]
 name = "victoria-gpu"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1078,7 +1079,7 @@ dependencies = [
 
 [[package]]
 name = "victoria-hle"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "blake3",
  "libdeflate-sys",
@@ -1103,14 +1104,14 @@ dependencies = [
 
 [[package]]
 name = "victoria-invite"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "ring",
 ]
 
 [[package]]
 name = "victoria-loader"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1125,7 +1126,7 @@ dependencies = [
 
 [[package]]
 name = "victoria-lua"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "mlua",
  "tempfile",
@@ -1136,7 +1137,7 @@ dependencies = [
 
 [[package]]
 name = "victoria-menu"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "ab_glyph",
  "brotli-decompressor",
@@ -1147,21 +1148,21 @@ dependencies = [
 
 [[package]]
 name = "victoria-mp"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "victoria-invite",
 ]
 
 [[package]]
 name = "victoria-mp-relay"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "victoria-mp",
 ]
 
 [[package]]
 name = "victoria-pe"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "object",
  "thiserror",
@@ -1169,7 +1170,7 @@ dependencies = [
 
 [[package]]
 name = "victoria-pipeline"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1180,7 +1181,7 @@ dependencies = [
 
 [[package]]
 name = "victoria-shader"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "blake3",
  "thiserror",
@@ -1192,18 +1193,18 @@ dependencies = [
 
 [[package]]
 name = "victoria-sooner"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "victoria-core",
 ]
 
 [[package]]
 name = "victoria-time-left"
-version = "2.2.4"
+version = "2.2.5"
 
 [[package]]
 name = "victoria-tracy"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "tracy-client",
  "tracy-client-sys",
@@ -1212,11 +1213,19 @@ dependencies = [
 
 [[package]]
 name = "victoria-ultrawide"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "victoria-core",
  "victoria-game",
  "victoria-loader",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "victoria-wide"
+version = "2.2.5"
+dependencies = [
+ "victoria-core",
  "windows-sys 0.61.2",
 ]
 

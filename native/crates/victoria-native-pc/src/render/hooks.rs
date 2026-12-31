@@ -28,6 +28,7 @@ use super::pool::{MORE, Pool};
 use super::present::FrameEnd;
 use super::screen::Screen;
 use super::recorder::{Inbox, Recorder, Renderer, Said, Work, waiting};
+use super::asleep::Beds;
 use super::noughts::Noughts;
 use super::sheet::Sheets;
 use super::stock::Stock;
@@ -35,6 +36,7 @@ use super::submit::Submission;
 use super::tokens::{Kept, Left};
 use super::turns::{Card, Turns};
 use super::views::TITLE;
+use super::written;
 use crate::title::get;
 
 /// What we keep for a context of the engine's, for good.
@@ -81,7 +83,7 @@ pub(super) struct Report {
 }
 
 impl Report {
-    pub(super) const PARTS: usize = 34;
+    pub(super) const PARTS: usize = 35;
 
     /// The parts for this frame. `begins`: the lines are due again; what is left of the last ones comes before them then.
     pub(super) fn parts(&self, begins: bool, spread: bool) -> impl Iterator<Item = usize> + use<> {
@@ -116,6 +118,7 @@ struct State {
     unsaid: Mutex<String>,
     sheets: Mutex<Sheets>,
     noughts: Mutex<Noughts>,
+    beds: Mutex<Beds>,
     panics: AtomicU64,
     report: Report,
     spreads: bool,
@@ -157,6 +160,11 @@ pub(super) fn drawn() -> Option<[u64; 3]> {
 /// Bytes of the engine's own textures, and of the title's memory on the card.
 pub(super) fn kept() -> Option<[u64; 2]> {
     STATE.get().map(|s| s.r.bytes_kept())
+}
+
+/// Bytes nobody has of the heaps for buffers on the card.
+pub(super) fn free_for_buffers() -> Option<u64> {
+    STATE.get().map(|s| s.r.space.free_on_card())
 }
 
 /// Rays are traced through structures of ours.
@@ -417,8 +425,6 @@ extern "system" fn before(first: usize, which: u32, second: usize, third: u64) {
         // SAFETY: a call of the engine's with a context this thread has.
         unsafe { r.barriers() };
         if p.goes == Goes::Ends {
-            // SAFETY: as above, in front of the engine's own list still.
-            unsafe { r.skin_is_over() };
             r.segment();
         }
     });
@@ -432,7 +438,10 @@ extern "system" fn before(first: usize, which: u32, second: usize, third: u64) {
                     c.object.ends(b);
                     get::<usize>(b + filled::PLACE)
                 };
-                c.filled.borrow_mut().ends(place).for_each(|(at, bytes)| s.r.space.page_filled(at, bytes));
+                // SAFETY: the engine's call, on the thread that records.
+                let (still, tables) = unsafe { filled::tables_again(filled::block_of_this_thread()) };
+                c.filled.borrow_mut().ends(place).chain(tables).for_each(|(at, bytes)| s.r.space.page_filled(at, bytes));
+                s.stock.tables(still);
             }
         });
     }
@@ -803,6 +812,7 @@ fn filled(s: &State, ctx: usize, block: usize, pointer: usize, bytes: usize) {
 extern "system" fn heaps_turn() {
     let Some(s) = STATE.get() else { return };
     super::reflex::frame_built();
+    victoria_wide::frame();
     listening("the frame heaps' turn", |s| {
         // SAFETY: the engine's image.
         let all = s.r.space.cached().map_or(Vec::new(), |c| unsafe { s.stock.unsaid(c) });
@@ -951,9 +961,15 @@ extern "system" fn created(object: usize, init: *const Init) -> u64 {
     result
 }
 
+/// The engine's unlock takes the lock alone. Ours is told as well where it was called from, and what its caller has in rbx (`written.rs`).
+#[unsafe(naked)]
 extern "system" fn unlocked(lock: usize) -> u64 {
-    // SAFETY: the engine's lock, still open.
-    listening("an unlock", |s| unsafe { s.buffers.unlocked(lock) });
+    core::arch::naked_asm!("mov rdx, [rsp]", "mov r8, rbx", "jmp {to}", to = sym unlocked_from)
+}
+
+extern "system" fn unlocked_from(lock: usize, back: usize, rbx: usize) -> u64 {
+    // SAFETY: the engine's lock, still open; the title lies where it is.
+    listening("an unlock", |s| unsafe { s.buffers.unlocked(lock, written::bytes(s.base, back, rbx)) });
     original!(O_UNLOCK, fn(usize) -> u64, lock)
 }
 
@@ -1059,6 +1075,7 @@ extern "system" fn frame_ends() -> u64 {
             }
             s.sheets.lock().unwrap_or_else(|e| e.into_inner()).frame(r);
             s.noughts.lock().unwrap_or_else(|e| e.into_inner()).frame(r);
+            s.beds.lock().unwrap_or_else(|e| e.into_inner()).frame(r);
         });
         s.r.frame();
         super::frames::ends(s.r.counts.draws.load(Relaxed));
@@ -1155,6 +1172,7 @@ impl State {
             29 => clock::running().filter(|_| clock::wanted() > 0).into_iter().for_each(|clock| ours(clock.line())),
             30 => self.say_unsaid(),
             31 => super::strangers::watch(),
+            33 => super::ours::lines().into_iter().for_each(ours),
             // (Libraries of drivers and overlays load long after the start.)
             32 => {
                 if let Some(who) = victoria_native_loader::take_back_the_reports() {
@@ -1355,7 +1373,7 @@ pub(super) unsafe fn install(base: usize, r: Arc<Renderer>, lists: Arc<Submissio
     }
     let moved = |address, len| listening("a buffer's views", |s| s.r.views.moved(address, len));
     let buffers = Buffers::new(r.space.clone(), Box::new(|record| listening("constants' record", |s| s.view(record, 0))), Box::new(moved));
-    let state = State { base, r, lists, screen, device, buffers, pool: Pool::default(), left: Left::new(base), given_back: GivenBack::new(base + rva::VIEW_POOL), stock: Stock::new(base), turns: Turns::new(base), contexts: RwLock::default(), frame_end: FrameEnd::new(), unsaid: Mutex::default(), sheets: Mutex::default(), noughts: Mutex::default(), panics: AtomicU64::new(0), report: Report::default(), spreads: super::stays_on("VICKI_NATIVE_REPORT_SPREAD") };
+    let state = State { base, r, lists, screen, device, buffers, pool: Pool::default(), left: Left::new(base), given_back: GivenBack::new(base + rva::VIEW_POOL), stock: Stock::new(base), turns: Turns::new(base), contexts: RwLock::default(), frame_end: FrameEnd::new(), unsaid: Mutex::default(), sheets: Mutex::default(), noughts: Mutex::default(), beds: Mutex::default(), panics: AtomicU64::new(0), report: Report::default(), spreads: super::stays_on("VICKI_NATIVE_REPORT_SPREAD") };
     if STATE.set(state).is_err() {
         return Err("the PC renderer is installed already".into());
     }

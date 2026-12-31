@@ -11,8 +11,9 @@ This folder is a local working tree. The branch `victoria-mandy-bench` was fast-
 (tag `v2.2.0`, commit `7e1d36f8cb8a99c4b528e0c7bfcc86fa54dabf60`); the old Mandy v2.1.4 base is kept as branch
 `victoria-mandy-bench-v2.1.4` (commit `80c2909`). On 2026-12-26 the working tree was brought up to Mandy
 v2.2.1 (tag `v2.2.1`, commit `a8b5dc7676`) over that HEAD, on 2026-12-27 to Mandy v2.2.2 (tag
-`v2.2.2`), and on 2026-12-28 to Mandy v2.2.4 (tag `v2.2.4`), all with `D:\Victoria-perf\mandy_cherry.py`,
-uncommitted and keeping every Victoria edit
+`v2.2.2`), on 2026-12-28 to Mandy v2.2.4 (tag `v2.2.4`), and on 2026-12-30 to Mandy v2.2.5 (tag `v2.2.5`),
+all with `D:\Victoria-perf\mandy_cherry.py --repo D:\Victoria-Bench` (the bench folder was renamed from
+`D:\Victoria-Mandy-Bench`; pass `--repo`), uncommitted and keeping every Victoria edit
 (see the state bullet in Speed work). The fork is uncommitted
 working-tree changes on top of the v2.2.0 commit. Keep those files. Do not reset, clean, overwrite or commit
 them unless the user asks. `BENCH.md` owns the full change record and check results; if a short fact here
@@ -37,8 +38,8 @@ disagrees with `BENCH.md` or the source, fix this file.
 
 ## Current context for a new chat
 
-- **Base:** Mandy v2.2.4 files merged in the working tree (from tag `v2.2.4`, 2026-12-28 local; after v2.2.2,
-  2026-12-27; v2.2.1, commit `a8b5dc7676`, 2026-12-26) over the HEAD commit Mandy v2.2.0
+- **Base:** Mandy v2.2.5 files merged in the working tree (from tag `v2.2.5`, 2026-12-30 local; after v2.2.4,
+  2026-12-28; v2.2.2, 2026-12-27; v2.2.1, commit `a8b5dc7676`, 2026-12-26) over the HEAD commit Mandy v2.2.0
   (`7e1d36f8cb8a99c4b528e0c7bfcc86fa54dabf60`), branch `victoria-mandy-bench`, uncommitted.
 - **Role (since 2026-12-25):** this bench is the main Victoria base. `D:\Victoria` (the Larp checkout) and the
   v0.2.0 release folder are frozen as the comparison runner; do not add features there.
@@ -388,6 +389,54 @@ generation): 1920x1080, DLSS Quality, frame generation 3x, ray tracing on, fps l
   UI was not viewed and the F1 menu was not opened. **Not run yet:** the final build (48,563,712 B, `1fa2f07f...`) or
   any Mandy 2.2.2 Classic build in the game. Next run set: `base222`, flags `VICKI_RT_PREFER_STATIC_TRACE=1`,
   `VICKI_COPY_BATCH_BARRIERS=1` (Classic engine; the first run of the 2.2.2 build).
+- **State after the Tequila v1.0.0 performance ports (2026-12-30 local, 2026-12-31 UTC):** the latest recompdev VODKA-lineage release on GTAHub is Tequila v1.0.0 (`git.gtahub.st/github/recompdev--tequila`, tag `v1.0.0`, build `e5ae11a553eb-20261230034931`; tarball kept in `D:\Victoria-perf\tequila\`). Three native-engine-only ports are in the working tree (uncommitted; no Classic or shader change): `VICKI_MEMORY_GOVERNOR` (WDDM `D3DKMTQueryStatistics` VRAM governor: new `render/residency.rs` + `render/governor.rs`, wired into `card.rs` `look`/`is_done_with`/`memory_line`, `files_card.rs` `Card::budget` and `files.rs` `under_pressure`), `VICKI_MIMALLOC_PURGE_MS` (new `victoria-native-core/src/memory.rs`: 5000 ms purge delay above 20 GiB of RAM, else 200 ms; called from `apps/game/src/lib.rs`), `VICKI_PC_PROCESS_PRIORITY` (`ABOVE_NORMAL_PRIORITY_CLASS` from 14 logical CPUs, not when started at idle; `system/threads.rs`). Credits in `docs/credits.md`; 3 new rows in `docs/environment-variables.md` (895 -> 898); `native/docs/PC_RENDER.md` has "Local residency and the WDDM governor". Skipped: `fast-bcpack` 0.2.1 (crates.io HTTP 403 here, not in the local cargo cache), DualSense BT haptics wait (ours already sleeps to the due time), tequila's deep render rewrites and tequila-only/visual items (`BENCH.md`). **Checks:** `cargo check` exit 0; focused tests all passed: `render::governor::` 7, `render::residency::` 3 (+1 ignored, live WDDM query ok on this card), `system::threads::` 7, `render::files::tests::` `cache_pressure_threshold...` + `governor_pressure_reaches_the_host_cache` 2, `victoria-native-core` `memory::` 1; one `freebuff-auditor` pass before the build, its file-worker/host-cache finding fixed; data check rc 0. **Build:** `scripts/build_native.ps1 -Out D:\Victoria-Bench\native -Core D:\Victoria-Bench\d3d12\D3D12Core.dll -TargetDir D:\Victoria-Bench\native\target` exit 0 (4m 23s, `D:\Victoria-perf\build_native_tequila.log`): `victoria-native.exe` 904,192 B (sha256 `521dc6afbb6dd4dc...`), `victoria_native.dll` 28,571,136 B (`b820ca31160534b2...`), `make-pack.exe` 33,526,272 B (`4f6ead0b2ba31eb0...`) and `D3D12\D3D12Core.dll` unchanged. **Not run:** no game, launcher or native-engine start this session for this port; no A/B of the three changes. No shader or Classic change, so no shader-cache impact. History: the v2.2.5 base state is the bullet below.
+- **State after the Mandy 2.2.5 base merge (2026-12-30 local):** the working tree carries Mandy v2.2.5 over
+  the renamed fork, uncommitted (`mandy_cherry.py apply v2.2.5 --base v2.2.4 --repo D:\Victoria-Bench`: 489 changed
+  files = 79 new + 327 clean + 61 merge + 12 conflict + 10 removed; 467 written; 10 upstream removals left alone,
+  2 of them were in our tree and stay on disk: `native/crates/victoria-native-pc/shaders/rr_skin.hlsl` and
+  `native/crates/victoria-native-pc/src/render/rr/skin.rs`). 2.2.5 brings a new crate `crates/victoria-wide` (11 files),
+  new `apps/victoria` modules (`cutscene_question.rs`, `light_cache.rs`, `lists_of_returns.rs`, `many_doors.rs`,
+  `named_room.rs`, `no_model.rs`, `sound_effects.rs`, `tree_reflections.rs`, `trees.rs`, `vehicle_search.rs`,
+  `world_clear.rs`), the regeneration module in `crates/victoria-gpu/src/regeneration/` (`compose.hlsl`, `split.hlsl`,
+  `sdk.rs`, `pass.rs`, `tests.rs`, ...), FSR Ray Regeneration, total frame-rate cap, quiet behind, ultrawide fixes,
+  new native code (225 `native/` files: 27 new, 189 clean, 6 merge, 3 removed), 26 new `VICKI_*` rows in
+  `docs/environment-variables.md` (856 -> 882), the 2.2.5 release notes in `launcher/src/lib/news/releases/2.2.5.json`,
+  and the reference Tauri launcher (`launcher/src`, `launcher/src-tauri`, `launcher/README.md`; the active
+  glass launcher only gets its version lines 2.2.5). Conflicts resolved by hand (12): `crates/victoria-gpu/src/overlay/panel.rs`
+  (the fork's release-HUD `larp_overlay::perf` panel kept whole; 2.2.5's F1-look `victoria_menu::hud` panel not taken),
+  `crates/victoria-gpu/src/host.rs` (2.2.5's `if !ahead.leads` guard + the fork's "on by default in this fork" note),
+  `README.md` (2.2.5's Tequila credit + the fork's Menyoo DX12 "debug menu" line), `docs/releases.md` (fork package text,
+  2.2.5), `docs/troubleshooting-and-crashes.md` (fork's `series-x` console profile wording + 2.2.5's arena bullets),
+  `docs/controls-and-input.md` (2.2.5's VISE bullet with `%LOCALAPPDATA%\Victoria\mods` and "Victoria starts"),
+  `docs/environment-variables.md` (2.2.5 rows with the fork's "normally started by `Victoria Launcher.exe` with the
+  console profile chosen there", "Victoria's own path" and `%LOCALAPPDATA%\Victoria\` paths; the stale
+  `VICKI_CACHE_CLEANUP` row replaced by 2.2.5's, which matches the code), `locales/ru.json` (2.2.5 values + the fork's
+  9 branding keys; the other 10 locales merged cleanly the same way, 0 overlap, keys 1,258 -> 1,275),
+  `launcher/src/lib/settings/holds.ts`, `holds.test.ts`, `launcher/src/lib/backend/types.ts` (reference launcher raw
+  2.2.5, keeping the fork's `victoria.exe` comment), `Cargo.lock` (2.2.5 + `larp-overlay` and its 8 packages `adler2`,
+  `crc32fast`, `fdeflate`, `flate2`, `miniz_oxide` 0.8.9 and 0.9.1, `png`, `simd-adler32`; fixed by cargo: 168 packages,
+  22 workspace packages at 2.2.5). Fork fixes found by the build and tests: `native/crates/victoria-native-menu/src/tests.rs`
+  `HeardWithPin` (new 2.2.5 mock) adapted to the fork's `Engine` (`restart(small, pro)`, `pro_console`);
+  `crates/victoria-gpu/src/overlay/facts.rs` test spins 50 ms of wall time so the process's own CPU delta is never 0
+  (test only). **Builds:** Classic `cargo build --release -p victoria` exit 0 (5m 47s, `D:\Victoria-perf\build_classic225.log`);
+  root `victoria.exe` = target (50,570,752 B, sha256 `103e49233ff5d66b...`, `--version` -> `victoria 2.2.5`); root
+  `shader-replace/` equals `target/shader-replace/` (`diff -rq` clean, 911 files; 119 `.dxil` files have new bytes).
+  Glass launcher: `cargo test --locked --offline` 84 passed (`glass_test_225.log`); `cargo build --locked --offline --release`
+  exit 0 (2m 09s, `build_glass225.log`); root `Victoria Launcher.exe` = target (14,381,568 B, sha256
+  `4abf6664d7bea50c...`; its About/version lines say 2.2.5). Native engine: `scripts/build_native.ps1 -Out D:\Victoria-Bench\native
+  -Core D:\Victoria-Bench\d3d12\D3D12Core.dll -TargetDir D:\Victoria-Bench\native\target` exit 0 (5m 50s engine + 3m 11s pack;
+  `build_native225.log`): `victoria-native.exe` 904,192 B (sha256 `a128066834355e41...`), `victoria_native.dll` 28,559,360 B
+  (`d91d3aa73479dfb6...`), `make-pack.exe` 33,526,272 B (`4f6ead0b2ba31eb0...`), `D3D12\D3D12Core.dll` 4,874,024 B
+  (`70a6d47d...`, unchanged); the script's builder-path check passed. The build passed `VICKI_NATIVE_OPUS_SRC` and
+  `VICKI_NATIVE_DEFLATE_SRC` (the `third-party` folders under `native\`): the cached build-script binaries in `native\target`
+  were compiled in the old folder name `D:\Victoria-Mandy-Bench`. Data check rc 0; locale JSON files all parse. Focused
+  tests: `victoria-gpu` `overlay::` 71 passed, 2 ignored, 0 failed; `victoria` bin `first_start:: native::` 44 passed,
+  5 ignored, 0 failed; `victoria-native-menu` 69 passed, 0 failed (310 s). README, `docs/faq.md`,
+  `docs/setup-and-quickstart.md`, `docs/releases.md`, `tools/release/README.md` and the glass launcher `pages.rs` say 2.2.5.
+  **Not run:** no game, launcher or native-engine start this session. **Cache impact:** the first Classic start
+  re-translates the changed shaders and prepares the affected pipelines again (119 `.dxil` rebuilt, `shaders/replace/sound_rays.hlsli`
+  new; the 2.2.5 notes say "The first start prepares some shaders again, once only"), and the native engine prepares its
+  own cache again. History: the v2.2.4 base state is the bullet below.
 - **State after the Mandy 2.2.4 base merge (2026-12-28 local):** the working tree carries Mandy v2.2.4 over
   the renamed fork, uncommitted (`mandy_cherry.py apply v2.2.4 --base v2.2.2`: 802 changed files = 239 new +
   477 clean + 66 merge + 8 conflict + 6 removed + 6 already; 782 written; 6 upstream removals left alone, the

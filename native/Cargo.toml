@@ -40,6 +40,8 @@ victoria-native-shader = { path = "pack/crates/victoria-native-shader" }
 # How long the steps before the game take, for the launcher: the usual engine's, too.
 victoria-sooner = { path = "../crates/victoria-sooner" }
 victoria-time-left = { path = "../crates/victoria-time-left" }
+# What the game lays out for 16:9, on a wider picture: the usual engine's, too.
+victoria-wide = { path = "../crates/victoria-wide" }
 
 # External crates
 anyhow = "1.0.104"

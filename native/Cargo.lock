@@ -191,7 +191,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "victoria-coop"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "anyhow",
  "victoria-core",
@@ -206,7 +206,7 @@ dependencies = [
 
 [[package]]
 name = "victoria-core"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "anyhow",
  "thiserror",
@@ -216,7 +216,7 @@ dependencies = [
 
 [[package]]
 name = "victoria-formats"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "fast-bcpack",
  "tracing",
@@ -224,7 +224,7 @@ dependencies = [
 
 [[package]]
 name = "victoria-game"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "victoria-core",
  "victoria-formats",
@@ -238,14 +238,14 @@ dependencies = [
 
 [[package]]
 name = "victoria-invite"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "ring",
 ]
 
 [[package]]
 name = "victoria-loader"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "anyhow",
  "blake3",
@@ -260,7 +260,7 @@ dependencies = [
 
 [[package]]
 name = "victoria-lua"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "victoria-menu",
  "mlua",
@@ -270,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "victoria-menu"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "ab_glyph",
  "brotli-decompressor",
@@ -280,11 +280,11 @@ dependencies = [
 
 [[package]]
 name = "victoria-mp"
-version = "2.2.4"
+version = "2.2.5"
 
 [[package]]
 name = "victoria-mp-relay"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "victoria-mp",
 ]
@@ -453,6 +453,7 @@ dependencies = [
  "victoria-sooner",
  "victoria-time-left",
  "victoria-tracy",
+ "victoria-wide",
  "memchr",
  "tracing",
  "windows",
@@ -529,7 +530,7 @@ dependencies = [
 
 [[package]]
 name = "victoria-pe"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "object",
  "thiserror",
@@ -537,18 +538,26 @@ dependencies = [
 
 [[package]]
 name = "victoria-sooner"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "victoria-core",
 ]
 
 [[package]]
 name = "victoria-time-left"
-version = "2.2.4"
+version = "2.2.5"
 
 [[package]]
 name = "victoria-tracy"
-version = "2.2.4"
+version = "2.2.5"
+
+[[package]]
+name = "victoria-wide"
+version = "2.2.5"
+dependencies = [
+ "victoria-core",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "libc"

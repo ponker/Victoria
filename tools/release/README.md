@@ -70,12 +70,12 @@ commit.
 
 ```powershell
 python -I tools\release\package.py --check
-python -I tools\release\package.py --build --out D:\Victoria-Release\v2.2.4 --commit <release commit>
-python -I tools\release\package.py --verify D:\Victoria-Release\v2.2.4\Victoria-v2.2.4-win64
-python -I tools\release\package.py --verify D:\Victoria-Release\v2.2.4\Victoria-v2.2.4-win64.zip
+python -I tools\release\package.py --build --out D:\Victoria-Release\v2.2.5 --commit <release commit>
+python -I tools\release\package.py --verify D:\Victoria-Release\v2.2.5\Victoria-v2.2.5-win64
+python -I tools\release\package.py --verify D:\Victoria-Release\v2.2.5\Victoria-v2.2.5-win64.zip
 ```
 
-`--out` must not exist yet. The build makes `<out>\Victoria-v2.2.4-win64\`, `<out>\Victoria-v2.2.4-win64.zip`
+`--out` must not exist yet. The build makes `<out>\Victoria-v2.2.5-win64\`, `<out>\Victoria-v2.2.5-win64.zip`
 and `<out>\SHA256SUMS.txt`. `--verify` recomputes every hash in a folder or in a zip, lists missing and extra
 files, and fails if anything differs. A release is not ready while `--verify` fails on either.
 

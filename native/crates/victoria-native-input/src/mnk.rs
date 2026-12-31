@@ -3189,6 +3189,9 @@ mod tests {
         let up_to_3 = [("profile", "custom"), ("dpad_up", "Up"), ("interact", "none"), ("phone", "2")];
         assert_eq!(cross(&up_to_3), ["Up, 1", "Down", "Left, 3", "Right, 4"], "2 is another row's");
         assert!(rows(&[("profile", "mandy")]).is_empty(), "Mandy's own layout has none");
+        // The numbers of settings are no keys.
+        let settings = [("profile", "custom"), ("dpad_up", "Up, T"), ("interact", "none"), ("keyboard_driving", "1"), ("sensitivity", "2"), ("vehicle_auto_center", "3"), ("gas_rise_ms", "4")];
+        assert_eq!(cross(&settings), ["Up, T, 1", "Down, 2", "Left, 3", "Right, 4"]);
     }
 
     #[test]
@@ -4951,6 +4954,27 @@ mod tests {
             b, |vk| key_held(keys, vk), keys, seat, false, false, ui, PadState::default(),
             0, [0.0; 2], GameplayControls::default(),
         )
+    }
+
+    /// What the menu has this engine follow at every start, with a `controls.ini` of the Classic layout or without one: the usual engine's own keys. W and S
+    /// are gas and brake here in every seat, so they stay the throttle; the nose is left to the number pad, and either click is a throttle too.
+    #[test]
+    fn a_plane_takes_off_with_w_or_a_click_and_the_number_pad() {
+        const FLIGHT: &str = "profile = custom\nmove_up = W\nmove_down = S\nmove_left = A\nmove_right = D\nshoot_key = X\naim_key = Z\n\
+            flight_throttle_up = Mouse1, 0x6B\nflight_throttle_down = Mouse2, 0x6D\nflight_yaw_left = Q, Num7\nflight_yaw_right = E, Num9\n\
+            flight_pitch_down = W, Num8\nflight_pitch_up = S, Num5\nflight_roll_left = A, Num4\nflight_roll_right = D, Num6\nflight_fire = Space, Num0\nflight_gear = G\n";
+        let said = crate::controls_ini::lines(FLIGHT);
+        let lines = with_lines(DEFAULT_BINDINGS_INI, crate::layouts::rows(&said));
+        let b = parse(&lines).unwrap();
+        let fly = |vks: &[u8]| {
+            let pad = flight_pad(&b, vks, Seat::AircraftPilot, UiMode::None);
+            (pad.right_trigger, pad.left_trigger, pad.left_x, pad.left_y)
+        };
+        assert_eq!([b'W', b'S', 1, 2].map(|key| fly(&[key])), [(1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0)]);
+        assert_eq!([0x68, 0x65, b'A', b'D'].map(|key| fly(&[key])), [(0.0, 0.0, 0.0, 1.0), (0.0, 0.0, 0.0, -1.0), (0.0, 0.0, -1.0, 0.0), (0.0, 0.0, 1.0, 0.0)]);
+        assert_eq!(fly(&[b'W', 0x65]), (1.0, 0.0, 0.0, -1.0), "up it goes");
+        assert_eq!([b'I', b'K', 0xA0, 0xA2].map(|key| fly(&[key])), [(0.0, 0.0, 0.0, 0.0); 4], "the camera's, and those of another layout");
+        assert_eq!([b'Q', b'E'].map(|key| flight_pad(&b, &[key], Seat::AircraftPilot, UiMode::None).buttons), [X, B]);
     }
 
     #[test]

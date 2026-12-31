@@ -1953,6 +1953,7 @@ pub fn look_at_zip(base: &Path, path: &Path) -> Result<GivenZip> {
 /// mandy-win64.zip. They are written here, when this version is made: no host nor address book can have another old file
 /// installed in their name.
 pub(crate) const OLDER: &[(&str, &str, &str)] = &[
+    ("2.2.4", "2026-12-29", "623ca2c3a828252f4ec4f632fb496433f6e3a3ea46b763063297756cb622631a"),
     ("2.2.3", "2026-12-28", "0da5cb6c1a9e0b08b5da2294a6d4c3fecf17f8793c966d5254136b8207d57584"),
     ("2.2.2", "2026-12-27", "b868e8940e34640861322a70f3ac99c872649502a987ee84c545d8b060d1c486"),
     ("2.2.1", "2026-12-25", "eee33be65a8a3b085af9933c18b0271c1648a992624edc19929419bbd94ffa3c"),
@@ -3677,9 +3678,15 @@ pub(crate) mod tests {
         assert!(allowed_release_entry("shader-replace/heap-2097152/0123456789abcdef.compute.dxil").is_some());
         assert!(script.contains("\"$hash  $AssetName`n\""), "SHA256SUMS.txt line");
         assert!(script.contains(&format!("$entries['{}']", linux_launcher::SUM_ENTRY)) && script.contains(LINUX_NAME));
+        assert!(script.contains(&format!("$entries['{MAC_SUM_ENTRY}']")) && script.contains(MAC_NAME));
+        assert_eq!(allowed_release_entry(MAC_SUM_ENTRY), None, "every other launcher passes over it");
         let line = format!("{}  {ASSET_NAME}\n", "ab".repeat(32));
         assert_eq!(parse_checksum(&line, ASSET_NAME), Some("ab".repeat(32)));
     }
+
+    /// What a Mac's launcher updates itself from, and the entry of the zip that says what it must be.
+    const MAC_NAME: &str = "Mandy.pkg";
+    const MAC_SUM_ENTRY: &str = "macos/SHA256SUMS.txt";
 
     /// A zip make-release.ps1 made: `MANDY_RELEASE_DIR=<its -Out folder> cargo test -- --ignored release_zip`.
     /// Every entry is one the updater extracts, the launcher is mandy-launcher.exe, no mandy.exe, SHA256SUMS.txt
@@ -3702,13 +3709,22 @@ pub(crate) mod tests {
             let name = member.name().to_owned();
             assert!(!member.is_dir(), "{name}");
             assert!(member.size() <= MAX_RELEASE_MEMBER, "{name}");
-            if name == linux_launcher::SUM_ENTRY {
+            if name == linux_launcher::SUM_ENTRY || name == MAC_SUM_ENTRY {
                 continue;
             }
             assert_eq!(allowed_release_entry(&name), Some(PathBuf::from(&name)), "{name}");
             names.push(name);
         }
-        // Beside it: the Linux launcher it speaks of.
+        // Beside it: the Mac's installer and the Linux launcher it speaks of.
+        let mac = archive.by_name(MAC_SUM_ENTRY).ok().map(|mut member| {
+            let mut text = String::new();
+            member.read_to_string(&mut text).unwrap();
+            parse_checksum(&text, MAC_NAME).expect("a line for Mandy.pkg")
+        });
+        assert_eq!(mac, parse_checksum(&sums, MAC_NAME));
+        if let Some(mac) = mac {
+            assert_eq!(sha256(&fs::read(dir.join(MAC_NAME)).unwrap()), mac);
+        }
         let linux = linux_launcher::sum_in(File::open(&zip_path).unwrap()).unwrap();
         assert_eq!(linux, parse_checksum(&sums, LINUX_NAME));
         if let Some(linux) = linux {

@@ -1530,7 +1530,9 @@ mod tests {
             .env_remove("VICKI_PRECOMPILE_TITLE")
             .env_remove("VICKI_PIPELINE_RECIPES")
             .env_remove("VICKI_WARM_LIBRARY")
-            .env_remove("VICKI_HALF_PAIRS");
+            .env_remove("VICKI_HALF_PAIRS")
+            .env_remove("VICKI_ANISO_16")
+            .env_remove("VICKI_STATIC_ANISO");
         for (key, value) in extra {
             // (An empty value: the variable is not set.)
             if value.is_empty() { command.env_remove(key) } else { command.env(key, value) };
@@ -1869,6 +1871,30 @@ mod tests {
         assert_eq!(in_step, in_game, "the precompile's translations would be another's than the game's");
         assert_eq!(unrelated_setting, in_game, "a variable the translation does not read split them");
         assert_ne!(other_setting, in_game, "a translation setting changes them: the check can fail");
+    }
+
+    /// The game and the precompile name alike what reads through the shaders' own anisotropic samplers: both go by the
+    /// option in the title's settings file and by the variables, as they are when the first pipeline is named (F1 changes
+    /// the option in play). Otherwise the game would compile in play what the precompile made under other names.
+    #[test]
+    fn the_game_and_the_precompile_have_one_choice_of_the_samplers_in_shaders() {
+        let root = sides_root("samplers");
+        let extra = step_extra(&root);
+        let named = |text: &str, said: &[(&str, &str)]| {
+            std::fs::write(root.join("data").join("7952987A").join("settings.ini"), text).unwrap();
+            let step: Vec<(&str, &str)> = extra.iter().map(|(k, v)| (*k, v.as_str())).chain(said.iter().copied()).collect();
+            let in_game = side(&root, "game", "samplers", said);
+            assert_eq!(side(&root, "step", "samplers", &step), in_game, "the precompile's names and the game's: {text:?} {said:?}");
+            let (first, later) = in_game.split_once(' ').unwrap();
+            assert_eq!(first, later, "a change in play counts from the next start: {text:?} {said:?}");
+            first.to_owned()
+        };
+        const OFF: &str = "[picture]\nanisotropic_16 = off\n";
+        let at_16 = [named("", &[]), named(OFF, &[("VICKI_ANISO_16", "1")])];
+        let titles = [named(OFF, &[]), named("", &[("VICKI_ANISO_16", "0")]), named("", &[("VICKI_STATIC_ANISO", "0")])];
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(at_16[0], at_16[1], "the variable goes ahead of the file");
+        assert!(titles.iter().all(|name| *name == titles[0] && *name != at_16[0]), "{at_16:?} {titles:?}");
     }
 
     /// Victoria (this base): the game and the precompile's store process have one fingerprint (the book's: the
@@ -2349,6 +2375,15 @@ mod tests {
         }
         match what.as_str() {
             "env" => println!("env {}", translation_settings()),
+            "samplers" => {
+                let naming = victoria_gpu::pipeline::precompile::naming;
+                let first = naming();
+                let later = [false, true].map(|on| {
+                    victoria_gpu::ask_aniso_16(on);
+                    naming()
+                });
+                println!("samplers {first} {}", later.iter().find(|name| **name != first).unwrap_or(&first));
+            }
             "identity" => println!("identity {}", victoria_hle::known_pipelines::fingerprint()),
             // (the default read once the fingerprint made the host)
             "identity-level" => println!(

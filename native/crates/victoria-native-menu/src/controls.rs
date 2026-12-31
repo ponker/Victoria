@@ -9,8 +9,8 @@ use victoria_core::pad::{Letters, US_LETTERS, beside};
 
 use crate::files;
 use crate::usual::{
-    self, CLASSIC_FLIGHT_210, CLASSIC_PRESET, CONTROLS, ControlMeta, PREVIOUS_CLASSIC_FLIGHT, ROWLESS, as_printed, clean_binding, function_keys, function_place, keys_named, layout_char, lines_on_foot, normalize_rebind_vk, not_on_foot,
-    parse_ini_text, parse_vk, placed, refused_keys, remove_ini_keys, upsert_ini_key, vk_name,
+    self, CLASSIC_FLIGHT_210, CLASSIC_PRESET, CONTROLS, ControlMeta, PREVIOUS_CLASSIC_FLIGHT, ROWLESS, as_printed, clean_binding, flies, function_keys, function_place, keys_named, layout_char, lines_on_foot, normalize_rebind_vk, not_on_foot,
+    parse_ini_text, parse_vk, placed, refused_keys, remove_ini_keys, say_what_flies, upsert_ini_key, vk_name,
 };
 
 /// A set of keys.
@@ -334,11 +334,24 @@ impl Controls {
     /// The same with the keys as the file names them.
     pub(crate) fn put(&mut self, control: &str, keys: &str) -> Result<(), String> {
         let meta = meta(control).ok_or("nobody knows it")?;
-        let was = self.layout();
+        let (was, drives) = (self.layout(), self.keyboard_driving());
         self.said_whole(was, function_place(control).is_none());
+        if flies(control) {
+            say_what_flies(&mut self.text, &mut self.entries, &self.letters);
+            let said = parse_ini_text(&self.text);
+            self.filled.retain(|key| !said.contains_key(*key));
+        }
         self.change(&[(meta.key, meta.aliases, keys)])?;
         // (Another key makes a layout the player's own, but for the program's own keys.)
-        if function_place(control).is_none() && self.layout() != was { self.set("profile", "custom") } else { Ok(()) }
+        if function_place(control).is_none() && self.layout() != was { self.becomes_the_players(drives) } else { Ok(()) }
+    }
+
+    /// The layout is the player's own from now on, and the keys drive as they did: for the usual engine a layout of that kind without the line has them not.
+    fn becomes_the_players(&mut self, drives: bool) -> Result<(), String> {
+        if !self.entries.contains_key("keyboard_driving") {
+            self.change(&[("keyboard_driving", &[], if drives { "1" } else { "0" })])?;
+        }
+        self.set("profile", "custom")
     }
 
     /// Before one key of a layout changes the file says the others: without them it would be of another one. Where the layout ends with it (`here`), they
@@ -362,7 +375,7 @@ impl Controls {
         let flies = lines.iter().any(|(key, keys)| key.starts_with("flight") && moved(keys));
         let session = ["online_chat", "online_accept"].into_iter().filter_map(|key| Some((key, self.line(key).and_then(clean)?))).filter(|(_, keys)| moved(keys)).collect::<Vec<_>>();
         for (key, keys) in lines {
-            let unsaid = || !self.text.lines().any(|l| l.split_once('=').is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case(key))) && self.entries.get(key).is_some_and(|now| now == keys);
+            let unsaid = || !parse_ini_text(&self.text).contains_key(key) && self.entries.get(key).is_some_and(|now| now == keys);
             if moved(keys) || flies && key.starts_with("flight") || layout == Layout::Classic && unsaid() {
                 self.say(key, &placed(keys, &on));
             }
@@ -400,7 +413,9 @@ impl Controls {
     /// Every key as the layout has it; the rest of the file stays.
     pub(crate) fn take(&mut self, layout: Layout) -> Result<(), String> {
         if layout == Layout::Custom {
+            let drives = self.keyboard_driving();
             self.said_whole(self.layout(), true);
+            return self.becomes_the_players(drives);
         } else {
             let lines = binding_lines();
             if layout == Layout::Classic {
@@ -562,6 +577,15 @@ mod tests {
                 }
             }
         }
+        // The keys drive as they did, which the file says from then on: the usual engine takes a layout of the player's own without the line for no.
+        for (text, drives) in [("profile = classic\n", "1"), ("profile = modern\n", "0"), ("profile = classic\nkeyboard_driving = 0\n", "0")] {
+            for bound in [true, false] {
+                let mut c = on(&at, Some(text), US_LETTERS);
+                if bound { c.bind("jump", Some(b'J')) } else { c.take(Layout::Custom) }.unwrap();
+                let said = parse_ini_text(&std::fs::read_to_string(at.0.join("controls.ini")).unwrap());
+                assert_eq!((said["profile"].as_str(), said["keyboard_driving"].as_str()), ("custom", drives), "{text} {bound}");
+            }
+        }
         // The key of the menu is of no layout: the lines stay places.
         let mut c = on(&at, Some("profile = classic\n"), AZERTY);
         c.bind("menu_key", Some(0x7A)).unwrap();
@@ -664,6 +688,84 @@ mod tests {
                 assert_eq!(told(c, ["online_chat", "online_accept", "aim_key", "jump"]), ["Z", "U", "Y", "J"], "{layout} {lines}");
             }
         }
+    }
+
+    /// One line of the aircraft's in a file and it is the whole of them for the usual engine: after any change the file has none of them, or all ten.
+    #[test]
+    fn one_aircraft_key_changed_leaves_the_others() {
+        let at = Folder::new("flies");
+        let all: Vec<&str> = CLASSIC_PRESET.iter().map(|(key, _)| *key).filter(|key| key.starts_with("flight")).collect();
+        assert_eq!(all.len(), 10);
+        for letters in [US_LETTERS, AZERTY, QWERTZ, DVORAK] {
+            for text in ["", "profile = modern\n", "profile = custom\njump = J\n", "profile = modern\nflight_mouse = 1\n"] {
+                for (control, key) in [("flight_gear", "J"), ("flight_gear", "none"), ("reload", "K")] {
+                    let mut c = on(&at, Some(text), letters);
+                    let before: Vec<_> = all.iter().map(|key| vks(&c.keys_of(key))).collect();
+                    c.put(control, key).unwrap();
+                    let written = parse_ini_text(&c.text);
+                    let lines = all.iter().filter(|key| written.contains_key(**key)).count();
+                    assert!(lines == 10 || lines == 0 && control == "reload", "{lines} lines, {control} = {key}:\n{}", c.text);
+                    for c in [&c, &on(&at, None, letters)] {
+                        for (of, had) in all.iter().zip(&before) {
+                            assert_eq!(vks(&c.keys_of(of)), if *of == control { vks(key) } else { had.clone() }, "{of}, {control} = {key}:\n{}", c.text);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The lines that are said then are the player's own: they stay where they are on another keyboard. And one that is empty in the file is said like the rest.
+    #[test]
+    fn the_aircraft_lines_that_were_said_are_the_players() {
+        let at = Folder::new("said");
+        let modern: String = of_a_layout().filter(|key| !key.starts_with("flight")).map(|key| format!("{key} = {}\n", unsaid(key))).collect();
+        let mut c = on(&at, Some(&format!("{modern}profile = classic\n")), US_LETTERS);
+        c.put("flight_gear", "A").unwrap();
+        c.has_keyboard(AZERTY);
+        for c in [&c, &on(&at, None, AZERTY)] {
+            assert_eq!(told(c, ["flight_yaw_left", "flight_gear"]), ["Q, Num7", "A"], "{}", c.text);
+        }
+        let classic: String = CLASSIC_PRESET.iter().map(|(key, keys)| if *key == "flight_fire" { format!("{key} =\n") } else { format!("{key} = {keys}\n") }).collect();
+        let mut c = on(&at, Some(&format!("{classic}profile = classic\n")), US_LETTERS);
+        c.put("flight_gear", "J").unwrap();
+        assert_eq!(parse_ini_text(&c.text).get("flight_fire").map(|keys| vks(keys)), Some(vks("SPACE, NUM0")), "{}", c.text);
+    }
+
+    /// The usual engine's tests read this table too (`gameinput/mouse.rs`, by the same name): these files have the same keys in both. (Not every file: with some
+    /// of the aircraft's lines, those of a session, or `profile = classic` over a few lines, the two still differ.) One key given to a control moves none of the
+    /// others, now or at the next start.
+    #[test]
+    fn a_file_has_the_same_keys_in_both_engines() {
+        let at = Folder::new("both");
+        let mut rows = include_str!("../../../../crates/victoria-hle/src/modules/gameinput/mouse/same_keys.tsv").lines().map(|row| row.split('\t').collect::<Vec<_>>());
+        let controls = rows.next().expect("the controls").split_off(2);
+        let keys = |c: &Controls| -> Vec<String> {
+            let whole = parse_ini_text(&c.whole());
+            let of = |control: &&str| match *control {
+                "camera" => LOOK.iter().flat_map(|(line, _)| vks(&whole[*line])).collect(),
+                control => vks(&whole[control]),
+            };
+            let names = |vks: Vec<u8>| if vks.is_empty() { "none".to_owned() } else { vks.into_iter().map(vk_name).collect::<Vec<_>>().join("+") };
+            controls.iter().map(of).map(names).collect()
+        };
+        let mut seen = 0;
+        for row in rows {
+            let (text, name) = (row[0].replace('|', "\n"), row[1]);
+            let letters = [("US", US_LETTERS), ("AZERTY", AZERTY), ("QWERTZ", QWERTZ), ("Dvorak", DVORAK)].into_iter().find(|(of, _)| *of == name).expect("a keyboard").1;
+            assert_eq!(keys(&on(&at, Some(&text), letters)), row[2..], "{name}:\n{text}");
+            for key in ["A", "Q", "W", "Z", "Y"] {
+                let mut c = on(&at, Some(&text), letters);
+                c.put("reload", key).unwrap();
+                for c in [&c, &on(&at, None, letters)] {
+                    for ((control, had), has) in controls.iter().zip(&row[2..]).zip(keys(c)).filter(|((control, _), _)| **control != "camera") {
+                        assert_eq!(if *control == "reload" { key } else { had }, has, "{control}, reload = {key}, {name}:\n{text}");
+                    }
+                }
+            }
+            seen += 1;
+        }
+        assert_eq!(seen, 160, "the rows of the table");
     }
 
     #[test]

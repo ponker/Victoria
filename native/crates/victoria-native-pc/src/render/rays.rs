@@ -27,6 +27,7 @@ use super::card::{Intel, Radeon};
 use super::fast::Sum;
 use super::field::{ALIGN, Field};
 use super::mapper::Mapper;
+use super::queues::Queue;
 use super::views::Mapped;
 use crate::d3d::err;
 use crate::title::get;
@@ -41,7 +42,7 @@ const UNKEPT: u32 = NOWHERE - 1;
 
 /// Kinds of structures, as the API numbers them: one of instances, one of geometry.
 pub(super) const TOP: u32 = 0;
-const BOTTOM: u32 = 1;
+pub(super) const BOTTOM: u32 = 1;
 pub(super) const ALLOW_UPDATE: u32 = 1;
 pub(super) const ALLOW_COMPACTION: u32 = 2;
 const FAST_TRACE: u32 = 4;
@@ -97,9 +98,10 @@ fn fast_updates() -> bool {
 }
 
 impl Inputs {
-    /// A structure rays go through without hitting anything.
-    pub(super) fn of_nothing() -> Inputs {
-        Inputs { kind: BOTTOM, flags: FAST_TRACE, count: 0, layout: 0, at: 0 }
+    /// A structure rays go through without hitting anything, of the kind that is asked for in its place: rays that begin in one of instances and
+    /// find one of geometry there can take the card down.
+    pub(super) fn of_nothing(kind: u32) -> Inputs {
+        Inputs { kind, flags: FAST_TRACE, count: 0, layout: 0, at: 0 }
     }
 
     #[cfg(test)]
@@ -483,6 +485,7 @@ pub(super) fn own_buffer(device: &ID3D12Device, bytes: u64) -> Result<ID3D12Reso
     unsafe { device.CreateCommittedResource3(&properties, D3D12_HEAP_FLAG_NONE, &desc, D3D12_BARRIER_LAYOUT_UNDEFINED, None, None, None, &mut made) }
         .map_err(err("a buffer for builds"))?;
     let made = made.ok_or("no buffer for builds")?;
+    super::ours::counted(super::ours::Kind::Rays, &made, bytes);
     // SAFETY: a name for whoever looks at a capture.
     let _ = unsafe { made.SetName(w!("the builds' bench")) };
     Ok(made)
@@ -500,9 +503,7 @@ impl Rays {
         let own: ID3D12Device5 = device.cast().map_err(err("the device's ray tracing"))?;
         // SAFETY: plain creations; programs of ours, whose root signature stands in each of them.
         let (queue, signature, programs) = unsafe {
-            let queue: ID3D12CommandQueue = device
-                .CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() })
-                .map_err(err("the structures' queue"))?;
+            let queue = Queue::of_kind(device, D3D12_COMMAND_LIST_TYPE_DIRECT).map_err(err("the structures' queue"))?;
             let signature: ID3D12RootSignature = device.CreateRootSignature(0, CODE[0]).map_err(err("the builds' root signature"))?;
             let make = |code: &[u8]| {
                 let mut desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
@@ -512,7 +513,7 @@ impl Rays {
                 };
                 let made = device.CreateComputePipelineState::<ID3D12PipelineState>(&desc);
                 std::mem::ManuallyDrop::drop(&mut desc.pRootSignature);
-                made.map_err(err("a program for builds"))
+                made.inspect(super::ours::pipeline).map_err(err("a program for builds"))
             };
             (queue, signature.clone(), [make(CODE[0])?, make(CODE[1])?, make(CODE[2])?, make(CODE[3])?])
         };
@@ -523,7 +524,7 @@ impl Rays {
         unsafe { std::ptr::write_bytes(places.cpu as *mut u8, 0xff, places.bytes as usize) };
         let least = if builds { ask(&own, &inputs(BOTTOM, FAST_TRACE, 0, 0, &[]))[0] } else { NOBODY };
         // (Without builds an address with memory behind it, which no program looks at.)
-        let (nothing, apart_from_all) = if builds { empty(device, &own, &queue, &structures, mapper, empty_apart())? } else { (structures.va + structures.take(NOBODY)?, None) };
+        let (nothing, apart_from_all) = if builds { empty(device, &own, &queue, &structures, mapper, empty_apart(), far::far(radeon))? } else { (structures.va + structures.take(NOBODY)?, None) };
         // (The first of the pool is nobody's and stays noughts: where a program is led there, no triangle is found.)
         pool.take(ALIGN)?;
         Ok(Rays {
@@ -1043,12 +1044,14 @@ fn structure_buffer(device: &ID3D12Device, bytes: u64) -> Result<ID3D12Resource,
     // SAFETY: a plain creation.
     unsafe { device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, None, &mut made) }
         .map_err(err("a buffer for a structure"))?;
-    made.ok_or_else(|| "no buffer for a structure".to_owned())
+    made.inspect(|made| super::ours::counted(super::ours::Kind::Rays, made, bytes)).ok_or_else(|| "no buffer for a structure".to_owned())
 }
 
-/// Builds a structure without instances, and waits for it: its address, and its memory where that is its own (`apart`).
-fn empty(device: &ID3D12Device, own: &ID3D12Device5, queue: &ID3D12CommandQueue, structures: &Field, mapper: &Mapper, apart: bool) -> Result<(u64, Option<ID3D12Resource>), String> {
-    let of = inputs(TOP, FAST_TRACE, 0, 0, &[]);
+/// Builds a structure without instances, or with one no ray reaches (`far`: [`far`]), and waits for it: its address, and its memory where that is its own
+/// (`apart`).
+fn empty(device: &ID3D12Device, own: &ID3D12Device5, queue: &ID3D12CommandQueue, structures: &Field, mapper: &Mapper, apart: bool, far: bool) -> Result<(u64, Option<ID3D12Resource>), String> {
+    let far = if far { Some(Far::new(device, own, structures)?) } else { None };
+    let of = far.as_ref().map_or_else(|| inputs(TOP, FAST_TRACE, 0, 0, &[]), Far::top);
     let [bytes, notes, _] = ask(own, &of);
     let memory = if apart { Some(structure_buffer(device, bytes)?) } else { None };
     let at = match &memory {
@@ -1061,12 +1064,17 @@ fn empty(device: &ID3D12Device, own: &ID3D12Device5, queue: &ID3D12CommandQueue,
     unsafe {
         let allocator: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).map_err(err("an allocator"))?;
         let list: ID3D12GraphicsCommandList7 = device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None).map_err(err("a list"))?;
+        super::ours::recording(&allocator, &list);
         let desc = D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC {
             DestAccelerationStructureData: at,
             Inputs: of,
             SourceAccelerationStructureData: 0,
             ScratchAccelerationStructureData: scratch.GetGPUVirtualAddress(),
         };
+        if let Some(far) = &far {
+            tracing::info!("PC renderer: rays that have no scene walk one with a single triangle out of their reach (VICKI_RT_EMPTY_TOP)");
+            far.build(&list);
+        }
         list.BuildRaytracingAccelerationStructure(&desc, None);
         if apart {
             barrier(&list);
@@ -1078,9 +1086,14 @@ fn empty(device: &ID3D12Device, own: &ID3D12Device5, queue: &ID3D12CommandQueue,
         queue.Signal(&fence, 1).map_err(err("a signal"))?;
         fence.SetEventOnCompletion(1, Default::default()).map_err(err("a wait"))?;
         device.GetDeviceRemovedReason().map_err(err("the card, after an empty structure"))?;
+        super::card::through_with((allocator, list));
     }
     Ok((at, memory))
 }
+
+#[path = "rays_far.rs"]
+pub(super) mod far;
+use far::Far;
 
 #[cfg(test)]
 #[path = "rays_tests.rs"]

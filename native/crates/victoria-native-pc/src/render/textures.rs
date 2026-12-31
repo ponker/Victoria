@@ -147,6 +147,9 @@ impl InPlace {
 /// A texture of ours.
 pub(crate) struct Tex {
     pub(crate) resource: ID3D12Resource,
+    /// At home it is in `DIRECT_QUEUE_COMMON`, not in `COMMON`: a target or depth, where nothing runs but on the graphics queue
+    /// ([`Textures::on_one_queue`]).
+    pub(crate) near: bool,
     /// Told apart for good (an object's address is used again).
     pub(crate) id: u32,
     /// The title's description it was made from.
@@ -476,6 +479,8 @@ impl Tex {
 struct Cards {
     /// Of [`STAND_INS`]: whether the other one is needed.
     stand_in: [bool; 3],
+    /// See [`Textures::on_one_queue`].
+    one_queue: bool,
     device: ID3D12Device10,
 }
 
@@ -490,9 +495,27 @@ struct Gone {
     empty: Option<(usize, u32)>,
 }
 
+impl Gone {
+    /// For the crash record: this goes now.
+    fn goes(&self) {
+        let t = &self.tex.title;
+        super::crash::goes(self.bytes, || format!("texture {} of {}x{}x{} f{} flags {}, given up in frame {}", self.tex.id, t.width, t.height, t.depth, t.format, t.flags, self.frame));
+    }
+}
+
 /// Takes the textures with these numbers out of every view when no list is begun that the card is not through with. An error: it did not come to
 /// that, and nothing was done; so many lists were not sent, and so many the card had.
 type Room = dyn Fn(&HashSet<u32>) -> Result<(), [usize; 2]> + Send + Sync;
+
+/// A picture whose texels lie beside the card ([`super::asleep`]).
+struct Asleep {
+    tex: Arc<Tex>,
+    /// When it was written last, and in which frame it was let go of.
+    last: u32,
+    since: u64,
+    /// It is off the card.
+    out: bool,
+}
 
 type StandsIn = dyn Fn(usize, Arc<Tex>) + Send + Sync;
 
@@ -513,6 +536,8 @@ pub(crate) struct Textures {
     /// Released or made anew: lists in flight may still use them. The bytes of those that are not held, and with how many they do not wait for the
     /// frames.
     gone: Mutex<VecDeque<Gone>>,
+    /// Those that sleep, by their objects. (Taken before `by_object`.)
+    asleep: Mutex<Map<usize, Asleep>>,
     /// Twins that were let go, and in which frame.
     shed: Mutex<VecDeque<(u64, Arc<Twins>)>>,
     pub(super) waiting: AtomicU64,
@@ -548,6 +573,10 @@ pub(crate) struct Counts {
     pub(crate) rests: AtomicU64,
     pub(crate) rest_bytes: AtomicU64,
     pub(crate) woken: AtomicU64,
+    /// Pictures that were put to sleep, their bytes, and those of them that woke again.
+    pub(crate) sleeps: AtomicU64,
+    pub(crate) sleep_bytes: AtomicU64,
+    pub(crate) awake: AtomicU64,
     /// Objects that got another's texture, and the bytes of what they had.
     pub(crate) shares: AtomicU64,
     pub(crate) share_bytes: AtomicU64,
@@ -576,7 +605,7 @@ impl Textures {
             r.is_err() || s.Support1.0 & both != both
         });
         Ok(Textures {
-            cards: Cards { stand_in, device: device.cast().map_err(err("the device is no ID3D12Device10"))? },
+            cards: Cards { stand_in, one_queue: false, device: device.cast().map_err(err("the device is no ID3D12Device10"))? },
             by_object: RwLock::default(),
             targets: RwLock::default(),
             copied: RwLock::default(),
@@ -585,6 +614,7 @@ impl Textures {
             counts: Counts::default(),
             failed: Mutex::new(Vec::new()),
             gone: Mutex::new(VecDeque::new()),
+            asleep: Mutex::default(),
             shed: Mutex::default(),
             waiting: AtomicU64::new(0),
             enough: AtomicU64::new(WAITING),
@@ -598,6 +628,13 @@ impl Textures {
             left: OnceLock::new(),
             ahead: Default::default(),
         })
+    }
+
+    /// `one`: everything that uses these textures runs on the graphics queue. Targets and depth then rest in its own layout ([`Tex::near`]). AMD's cards
+    /// keep both packed, and unpack the whole of one on its way to `COMMON`. (origin: NOTICE.md; `barriers_cost.rs` measures it)
+    pub(crate) fn on_one_queue(mut self, one: bool) -> Textures {
+        self.cards.one_queue = one;
+        self
     }
 
     /// Who is told the object of each texture that is made, on the thread that needed it. (Once.)
@@ -675,9 +712,17 @@ impl Textures {
         }
     }
 
-    /// Memory of the card's for a texture, and the texture in it.
+    /// Whether a texture of ours made with these flags is one of those. (The twins of depth are not, which are neither.)
+    fn near(&self, flags: u32) -> bool {
+        self.cards.one_queue && flags & (TARGET | DEPTH) != 0
+    }
+
+    /// Memory of the card's for a texture, and the texture in it, at home.
     fn create(&self, title: &Shape, format: u32, flags: u32, casts: &[u32]) -> windows::core::Result<Option<ID3D12Resource>> {
         let list: Vec<DXGI_FORMAT> = casts.iter().map(|&f| DXGI_FORMAT(f as i32)).collect();
+        let at_home = if self.near(flags) { D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_COMMON } else { D3D12_BARRIER_LAYOUT_COMMON };
+        #[cfg(test)]
+        tests::MADE_IN.with_borrow_mut(|all| all.push(at_home));
         let mut r: Option<ID3D12Resource> = None;
         // SAFETY: a plain creation; the descriptions and the list live for the call.
         unsafe {
@@ -685,14 +730,14 @@ impl Textures {
                 &D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
                 D3D12_HEAP_FLAG_NONE,
                 &Self::describe(title, format, flags),
-                D3D12_BARRIER_LAYOUT_COMMON,
+                at_home,
                 None,
                 None,
                 if list.is_empty() { None } else { Some(&list) },
                 &mut r,
             )?;
         }
-        Ok(r)
+        Ok(r.inspect(|made| super::ours::texture(super::ours::Kind::Drawn, made)))
     }
 
     /// What such a texture takes on the card.
@@ -803,8 +848,15 @@ impl Textures {
             self.cards.device.CreateReservedResource2(&desc, D3D12_BARRIER_LAYOUT_COMMON, None, None, casts, &mut made)
         }
         .map_err(|e| format!("{:?} without memory: {e}", t.title))?;
-        Ok(Tex {
-            resource: made.ok_or("nothing came back")?,
+        Ok(self.stands_for(t, made.ok_or("nothing came back")?))
+    }
+
+    /// What is shown in the place of `t`.
+    fn stands_for(&self, t: &Tex, resource: ID3D12Resource) -> Tex {
+        Tex {
+            resource,
+            // (Made in `COMMON`, and no target on the card, whatever its flags say here.)
+            near: false,
             id: self.next.fetch_add(1, Relaxed),
             title: t.title,
             format: t.format,
@@ -820,7 +872,118 @@ impl Textures {
             used: stale::Used::now(),
             looked: AtomicU32::new(0),
             shared: AtomicBool::new(false),
+        }
+    }
+
+    /// The largest picture that is over with ([`stale::over_with`]), with its object and when it was written last, while the world is drawn.
+    pub(super) fn over_with(&self, now: u32) -> Option<(usize, Arc<Tex>, u32)> {
+        let all = self.all();
+        if !stale::drawing(all.iter().map(|(_, t)| ([t.title.width, t.title.height.into()], t.used.last())), now) {
+            return None;
+        }
+        let fits = |t: &Tex| {
+            let flat = t.title.dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D.0 as u32 && t.title.samples == 1 && t.twins().is_none();
+            flat && t.bytes >= RESTS && t.title.drawn() && t.in_place.is_none() && !t.shared.load(Relaxed)
+        };
+        let over = stale::over_with(&lies(&all), now);
+        all.into_iter().zip(over).filter(|((_, t), over)| *over && fits(t)).map(|((object, t), _)| (object, t)).max_by_key(|(_, t)| t.bytes).map(|(object, t)| {
+            let last = t.used.last();
+            (object, t, last)
         })
+    }
+
+    /// A texture for the texels of `t`, in ordinary memory: whoever reads it finds them there.
+    pub(super) fn stand_beside(&self, t: &Tex) -> Result<Tex, String> {
+        if !super::limit::ordinary_has(t.bytes) {
+            return Err("the PC has no memory to spare".into());
+        }
+        let list: Vec<DXGI_FORMAT> = t.casts.iter().map(|&f| DXGI_FORMAT(f as i32)).collect();
+        let mut made: Option<ID3D12Resource> = None;
+        // SAFETY: a plain creation; the descriptions and the list live for the call.
+        unsafe {
+            let casts = if list.is_empty() { None } else { Some(list.as_slice()) };
+            let desc = Self::describe(&t.title, t.format, 0);
+            self.cards.device.CreateCommittedResource3(&super::limit::ordinary(), D3D12_HEAP_FLAG_NONE, &desc, D3D12_BARRIER_LAYOUT_COMMON, None, None, casts, &mut made)
+        }
+        .map_err(|e| format!("{:?} beside the card: {e}", t.title))?;
+        let made = made.ok_or("nothing came back")?;
+        super::ours::counted(super::ours::Kind::Asleep, &made, t.bytes);
+        Ok(self.stands_for(t, made))
+    }
+
+    /// The texels of the object's picture, which was written in frame `last` for the last time, are in `beside`: whoever reads it reads that from here on, and
+    /// the card is rid of it once no list has it any more.
+    pub(super) fn sleeps(&self, object: usize, t: &Arc<Tex>, last: u32, beside: Arc<Tex>) {
+        {
+            let mut asleep = self.asleep.lock().unwrap_or_else(|e| e.into_inner());
+            let mut all = self.by_object.write().unwrap_or_else(|e| e.into_inner());
+            if t.used.last() != last || t.shared.load(Relaxed) || all.get(&object).is_none_or(|its| its.id != t.id) {
+                return;
+            }
+            all.remove(&object);
+            asleep.insert(object, Asleep { tex: t.clone(), last, since: self.frame.load(Relaxed), out: false });
+        }
+        self.counts.sleeps.fetch_add(1, Relaxed);
+        self.counts.sleep_bytes.fetch_add(t.bytes, Relaxed);
+        self.counts.given_up.fetch_add(t.bytes, Relaxed);
+        if let Some(tell) = self.resting.get() {
+            tell(object, beside);
+        }
+    }
+
+    /// The object's picture is its own again, on the card and with all that was in it, if one sleeps and `fits`. (Views are told by the caller.)
+    fn awake(&self, object: usize, fits: impl Fn(&Tex) -> bool) -> Option<Arc<Tex>> {
+        let mut asleep = self.asleep.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(its) = asleep.get(&object) else {
+            // (Somebody else may have woken it just now.)
+            return self.get(object).filter(|t| fits(t));
+        };
+        let on_card = |t: &Tex| -> windows::core::Result<()> {
+            let these = [Some(t.resource.cast::<ID3D12Pageable>()?)];
+            // SAFETY: a live texture; it is there when this returns.
+            unsafe { self.cards.device.MakeResident(&these) }
+        };
+        if !fits(&its.tex) || its.out && on_card(&its.tex).inspect_err(|e| self.not_made(format!("an old picture does not come back: {e}"))).is_err() {
+            asleep.remove(&object);
+            return None;
+        }
+        if its.out {
+            super::ours::texture(super::ours::Kind::Drawn, &its.tex.resource);
+        }
+        let t = asleep.remove(&object)?.tex;
+        self.by_object.write().unwrap_or_else(|e| e.into_inner()).insert(object, t.clone());
+        self.counts.awake.fetch_add(1, Relaxed);
+        self.counts.bytes.fetch_add(t.bytes, Relaxed);
+        Some(t)
+    }
+
+    /// Those no list has any more are taken off the card. Whoever had one in hand as it went may have written it since: then it is the object's again.
+    fn off_the_card(&self, now: u64) {
+        let mut written = Vec::new();
+        let mut these: Vec<Option<ID3D12Pageable>> = Vec::new();
+        {
+            let mut asleep = self.asleep.lock().unwrap_or_else(|e| e.into_inner());
+            for (&object, a) in asleep.iter_mut().filter(|(_, a)| !a.out && a.since + FRAMES <= now) {
+                if a.tex.used.last() != a.last {
+                    written.push(object);
+                } else if let Ok(it) = a.tex.resource.cast() {
+                    a.out = true;
+                    these.push(Some(it));
+                }
+            }
+            if !these.is_empty() {
+                // SAFETY: live textures that no list or view has any more; who wants one asks for it first ([`Self::awake`]), behind this lock.
+                let gone = unsafe { self.cards.device.Evict(&these) };
+                these.iter().flatten().filter(|_| gone.is_ok()).for_each(super::ours::away);
+            }
+        }
+        for object in written {
+            if self.awake(object, |_| true).is_some()
+                && let Some(tell) = self.born.get()
+            {
+                tell(object);
+            }
+        }
     }
 
     /// The card found nothing but noughts in the object's texture, which was written in frame `last` for the last time. Its memory goes: whoever reads it reads
@@ -902,7 +1065,7 @@ impl Textures {
         }
         let twins = Twinned { bytes: of_twins, ..Default::default() };
         let tex =
-            Tex { resource, id, title: Shape { mips, ..title }, format: used, casts, flags, planes, twinned, twins, bytes, in_place: None, laid: 0, used: stale::Used::now(), looked: AtomicU32::new(0), shared: AtomicBool::new(false) };
+            Tex { resource, near: self.near(flags), id, title: Shape { mips, ..title }, format: used, casts, flags, planes, twinned, twins, bytes, in_place: None, laid: 0, used: stale::Used::now(), looked: AtomicU32::new(0), shared: AtomicBool::new(false) };
         if twinned && !twins_when_written() {
             let twins = self.make_twins(&tex)?;
             *tex.twins.there.write().unwrap_or_else(|e| e.into_inner()) = Some(twins);
@@ -953,6 +1116,12 @@ impl Textures {
         let known = there(&self.by_object.read().unwrap_or_else(|e| e.into_inner()));
         if known.is_some() {
             return known;
+        }
+        if let Some(t) = self.awake(object, |t| t.fits(&shape)) {
+            if let Some(tell) = self.born.get() {
+                tell(object);
+            }
+            return Some(t);
         }
         match self.ahead.take(&shape).map_or_else(|| self.make(shape), Ok) {
             Ok(mut t) => {
@@ -1023,6 +1192,12 @@ impl Textures {
         }
         if let Some(id) = self.get(object).map(|t| t.id) {
             self.released(object, id);
+        }
+        // (One that sleeps goes at once if the card is rid of it, and as others do if not.)
+        let slept = self.asleep.lock().unwrap_or_else(|e| e.into_inner()).remove(&object);
+        if let Some(a) = slept.filter(|a| !a.out) {
+            self.counts.bytes.fetch_add(a.tex.bytes, Relaxed);
+            self.retire(a.tex);
         }
     }
 
@@ -1183,6 +1358,7 @@ impl Textures {
             }
         }
         let (count, bytes) = (went.len(), went.iter().map(|g| g.bytes).sum::<u64>());
+        went.iter().for_each(Gone::goes);
         // (Released outside the lock.)
         drop(went);
         tracing::info!(
@@ -1222,6 +1398,7 @@ impl Textures {
             }
         }
         self.wake(&done);
+        self.off_the_card(now);
         self.waiting.fetch_sub(done.iter().filter(|g| !g.held).map(|g| g.bytes).sum(), Relaxed);
         let shed: Vec<_> = {
             let mut shed = self.shed.lock().unwrap_or_else(|e| e.into_inner());
@@ -1229,6 +1406,8 @@ impl Textures {
             shed.drain(..over).collect()
         };
         self.tell_of_many(done.iter().map(|g| g.bytes).chain(shed.iter().map(|(_, t)| t.bytes)).sum());
+        done.iter().for_each(Gone::goes);
+        shed.iter().for_each(|(frame, t)| super::crash::goes(t.bytes, || format!("a depth texture's twins, let go in frame {frame}")));
         // (Freed outside the locks.)
         super::slow::freed((done, shed));
         if let Some(now) = stale::frame() {
@@ -1328,10 +1507,12 @@ impl Textures {
         let (there, bytes) = self.each().iter().fold((0, 0), |(n, all), t| (n + 1, all + t.all_bytes()));
         let twins = self.twins_line();
         let [rests, rest_bytes, woken] = [&c.rests, &c.rest_bytes, &c.woken].map(|n| n.load(Relaxed));
+        let [sleeps, sleep_bytes, awake] = [&c.sleeps, &c.sleep_bytes, &c.awake].map(|n| n.load(Relaxed));
         let [shares, share_bytes] = [&c.shares, &c.share_bytes].map(|n| n.load(Relaxed));
         let twins = format!(
-            "{twins}; {rests} with nothing in them gave {} MiB back ({woken} were written just then); {shares} the window shows in turn are another's, which gave {} MiB back",
+            "{twins}; {rests} with nothing in them gave {} MiB back ({woken} were written just then); {sleeps} old pictures with {} MiB left a full card, {awake} came back; {shares} the window shows in turn are another's, which gave {} MiB back",
             rest_bytes >> 20,
+            sleep_bytes >> 20,
             share_bytes >> 20
         );
         format!(
@@ -1381,13 +1562,15 @@ fn lies(all: &[(usize, Arc<Tex>)]) -> Vec<stale::Lies> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::render) mod tests {
     use super::*;
     use crate::render::testgpu::Gpu;
 
     thread_local! {
         /// What another thread does while a texture is made and not known yet ([`Textures::of`]).
         pub(super) static MEANWHILE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+        /// The layouts textures were made in on this thread, one after the other ([`Textures::create`]).
+        pub(in crate::render) static MADE_IN: std::cell::RefCell<Vec<D3D12_BARRIER_LAYOUT>> = const { std::cell::RefCell::new(Vec::new()) };
         /// In place of the switch ([`super::twins_when_written`]).
         pub(super) static WHEN_WRITTEN: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     }
@@ -1426,7 +1609,9 @@ mod tests {
         let told = born.clone();
         all.on_birth(Box::new(move |object| told.lock().unwrap().push(object)));
         let shape = words(3, 64, 64, 1, 1, 10, 1, TARGET);
+        let books = crate::render::ours::tests::own_books();
         let other = all.of(0x1000, &shape).unwrap();
+        assert_eq!(books.of(crate::render::ours::Kind::Drawn)[..2], [1, other.all_bytes()], "it is in the log's line of what is on the card");
         // (A lock held here would stop this thread for good.)
         let (find, seen) = (all.clone(), Arc::new(Mutex::new(None)));
         let first = seen.clone();

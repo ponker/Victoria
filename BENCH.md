@@ -1134,6 +1134,143 @@ in this folder.
   sha256 `1fa2f07f...`); it is the first world run of that build. No `base222.log` yet.
 
 
+## Tequila v1.0.0 performance ports (2026-12-30 local, 2026-12-31 UTC)
+
+- **Source.** The latest recompdev VODKA-lineage release on GTAHub is **Tequila v1.0.0** (`https://git.gtahub.st/github/recompdev--tequila`,
+  read-only mirror of `github.com/recompdev/tequila`; release 2026-12-30 04:02 UTC, tag `v1.0.0`, build
+  `e5ae11a553eb-20261230034931`). `git.gtahub.st/recompdev` has 0 repos and `skuza/vodka` is the older VODKA; the "VODKA 1.0.0
+  Community Revival" hits are other forks. Source tarball kept at `D:\Victoria-perf\tequila\tequila-v1.0.0.tar.gz`, extracted to
+  `D:\Victoria-perf\tequila\recompdev--tequila\`. Its native engine is a sibling fork of the same engine as our
+  `native/crates/victoria-native-pc` + `victoria-native-core` (heavily diverged), so each change was adapted, not copied. Many of its
+  v1.0.0 render items are already in our 2.2.5 base (`VICKI_PIPELINE_WAIT_MS`, `VICKI_KEEP_GRAPHICS_PIPELINES`, vendored
+  `fast-bcpack` BC7 decode).
+- **Ported (3, `native/` only, no Classic or shader change; credits in `docs/credits.md`; env rows in `docs/environment-variables.md`,
+  895 -> 898 `VICKI_*` rows; docs in `native/docs/PC_RENDER.md` "Local residency and the WDDM governor").**
+  - **WDDM D3DKMT VRAM governor** — `VICKI_MEMORY_GOVERNOR` (default on). New
+    `native/crates/victoria-native-pc/src/render/residency.rs` (this process's local segment group requested/demoted via
+    `D3DKMTQueryStatistics`, at most every 50 ms, and the adapter's local total) and `render/governor.rs` (fit estimate: 95 % of
+    dedicated memory less other processes' resident bytes, never above the DXGI budget; burst reserve 960 MiB, 640 MiB on cards of
+    7 GiB or less, 1,536 MiB from 10 to under 14 GiB; tight when free < reserve or >= 8 MiB demoted, recovers after 750 ms with
+    256 MiB more free and < 8 MiB demoted; urgent when free < 400 MiB (750 MiB once urgent) or >= 32 MiB demoted). Fed into
+    `card::look()` (`IS_SHORT |= tight || used > target`, `IS_FULL |= urgent`), `card::is_done_with()` (`|| urgent`),
+    `card::memory_line()` (WDDM figures ahead of DXGI's), the file worker's short flag (`files_card.rs` `Card::budget`:
+    `|| governor::pressured(used)` = tight, over target or urgent) and the host cache (`files.rs` `under_pressure`:
+    `|| governor::tight_on(used)`). Off: DXGI policy alone (target `u64::MAX`, no tight/urgent). Unsupported (Wine, unified memory,
+    multi-node, inconsistent counters): DXGI alone; a failed query is retried after 30 s. From tequila `render/governor.rs` +
+    `render/residency.rs` (after LarpSandwich Native / MochaMishu, GPL-3.0-or-later).
+  - **mimalloc purge delay by physical RAM** — `VICKI_MIMALLOC_PURGE_MS` (default `auto`: 5000 ms with > 20 GiB of installed RAM,
+    else 200 ms). New `native/crates/victoria-native-core/src/memory.rs` (stack only: `GetPhysicallyInstalledSystemMemory`, fallback
+    `GlobalMemoryStatusEx` + 512 MiB; stack-only `GetEnvironmentVariableW`, no allocator) + `pub mod memory` in lib.rs;
+    `native/apps/game/src/lib.rs` `begin()` sets `mi_option_set_default(GOES_BACK_AFTER, mimalloc_purge_delay_ms())` instead of the
+    fixed 200. From tequila `larp-core/src/large_pages.rs` (`purge_delay_for`), after larp-more-better v0.6.3 (GPL-3.0-or-later).
+  - **`ABOVE_NORMAL_PRIORITY_CLASS` process priority** — `VICKI_PC_PROCESS_PRIORITY` (default `auto`: from 14 logical processors;
+    `above`/`1`/`on`/`true`/`yes` always; `0`/`off`/`false`/`no`/`normal` never). `native/crates/victoria-native-pc/src/system/threads.rs`
+    `process()`: `SetPriorityClass(..., ABOVE_NORMAL_PRIORITY_CLASS)` unless the process is already at idle priority (the launcher
+    starts the game that way in tests). From tequila `system/threads.rs` (`want_above_normal_process`); the 5800XT has 8 C / 16 T,
+    so it applies here.
+- **Skipped (and why).** `fast-bcpack` 0.2.0 -> 0.2.1 (crates.io returns HTTP 403 here; 0.2.1 is not in the local cargo cache);
+  DualSense BT haptics wait (our `haptics/bluetooth.rs` already sleeps to the due time, no 1 ms spin); the deep render rewrites
+  and tequila-specific or visual items: `LARP_PC_STREAM_SMOOTH`, `LARP_PC_HAND_OVER`, `LARP_PC_BARRIER_V2`, `LARP_PC_ORDER_V2`,
+  `LARP_PC_RECORDER_V2`, `LARP_PC_VIEWS_V2`, `LARP_PC_BUFFERS_V2`, `LARP_PC_RT_V2`, `LARP_PC_DMA_FILES_V2`, `LARP_PC_FILE_NEW_MS`,
+  `LARP_PC_FILE_FINER_MIB`/`AT_ONCE_MIB`, `LARP_PC_RENDER_NEAR`, `LARP_PC_SL_KEEP_ON_CUT`, `LARP_PC_TEXTURE_FADE`,
+  `LARP_PC_VISIBLE_GUARD`, `LARP_PC_EARLY_HEAPS`, `LARP_SHARED_PAGES`, `LARP_PC_TURN_SMOOTH`, DLSS reset retirement, depth
+  twins/spare heap, 15 native shaders, XeSS/OptiScaler, RenoDX.4 HDR, full ultrawide, launcher UI/F10/mods.
+- **Checks.** `cargo check --locked --offline -p victoria-native-core -p victoria-native-pc -p victoria-native --lib` exit 0 (only
+  pre-existing warnings). Focused tests (`cargo test --locked --offline -p victoria-native-pc --lib`, dev profile):
+  `render::governor::` 7 passed; `render::residency::` 3 passed, 1 ignored (the live WDDM query test ran ok on this machine's
+  card); `system::threads::` 7 passed (incl. `process_priority_gates_auto_to_14_plus_threads_and_honors_overrides`);
+  `render::files::tests::` `cache_pressure_threshold_separates_8_and_11_gib_runs` + `governor_pressure_reaches_the_host_cache` 2
+  passed; `victoria-native-core` `memory::` 1 passed. Data check rc 0 on the 14 changed/new files. One `freebuff-auditor` pass
+  before the build: its main finding (the file worker's `files_card.rs` `Card::budget` short flag and `files.rs` `under_pressure`
+  did not see the governor) was fixed and tested; its `PC_RENDER.md` doc gap filled.
+- **Build.** `scripts/build_native.ps1 -Out D:\Victoria-Bench\native -Core D:\Victoria-Bench\d3d12\D3D12Core.dll
+  -TargetDir D:\Victoria-Bench\native\target` with `VICKI_NATIVE_OPUS_SRC` / `VICKI_NATIVE_DEFLATE_SRC` set, exit 0 (engine
+  release 4m 23s, `D:\Victoria-perf\build_native_tequila.log`; pack script cached, `make-pack.exe` unchanged):
+  `victoria-native.exe` 904,192 B sha256 `521dc6afbb6dd4dc...`, `victoria_native.dll` 28,571,136 B `b820ca31160534b2...`
+  (was `a128066834355e41...` / `d91d3aa73479dfb6...`), `make-pack.exe` 33,526,272 B `4f6ead0b2ba31eb0...` unchanged,
+  `D3D12\D3D12Core.dll` 4,874,024 B `70a6d47d...` unchanged; builder-path check passed.
+- **Not run / cache.** No game, launcher or native-engine start this session for this port, so no log line and no A/B
+  measurement of the governor, priority or purge delay (unit tests + build only). No shader or Classic change: no shader-cache
+  impact; the native engine's caches are unchanged. Working tree dirty 1,715 entries, 302 untracked (3 new files: `memory.rs`,
+  `governor.rs`, `residency.rs`).
+
+## Mandy v2.2.5 base (2026-12-30 local)
+
+- **What came in.** The working tree was brought from Mandy v2.2.4 to v2.2.5
+  (`python -I D:\Victoria-perf\mandy_cherry.py apply v2.2.5 --base v2.2.4 --repo D:\Victoria-Bench`; the bench
+  folder was renamed from `D:\Victoria-Mandy-Bench` to `D:\Victoria-Bench`, so the script took `--repo`): 489 changed
+  files = 79 new, 327 clean, 61 three-way merges, 12 conflicts, 10 upstream removals (left alone; 2 of them were in
+  our tree: `native/crates/victoria-native-pc/shaders/rr_skin.hlsl`, `native/crates/victoria-native-pc/src/render/rr/skin.rs`),
+  467 files written (`mandy_report_v225.txt`, `mandy_apply_v225.txt`). 2.2.5 (release notes: "Fewer lost cards, a
+  finer picture"; the first start prepares some shaders again, once only) brings: a new crate `crates/victoria-wide`
+  (11 files: arcade, bars, overlays, pages, ...); new `apps/victoria` modules (`cutscene_question.rs`, `light_cache.rs`,
+  `lists_of_returns.rs`, `many_doors.rs`, `named_room.rs`, `no_model.rs`, `sound_effects.rs`, `tree_reflections.rs`,
+  `trees.rs`, `vehicle_search.rs`, `world_clear.rs`); `crates/victoria-gpu/src/regeneration/` (`compose.hlsl`,
+  `split.hlsl`, `pass.rs`, `sdk.rs`, `tests.rs`) and `regeneration.rs`, `dlss/by_mode.rs`, `cardmem/whole.rs`,
+  `queues/one.rs`, `host/upload_prelude.rs`, `ambient/hour.rs`; FSR Ray Regeneration (`victoria-shader` `emit/by_hash/moved.rs`,
+  `tests/skin_tiles.rs`, new `shaders/replace/sound_rays.hlsli`); 225 `native/` files (27 new, 189 clean, 6 merge,
+  3 removed); 26 new `VICKI_*` rows in `docs/environment-variables.md` (856 -> 882: `VICKI_CABLES_WHOLE`,
+  `VICKI_CUTSCENE_QUESTION`, `VICKI_DLSS_NR_FORCE`, `VICKI_FAR_TREES_FADE`, `VICKI_FSR_RR`, `VICKI_LIGHT_CACHE_CLEAR`,
+  `VICKI_LISTS_OF_RETURNS`, `VICKI_LOADS_SOONER`, `VICKI_MANY_DOORS`, `VICKI_NAMED_ROOM`, `VICKI_NO_MODEL`,
+  `VICKI_PRELUDE_UPLOADS`, `VICKI_QUIET_BEHIND`, `VICKI_RAY_SOUND`, `VICKI_REFLEX_WITHIN`, `VICKI_RR_RAW_GRAIN`,
+  `VICKI_RT_TREE_DISTANCE`, `VICKI_SOONER_GRIDS`, `VICKI_SOONER_LINES`, `VICKI_SOONER_MARKS`, `VICKI_SOONER_STAGES`,
+  `VICKI_SOUND_EFFECTS`, `VICKI_STATIC_ANISO`, `VICKI_TREES_STAY`, `VICKI_VEHICLE_SEARCH`, `VICKI_WORLD_CLEAR`); the
+  2.2.5 release notes JSON (`launcher/src/lib/news/releases/2.2.5.json`); the reference Tauri launcher updates
+  (`launcher/src`, `launcher/src-tauri`, `launcher/README.md`, `launcher/package.json`); the active glass launcher is
+  not touched by upstream and only got its version lines 2.2.5.
+- **Conflicts resolved by hand (12).** `crates/victoria-gpu/src/overlay/panel.rs`: the fork's release-HUD panel
+  (`larp_overlay::perf::{Cpu, Full, PerfView}`, `super::perf::{LOWS_SPAN_MS, Times}`, `perf_view::paint`) kept whole;
+  2.2.5's rewrite of the F1-look panel (`victoria_menu::hud::{Kinds, PanelData, Ram}`, `Minute`, `preset()`, `kinds()`)
+  not taken. `crates/victoria-gpu/src/host.rs`: 2.2.5's `if !ahead.leads { self.copy_early(..) }` guard and comment,
+  with the fork's `VICKI_COPY_EARLY`, on by default in this fork. `README.md`: 2.2.5's Tequila credit names (WingVIn,
+  KittenSX) and the fork's Menyoo DX12 line ("the base of the debug menu"). `docs/releases.md`: the fork's package text
+  with 2.2.5. `docs/troubleshooting-and-crashes.md`: the fork's `series-x` console profile wording plus 2.2.5's arena
+  bullet (`rdx = 0x3fa`) and its "before the next version" fix. `docs/controls-and-input.md`: 2.2.5's VISE bullet, with
+  `%LOCALAPPDATA%\Victoria\mods` and "Victoria starts `vise\vise_core.dll`". `docs/environment-variables.md`: 2.2.5's
+  rows, keeping the fork's "normally started by `Victoria Launcher.exe` with the console profile chosen there",
+  "Victoria's own path" and `%LOCALAPPDATA%\Victoria\` paths; the stale fork copy of the `VICKI_CACHE_CLEANUP` row was
+  replaced by 2.2.5's (it matches the code: "Older versions' shaders are removed", `recipes-done.txt`).
+  `locales/ru.json`: 2.2.5 values plus the fork's 9 branding keys (0 overlap; 1,275 keys); all 11 locale files parse
+  and the other 10 kept their 7-13 fork keys and 24 upstream keys each (`loc_check_225.py`). `launcher/src/lib/settings/holds.ts`,
+  `holds.test.ts`: raw 2.2.5 (Mandy lifted the `tree_quality` hold). `launcher/src/lib/backend/types.ts`: raw 2.2.5 with
+  the fork's `victoria.exe` comment line. `Cargo.lock`: the 2.2.5 lock + `larp-overlay` (2.2.5) and its 8 packages
+  (`adler2`, `crc32fast`, `fdeflate`, `flate2`, `miniz_oxide` 0.8.9 and 0.9.1, `png`, `simd-adler32`), then fixed by cargo
+  (`cargo metadata`): 168 packages, 22 workspace packages at 2.2.5, no `larp-overlay` lost (`resolve_225.py`).
+  `fork_keep_check_225.py`: the only fork lines not carried over are the ones these resolutions replace on purpose
+  (the `run` row's launcher wording is kept with 2.2.5's `--card-budget` text, `docs/releases.md` version lines, the
+  stale `VICKI_CACHE_CLEANUP` row, and the removed `tree_quality` hold of the reference launcher).
+- **Fork fixes found by the build and tests (test code only).** `native/crates/victoria-native-menu/src/tests.rs`:
+  `HeardWithPin` (new in 2.2.5) now implements the fork's `Engine` (`restart(small, pro)` and `pro_console`).
+  `crates/victoria-gpu/src/overlay/facts.rs`: the `the_processors_use_comes_from_the_second_sample_on` test spun 5M
+  turns, which in a release build ends inside one clock tick of the process's own time (own share read 0); it now
+  spins 50 ms of wall time. No shipped code changed after the builds.
+- **Builds and checks.** Classic `cargo build --release -p victoria`: exit 0 in 5m 47s (`build_classic225.log`); root
+  `victoria.exe` = `target\release\victoria.exe` (50,570,752 B, sha256
+  `103e49233ff5d66b2325b48bc7b3c3088b57df67a918bbba10902604d0641f7d`, `--version` -> `victoria 2.2.5`); root
+  `shader-replace/` equals `target\shader-replace\` (`diff -rq` clean, 911 files; 119 `.dxil` files have new bytes).
+  Glass launcher: `cargo test --locked --offline` 84 passed (`glass_test_225.log`); `cargo build --locked --offline --release`
+  exit 0 in 2m 09s (`build_glass225.log`); root `Victoria Launcher.exe` = `launcher\victoria-glass\target\release\victoria-glass.exe`
+  (14,381,568 B, sha256 `4abf6664d7bea50c2a58910bbda4d9f779b6930e78f9f713a7bcb870521fd517`); the old exe was renamed
+  `Victoria Launcher.old.exe` because the previous launcher window (PID 29524) was still open. Native engine:
+  `scripts/build_native.ps1 -Out D:\Victoria-Bench\native -Core D:\Victoria-Bench\d3d12\D3D12Core.dll -TargetDir D:\Victoria-Bench\native\target`
+  exit 0 in 5m 50s (engine workspace) + 3m 11s (pack), `build_native225.log` (with `VICKI_NATIVE_OPUS_SRC=D:\Victoria-Bench\native\third-party\opus-1.5.2`
+  and `VICKI_NATIVE_DEFLATE_SRC=D:\Victoria-Bench\native\third-party\libdeflate-1.27` for the cached build scripts made in
+  the old folder name): `victoria-native.exe` 904,192 B (sha256 `a128066834355e41cf45fabb0ce1b1c0e80bc790dd57f2fb19db0cb5d6a36132`),
+  `victoria_native.dll` 28,559,360 B (`d91d3aa73479dfb697865111822ffa797b07865d3f475bb772d3167c31ebab06`), `make-pack.exe`
+  33,526,272 B (`4f6ead0b2ba31eb025b35f72145a57fad7d5dcd3517c7a6e4a18f9027b87e4a7`), `D3D12\D3D12Core.dll` 4,874,024 B
+  (`70a6d47d...`, unchanged); the script's builder-path check passed. Data check `tools/no-game-data/check_no_game_data.py`
+  rc 0 on the changed files that exist. Locale JSON files all parse. Focused tests: `cargo test --release -p victoria-gpu --lib -- overlay::`
+  71 passed, 2 ignored, 0 failed (`gpu_overlay_test225b.log`); `cargo test --release -p victoria --bin victoria -- first_start:: native::`
+  44 passed, 5 ignored, 0 failed (`victoria_test225.log`); `cargo test --locked --offline -p victoria-native-menu` (in `native/`)
+  69 passed, 0 failed (`native_menu_test225b.log`, 310 s). README, `docs/faq.md`, `docs/setup-and-quickstart.md`,
+  `docs/releases.md`, `tools/release/README.md` and glass launcher `pages.rs` (About/version lines) say 2.2.5.
+- **Cache impact and what was not run.** 119 replacement shaders were rebuilt with new bytes and 2.2.5's notes say the
+  first start prepares some shaders again, once only; the next Classic start re-translates the changed shaders and
+  prepares the affected pipelines again (minutes). The native engine's own cache (`%LOCALAPPDATA%\Victoria\cache\native`)
+  prepares again for the new engine; its first start can take minutes. No game, launcher window or native-engine start
+  was done in this session; the glass launcher UI, the F1 menu and the reskinned F3 panel were not viewed. `base222` has
+  not run; `run_id.txt` stays `base222`.
+
 ## Mandy v2.2.4 base (2026-12-28 local)
 
 - **What came in.** The working tree was brought from Mandy v2.2.2 to v2.2.4 (2.2.3 and 2.2.4 together;
@@ -1417,6 +1554,182 @@ in this folder.
   history and the `v0.2.0` tags kept; no force push). Tag `v2.2.4` on both repos. No binaries, runtime packages
   or game data are committed; the local bench tag `v2.2.4` and the release commits were made with the
   passthrough identity `ponker <ponker@users.noreply.github.com>`.
-- **Release:** GitHub release `v2.2.4` and GTA HUB release `v2.2.4` with `Victoria-v2.2.4-win64.zip` and
-  `SHA256SUMS.txt` (the GTA HUB zip upload is attempted; if the server refuses the big zip, the release stays
-  there without it for a manual upload). Build output: `D:\Victoria-Release\v2.2.4\`.
+- **Release (done 2026-12-29):** GitHub release `v2.2.4` (https://github.com/ponker/Victoria/releases/tag/v2.2.4)
+  holds `Victoria-v2.2.4-win64.zip` (424,330,502 B, SHA-256
+  `ef7254af37f5bc4befd8165e6f0fa848fe884275acde9f0b6f5665a05dc84982`) and `SHA256SUMS.txt` (92 B). GTA HUB
+  release `v2.2.4` (https://git.gtahub.st/rewarded/Victoria/releases/tag/v2.2.4, id 27130) holds
+  `SHA256SUMS.txt` (asset id 26325, 92 B) only: the zip upload through the Forgejo API was cut by the server
+  after about 160-190 MB (`ConnectionAbortedError` 10053; the same failure left the v0.2.0 zip asset at 0
+  bytes), so **the zip has to be uploaded to the GTA HUB release by hand**. Checks: `--verify` passed on the
+  folder, on the zip and on a fresh extraction of the zip (1,146 files in the manifest, every hash; folder
+  771,439,088 B including `SHA256SUMS.txt`). Build output: `D:\Victoria-Release\v2.2.4\`.
+- **Release commits:** GitHub `victoria-base` = `cb3ccc064af6f95aae187ef0d509b9124d74fe33` (tag `v2.2.4`),
+  GTA HUB `victoria-base` = `5d723242afa6ac8358697cb3dc61b710d5415812` (tag `v2.2.4`, same tree); both trees are
+  `04de87b0809b7a5d6c0e428e72eb9ffea822d49b`.
+
+## Glass launcher: ENGINE swap control on rust-glass (2026-12-29)
+
+- **Request.** The native switcher (the CLASSIC | NATIVE capsule in the bottom-right ENGINE box on
+  Home) did not use rust-glass like the rest of the boxes.
+- **Fix (`launcher\victoria-glass\src\pages.rs`, `home_boxes`).** The ENGINE box itself already drew with
+  `Glass::new(rect, corner, theme.regular)` like the other five boxes. Its swap control did not: the lit
+  half was a flat `p.fill` + `p.stroke` capsule. The lit half is now a rust-glass element: a `Glass`
+  capsule with `theme.regular`, tinted white (`0.26 + 0.08 * sel_hov`, strength follows the hover on the
+  active half), prepared with `ctx.prepare_glass(Id::new("home-engine-glass"), ...)`, painted with
+  `p.glass(&g)` over the dark track, then a thin stroke and the CLASSIC/NATIVE labels. It still slides on
+  `home-engine-swap` with the same rectangle. Hit areas, label colours and the switch logic are unchanged.
+- **Checks and build.** Launcher `cargo test --locked` 83 passed, 0 failed; `cargo build --locked
+  --release --offline` exit 0 (2m 18s); root `Victoria Launcher.exe` = target 14,375,424 B, sha256
+  `62b335b57007338a71399288256b9fe59d9d65b887bd9eaa84e8c9921e0a0a41`; data check rc 0. Headless stills
+  viewed (1360x860, RTX 2080 Ti): ENGINE box open, CLASSIC lit, NATIVE lit, active half hovered.
+  **Not tried by hand:** live window. The v2.2.4 release zip and repos were not rebuilt (they keep the
+  launcher before this fix).
+
+## READMEs rewritten without the game title (2026-12-29)
+
+- **Request.** The READMEs of both release repos were all about the game
+  (headline, intro, requirements, command examples, credits, Discord link).
+  Rewrite them from the GitHub description: a stability and performance
+  based fork of a fork of a fork for native GDK titles on older CPU-bound
+  hardware; debug menu = re-skinned Menyoo by joeplenty (F4); frame
+  generation and upscaling with OptiScaler and MFG Unlocker.
+- **User edits already on the remotes.** Before this push, GitHub
+  `victoria-base` was `f31c249b4` (3 README commits: headline "Any GDK title
+  running on Windows, from your own copy.", removed the "Want to contribute?
+  Only at git.getmandy.ch" block, "based on Mandy 2.0.0+") and GTA HUB
+  `victoria-base` was `854f61b01` (two of those edits). All kept.
+- **Files (tree `000f66eb65ade9ebe14068a178e2295afff382d8` on both repos):**
+  `README.md` (rewritten: headline kept from the user edit; intro now uses
+  the description wording; no game title, publisher, `game_scarlett_master.exe`,
+  Discord invite code `GrandTheftPC` or "upstream Leonida project"; launcher
+  section now matches the glass launcher's 7-tab rail + About; `PC Setup`
+  references gone; version line "based on Mandy 2.0.0+"),
+  `tools/release/package-README.md` (same, launcher page list updated to the
+  glass launcher, Discord line removed), `launcher/README-LINUX.md` (one
+  line), `docs/launchers/README.md` (one line). Scan of the 4 files: no game
+  or publisher title left.
+- **Commits and push (no force push; temp index in `D:\Victoria-perf`; bench
+  index and working tree untouched apart from the 4 edited files).** The
+  first push was rejected because both remotes had moved (the user edits
+  above); fetched the new heads and rebuilt the commits on top of them.
+  GitHub `victoria-base` = `163092fa0dc873d7bdeeb594adfad68bf0481804` (parent
+  `f31c249b4`); GTA HUB `victoria-base` =
+  `80d6d516c19c1ac6489db5120d4df7d8a1eb64f3` (parent `854f61b01`); both trees
+  `000f66eb65ade9ebe14068a178e2295afff382d8`. `git ls-remote` confirmed both.
+  Tags `v2.2.4` not moved (still `cb3ccc064` / `5d723242a`, old README).
+- **Not done:** release zip `Victoria-v2.2.4-win64.zip` and its package
+  README still hold the old game-named README; `docs/*.md`, `AGENTS.md`,
+  `BENCH.md`, `tools/release/package.py`, the release bodies on both repos
+  and the launcher About page (`launcher/victoria-glass/src/pages.rs`) still
+  name the game.
+
+## Runtime logs: classic and native, and where to start on performance (2026-12-29; reviewed 12:25 local)
+
+- **Logs read.** Native: `%LOCALAPPDATA%\Victoria\cache\native\logs\native.log` (2,433,705 B; one
+  session 00:44:37-00:54:09 local / 08:44:37-08:54:09 UTC, started from the glass launcher with
+  `VICKI_NATIVE=1`; dev build `7e1d36f8cb8a-dirty`, game 1.0.2.1, RTX 2080 Ti, Ryzen 7 5800XT, 31.9 GiB,
+  Windows 11 22631). Classic: `RTXMFG-victoria-10272215B1ADB22C.log` (latest: 22:06:08-22:15:20 local),
+  `.previous.log` (21:57:51-22:05:03) and `.previous2.log` (21:54:22-21:56:59), all `victoria.exe` 2.2.4.0
+  with MFG Unlocker 1.7.3, Streamline 2.14.16 and DLSS-G 310.9.16. `%LOCALAPPDATA%\Victoria\logs\launcher.log`
+  holds only the native start (16 lines): the launcher writes it over the last run, so the 2.2.4 Classic
+  runtime output is gone. No run exists after 00:54 local.
+- **Settings in all three** (`settings.ini`, mtime 00:46 local; the classic DLSS create line matches output
+  and render size): 1920x1080 output; DLSS preset K ultra quality (classic 1472x832, native 1480x832);
+  frame generation 3x (classic follow 3x; native 2 generated by DLSS through Streamline); ray tracing on,
+  Ray Reconstruction off; reflex 2 / boost; HDR off; `frame_rate = unlimited`, `desired_fps = 60`;
+  crowd/traffic 50%, grass_lod 0.25, object_detail_distance 0.25, the texture-distance cuts,
+  texture_sharpness full, no_vignette on, hud_scale 75%. This is not the Bench Speed Work target (DLSS
+  Quality = 1280x720, grass 0.5): it is 1.37x the pixels.
+- **Classic (2.2.4) numbers.** The RTXMFG logs have no frame-time lines. From the State heartbeats (every
+  ~60 s; DLSS-G evaluates are ~2.1 per game frame as in the earlier comparisons, and presents = shown =
+  3x real): latest session in world (~22:07:03-22:15:20): game line **~24-27 fps** (evaluates 50.0-57.5/s),
+  shown 75-86/s; previous session 22:00-22:05: game line **~25.5-28.5 fps** (evaluates 53.5-59.9/s), shown
+  80-89/s. No p95/p99, card busy or CPU data for 2.2.4; the latency monitor said `frames=0 ... no_outputs=126..286`
+  all session. No frame-time, card-busy or CPU data exists for Classic 2.2.4. The older arms (`base221` on the
+  2.2.1 build, 25.33 fps at 1280x720; and the staged, never-run `base222`, a label set for the 2.2.2 build) are
+  old bases and are not used for comparison in this review (user, 2026-12-29).
+- **Native (2.2.4) numbers, in world (~08:45:50-08:54:09).** Avg **29.3 fps** (5-s window medians 28.7,
+  range 15.3-42.0; last two minutes 31.6-33.0), 34.7 ms a frame; half of the frames within 29.9-30.1 ms,
+  99 in 100 within ~105 ms, 999 in 1000 within ~205 ms; shown with the generated frames ~87/s (84-99
+  typical). Frames over 50 ms: **1,746** in 8m20s (~3.5/s, ~12% of frames; median 63 ms, p90 94 ms); 130
+  frames over 100 ms (avg 183 ms); 9 frames of 300 ms or more: 398, 363, 315, 447 ms at 08:46:17-08:49:05,
+  1,149 ms at 08:50:37, and 1,121 + 690 + 387 + 472 ms at 08:52:55-08:52:58.
+- **Native limiters.** Not the CPU (this program ~1.5-2.0 of 16 processors in usual frames, 4.4 median
+  while long frames are served; the driver's own D3D Background threads use 0.8-1.65 CPU-s/s through most
+  of the session, 0.24 at the end), not paging (0-0.6 MiB read in long frames), not the 144 Hz screen
+  (`stay_under_screen` allows 46 real / 138 shown frames at 3x), not card memory (5.7-6.3 GiB of 10.3 GiB).
+  The card worked **19-25 ms per frame** on the graphics queue (median 22.6 ms; probe at 08:52:46: 77%
+  busy, 213 W, 69 C, 1910 MHz, PCIe 3 x16, power limit holding once): 65-75% of a 33 ms frame. The engine's
+  thread: tick 18.2 ms wall, only 1.0 ms running (17.2 blocked), then a 13.2 ms gap (10.7 not running;
+  Reflex sleeps 11.8-13.1 ms before each tick); longest tick 141 ms. Long frames: **87% of the excess over
+  usual is "unexplained"**; named: asleep until the card was so far 983 frames (avg 15.1 ms, max 687),
+  waiting for graphics programs 72 (avg 96 ms, max 621), handing the picture over 484 (avg 3.5 ms), buffers
+  and lists small. Every hitch of 300 ms or more but two (the 690 ms card wait and the 387 ms one in the
+  08:52:55 cluster) had a pipeline wait; that cluster also made 78 MiB of textures anew. Pipelines: the
+  prepare step compiled everything before play (18,862; 52 cannot be; `native-pipelines2.log`), yet in play
+  6,458 more were made from disk (5,948 at 08:44:58 -> 6,458 at 08:54:02; 71.6 s of thread time, longest
+  single one 2.6 s; 419 waiting at 08:44:51 -> 0 at 08:44:54). Title and menus ran 150-217 fps; entering
+  the world had 0.9-1.1 s pipeline stalls.
+- **Where to start.**
+  1. **Native: name the blocked tick with one diagnostic run.** `VICKI_NATIVE_RENDER_LOOKS=1` (thread
+     stacks and timed driver calls), `VICKI_NATIVE_PHASE_STATS=1`, `VICKI_NATIVE_WAITS=1`
+     (`native/docs/PC_RENDER.md`, "Long frames"). The loss is not throughput: the card is ~70% busy, the
+     engine thread runs 1 of 18 ms and sleeps ~13 ms in Reflex, yet 12% of frames are over 50 ms and 87%
+     of that is unattributed. A quick A/B with frame generation at 2x or off would also show whether the
+     3x DLSS-G path is what holds the tick.
+  2. **Native: remove the pipeline waits in play.** Deterministic, and the cause of the 1.1 s hitches.
+     Find why 6,458 pipelines are still made during play after the 18,862-pipeline prepare (`drawn.bin`
+     order, the "usual" and elsewhere lists, `VICKI_NATIVE_PRELOAD`, `VICKI_NATIVE_PIPELINES_IN_PLAY=2`).
+  3. **Classic: no frame data exists yet for 2.2.4.** The old `base221` (2.2.1) and `base222` (2.2.2) arms are
+     not comparable, so this review draws no Classic conclusion beyond the heartbeat rates. When a Classic
+     2.2.4 run is made, keep its runtime output: `app.rs` writes `launcher.log` over the last run, so copy it
+     after the run or start Classic through `run_test.cmd` under a fresh run id. Mind the settings: current is
+     ultra quality (1472x832) and lower detail, not the A/B target (Quality 1280x720).
+  4. **Next action:** the user runs native with the diagnostic launch flags and says when to pull the log.
+
+## Native run 13:41-13:47 local: diagnostic flags did not run, pipeline answers (2026-12-29; reviewed 14:1x local)
+
+- **Run.** `%LOCALAPPDATA%\Victoria\cache\native\logs\native.log` (1,442,015 B, 21:41:28-21:47:38 UTC = 13:41:28-13:47:38 local, 3,559 lines), build `7e1d36f8cb8a-dirty`, RTX 2080 Ti driver 621.47 (32.0.16.2147), 1920x1080 DLSS K from 1480x832, rays on, RR off, 3x FG via Streamline 2.14.16, MFG Unlocker 1.7.3, Resizable BAR off. Started from the glass launcher: `launcher.log` shows `victoria.exe run ... --execute --console series-x -- -skipToIIS`, and its `launch` line lists `VICKI_NATIVE_RENDER_LOOKS=1 VICKI_NATIVE_PHASE_STATS=1 VICKI_NATIVE_WAITS=1`.
+- **The three diagnostic flags did not take effect.** No `long frames: every thread is looked at while one goes on` (`render::looks`), no `phases: a line every 10 s ...` (`engine::phases`), and `engine::waits` says `its waits are not counted`. Cause: `%APPDATA%\Victoria\launcher.json` `advanced` = `VICKI_CARD_TIMES=light VICKI_NATIVE_RENDER_LOOKS=1 VICKI_NATIVE_PHASE_STATS=1 VICKI_NATIVE_WAITS=1` (spaces); `parse_advanced` in `launcher/victoria-glass/src/commands.rs` splits only on `;`, `\r`, `\n`, so the whole text became ONE variable `VICKI_CARD_TIMES` with value `light VICKI_NATIVE_RENDER_LOOKS=1 ...` (`header::launch_line` prints `name=value` unquoted, so it looked like four). Fix: `VICKI_CARD_TIMES=light; VICKI_NATIVE_RENDER_LOOKS=1; VICKI_NATIVE_PHASE_STATS=1; VICKI_NATIVE_WAITS=1`. No file was changed. A rerun is needed for stacks, engine waits and phases.
+- **Pipelines (this run).** 21:41:35 `up to 5110 pipelines are made while the game loads: 16.5 of 31.9 GiB free, 42.8 with page file` (limit = min((16.5-14) GiB/512 KiB = 5,120; 8,192 - ROOM 2,048 = 6,144) = 5,110). `made ahead: of 3042 pipelines this PC drew with, and 0 more that runs usually draw with`; `2068 pipelines nothing was drawn with yet are made ahead, after 6.0 s` (21:41:43.29). 21:41:44 summary: 5,058 made in 44,541 ms of threads (longest 2,745 ms), all 5,058 from disk, 52 failed, 0 waiting, 0 draws left out. World starts 21:42:03 (745 draws, 107 fps row; 21:42:08 33.7 fps, 3,363 draws). End 21:47:31: **5,456 made** in 62,028 ms of threads, 5,454 from disk in 61,925 ms + 2 compiled new (54.7 ms), 52 failed, 0 draws left out, **waited 15,681 ms, 0 of them were being made ahead**, 1,429 root signatures, 129,026 kept on disk, 3,522 drawn with so far. In play: **+398 made = 396 from disk + 2 compiled** (17,432 ms threads / 396 = **44 ms each**; load: 44,541/5,058 = 8.8 ms each; 5-s averages 2-142 ms).
+- **Waits (64 lines = TOLD cap, 21:42:47-21:44:14 only).** All `from disk`; 21-322 ms (median 73, sum 7,066; >=100: 27; >=200: 9; >=300: 2: 319 ms mesh 96666760385f34d6 at 21:42:49, 322 ms mesh 795eb95b2e490311 with quad mask pixel 176f07dcb0b3489d at 21:43:29); its thread at work **79-99 %** (median 97 %); kinds: mesh with pixel 46, mesh alone 4, mesh with quad mask pixel 11, vertex with pixel 3. Frames: 7466 692.7 ms at 21:44:14.26 = 5 program waits, 868.0 ms all threads; 7484 649.9 = 5 waits, 789.9 ms; 7728 657.4 = 4 waits, 630.1 ms; 5158 603.0 = 14 waits, 550.8 ms (longest 87.1); 4931 346.6 = 2 waits, 461.9 ms (longest 318.7). Big `waited` jumps per window: +2,224 ms (21:44:17), +1,626 (21:44:04), +1,540 (21:47:04), +1,286 (21:45:44).
+- **World performance (21:42:08-21:47:35, 67 host samples).** Mean 30.85 fps / 33.7 ms; from 21:43: 29.5 fps, 34.3 ms; 33 of 67 samples under 30 fps (29 of 55 after 21:43), min 20.6; shown fps with generated frames mean 91.9 (min 27, max 114); draws/frame mean 3,572 (2,348-5,452). Present windows: median of medians ~27-31 ms; median of p99 107.3 ms; longest up to 692.7 ms. Card worked 22.9 ms/frame on the graphics queue (15.6-29.2). Probe 21:47:37: 1917 MHz, 237 W, 72 C, 90 % busy, power limit 6 of 6 (power-capped). Engine thread: 300 ticks/10 s, avg 15-28 ms with 1.0-1.1 ms at work, longest 89-693 ms; Reflex sleeps 9-16 ms each (longest 17-33). Driver's own threads: 81-1,599 ms CPU/s lately, median 862 (mean 880) = ~0.9 core busy all run. Long frames in world: **866** (all >50 ms; median 73; >=100: 185; >=200: 37; >=300: 18; >=500: 4; excess over usual 53.3 s); Streamline logged `Frame rate over 100.00ms, reseting frame timer` 194 times. Longest hold: **waiting for graphics programs** top in 67 frames (92 frames have one; sum of longest 9,843 ms, up to 377.7 ms; 39 frames with longest >=100 ms; excess of these 92 frames 13.2 s = 25 % of the 53.3 s); **asleep until the card was so far** top in 91 (up to 422 ms; 62 of 91 within 2 s after a program-wait frame); **unexplained** top in 677 (excess 33.4 s = 63 %): in 675 of 677 the engine's tick was >= half the excess (tick median 62.5 ms, 1 ms at work) = the engine's own thread blocked inside its tick, not in any layer-timed wait (waits not counted, no stacks: flags inactive). Only 2 took-lines mention `programs from disk that stood still` (>50 % asleep at Windows' file lock): no standing at the D3DSCache lock here.
+- **Why pipelines are still made in play after the prepare.**
+  - Prepare (`native-pipelines2.log`, 06:22-06:30 UTC, 14 threads) compiles the recipe list to the driver's blobs: 110,205 recipes = 91,291 there + 18,862 compiled in 7.7 min (6,379,028 ms threads; 52 cannot be); 129,024 kept in `pipelines.bin` (4.55 GB) + `pipelines.list`. It keeps no made PSOs (they live in one device/process only) and on this PC has no finished half: line 12 `neither Windows nor the driver has a place for what is finished`; at its end the driver/Windows files are only `NVIDIA\DXCache\0002a9cd6b24a28b.nvph` and `7c2aa9cd6b24a28c.nvph`. `%LOCALAPPDATA%\D3DSCache` has 55 folders with only `<GUID>.idx/.val/.lock` (5.2 MB), zero `*.dxcache` (`*_VEN_*.dxcache`); `pipelines\pc` has no `finished-*.bin`; `ready-e7c25905e85282dc.bin` (48 B, Dec 28 22:30) is the empty-place marker. `Place::file` (driver.rs:369) needs a `*.dxcache` with `_VEN_` in a `D3DSCache\<number>` folder; `Place::among` (used only by the prepare) gets None.
+  - Every start makes PSO objects in its own device: `drawn.bin` (this PC's history) 3,042 + `usual` list 0 + preload `likely()` 2,068 (= 5,110 limit - 3,042; order: `in_order`, no kind 0, compute first, then kind 3 before 4, 4 before rest) = 5,110 asked, 52 refused, 5,058 made = 4.6 % of 110,205. Each PSO costs the driver 0.2-0.5 MB of ordinary memory (8,192 may stay on 32 GiB; 2,048 kept free; preload stops below 14 GiB free RAM at start: 16.5 GiB -> 5,110; the 00:44 run made 5,948 at load). The rest are made on first draw (`Programs::ready` -> `Pipelines::get(..., NOW)`): +398 in 5.45 min here (396 from blob + 2 "no list has" via `met.rs`: mesh dc558575abd66af2, mesh da82357584055c94 with pixel 535d95cf750932c6 at 21:45:17), 3,522 drawn with at the end (+465). 00:44 run: 5,948 at 08:44:58 (load) + 510 in play = 6,458 (the earlier note's "6,458 in play" was the end total; only ~510 were in play). The 2 ahead threads were never on a pipeline a draw wanted (0 ahead hits, `raised` 0 in every summary).
+  - Why from disk is slow here: the blob is 5/6 of the compiler's work; the second half (the code the card runs) lives only in Windows' D3DSCache file, and this PC has none, so each make from a blob redoes it: maker thread 79-99 % on CPU inside `CreatePipelineState`, 44 ms avg in play (docs table: 568 blobs = 27.5 s = 48 ms each, second start 0.9 s), driver's background threads ~0.9 CPU-s/s. A draw waits on `Made::wait(5 s)` (`VICKI_NATIVE_RENDER_WAIT=0` disables) for each new pipeline its draws use; a frame with 5-14 such waits takes 0.3-0.9 s here (0.35-0.69 s; 1.1 s in the 00:44 run); right after, 1-3 frames are long with `asleep until the card was so far`.
+- **Next:** rerun native with the flags separated by semicolons in the launcher Advanced field; check `native.log` for `its waits are counted`, `long frames: every thread is looked at while one goes on` and `phases: a line every 10 s` before saving the log. Nothing was run or changed for this review.
+
+## Native rerun 14:28-14:38 local with the diagnostic flags on: engine waits, phases, looks (2026-12-29; reviewed 14:55 local)
+
+- **Run.** Game started from the glass launcher after fixing `%APPDATA%\Victoria\launcher.json` `advanced` = `VICKI_CARD_TIMES=light; VICKI_NATIVE_RENDER_LOOKS=1; VICKI_NATIVE_PHASE_STATS=1; VICKI_NATIVE_WAITS=1` and restarting the launcher (the old `Victoria Launcher.exe` pid 35432 sat minimized; graceful close did not end it, `taskkill /F` did). Title screen 22:28:53 UTC (14:28:53 local); left-click in the game window then Space at ~22:29:16 (user's permission); world from 22:29:26; window closed with `taskkill` 22:38:03 (`the game ends: the window was closed`). `native.log`: 9,060,170 B, 15,228 lines, 22:28:13-22:38:03 UTC = 14:28:13-14:38:03 local; build `7e1d36f8cb8a-dirty`, RTX 2080 Ti driver 621.47 (32.0.16.2147), 1920x1080 DLSS 0.770, rays on, RR off, 3x FG via Streamline 2.14.16, MFG Unlocker 1.7.3, Resizable BAR off. **Flags active:** `engine::waits: ... its waits are counted`, `engine::phases: phases: a line every 10 s`, `render::looks: long frames: every thread is looked at while one goes on`; `launcher.log` (14:38:09) launch line lists the variables separately. Log copied to `%TEMP%\vic_run2.log`; temp analysis files deleted after the review.
+- **Pipelines.** 22:28:20 `up to 6094 pipelines are made while the game loads: 17.0 of 31.9 GiB free, 42.4 with the page file` (13:41 run: 5,110 at 16.5 GiB); `made ahead: of 3524 pipelines this PC drew with, and 0 more that runs usually draw with`; `2570 pipelines nothing was drawn with yet are made ahead, after 7.2 s`. Load end 22:28:56: **6,042 made in 55,787 ms of threads (longest 2,374 ms), all from disk, 52 failed, 0 waiting, 0 left out, waited 0 ms, 0 ahead**; 1,430 root signatures; 129,026 kept on disk; `8192 may stay` (2 x 4,096 on 32 GiB). Play (22:29:26-22:38:00, 8.6 min): **+56 = 55 from disk + 1 compiled** (vertex 5ec7617b0f7cb43c with pixel 813a7ead7f09ebd7, 24 ms, 22:30:23); end 22:37:59: **6,098 made** in 59,796 ms of threads, 6,097 from disk, 52 failed, 0 waiting, 0 left out, **waited 3,684 ms, 0 of them were being made ahead**. 14 wait lines (TOLD 64 not reached): 13 from disk (3,844 ms) + 1 compiled (24 ms); 21-937 ms, median 130, thread at work 91-99 %. Frames: 01:13.020 #41570 **1,047.2 ms** (usual 1.4; 4 waits, 936.8 ms; one 937 ms wait, mesh f4fa58d124fdc362 with pixel 01444918b01f75f2; first world frame, the g-buffer, grass job 941.9 ms), 04:52.025 #50050 **607.8 ms** (2 waits, 587.1), 04:54.010 #50078 **585.2 ms** (3 waits, 570.7), 01:21.568 #41831 191.8 (24 waits, 147.5), 05:37.147 #51516 135.1 (113.8), 09:30.874 #59509 131.7 (103.7), 05:10.904 #50627 121.0 (72.8), 02:10.202 #44529 85.9 (24.0 + compiling programs 24.0), 05:37.326 #51521 75.9 (46.4), 01:23.680 #43051 57.8 (10.0). 10 long frames have `waiting for graphics programs` (sum 2,612.8 ms; 13:41: 92 frames, 13.2 s).
+- **World performance (22:29:54-22:38:00, 98 host samples).** Mean **33.8 fps / 29.8 ms** (13:41: 30.85 / 33.7); min 18.3, max 36.8; 1 of 98 samples under 30 fps; shown fps with generated frames mean 101.4 (min 55); draws/frame mean 4,911 (3,234-6,337). Present gaps over 5 s: longest 1,047.2 (entry), 607.8 (04:56.254), 541.3, 191.8, 179.9. Long frames (world, >50 ms): **1,224**; median 59.4; >=100: 42; >=200: 8; >=300: 6; >=500: 4; excess over usual **49.7 s** (13:41: 866, 53.3 s). Kinds (sum of the longest per frame): asleep until the card was so far 578 frames / 5,148 ms (top 181); waiting for graphics programs 10 / 2,613 (top 9: 2,603); handing the picture over 1,224 / 2,655; long calls of the driver 740 / 1,696; handing lists over 867 / 1,154; buffers 748; memory from Windows 31 / 229 (top 6); making textures 76 / 79. **unexplained 40.5 s = 81 % of the excess** (top in 1,180 frames; 13:41: 33.4 s = 63 %). Engine tick: median **45.7 ms, 1.1 ms at work**; tick >= half the excess in **1,202 of 1,224**; tick sum 62.0 s. 890 frames had pages put in place (1,063,962 in all). Regular tick lines (57 in world): tick 18.3 ms mean (1.1 at work, 17.1 not), longest per 10 s median 82.8 ms, between two ticks 11.2 ms. Slow driver calls >=1 ms: 500 lines (cap; all 22:29, world entry), 1.2-22.7 ms, median 1.8, sum 1,282 ms (the driver putting a recompiled version of a program in place).
+- **Engine waits (`VICKI_NATIVE_WAITS=1`; 78 reports 22:29:17-22:38:00, 17,705 frames; per frame).** Main thread 29.47 ms: **goes on 12.69 ms; waits 16.78 ms** at 11 places: +0x7b5a9d 4.31 (1.69 workers busy, two of them at the most 89 % of the time, 0.9 jobs queued, a job beside a sleeper 1 %); +0x6c539a 2.80 (5.14, 27 %, 1.4, 9 %); **world's update wait +0x67b779 2.02** (4.33, 41 %, 6.0 queued, **beside a sleeper 36 %**); +0x8c4ea0 1.63 (4.24, 39 %, 3.8, 33 %); +0x674b2d 1.40 (4.02, 44 %, 3.3, 25 %); +0x3d97378 1.26 (3.41, 61 %, 3.7, 20 %); waits for the render thread (+0x23cf735) 1.15; +0x29e0b25 0.94 (4.37, 33 %, 0.8, 16 %); +0x6c3950 0.90 (2.48, 69 %, 0.8, 11 %); +0xa612ae 0.29 (4.14, 47 %, 0.7, 23 %); +0x1da22f 0.05 (46 %). Per frame 10.1 waits had something to wait for; the 50 us look caught 0.54 of them over; **9.56 slept**. Render thread 29.47 ms: goes on 18.54 ms; **waits for the main thread (+0x23cf5b9) 9.33 ms** (3.14 workers busy, two at most 62 %, 2.0 queued, sleeper 12 %); waits for the frame's list (+0x23cf4dc) 1.60 (3.76, 50 %, 3.7, 21 %). Jobs (30 us look): last 18,456 frames of 27.83 ms, half 26.3, 99/100 76.9, 999/1000 117.6, 4,192 jobs each; found 1,147, nothing 338, looking 19.0 ms; asleep 341 times, up 18.7 us after the call.
+- **Phases (`VICKI_NATIVE_PHASE_STATS=1`; 52 lines 22:29:26-22:37:58).** Render thread per frame: **18.57 ms in the recorded phases (14.87 from there to the next = 33.4 ms), 0.02 ms queueing 64 jobs, 12.49 ms waiting for them**; all done 12.50 ms after the first was queued (10.78 at the least). The last job waited for: scene, post effects in 43 of 52 lines (cascade shadows 2: 6; g-buffer, grass 1; job 14 1; scene, water 1). Longest job per line: **scene, water ~9-10 ms** (52 of 52; 99 % on a processor, ~7 ms in 630-770 of our calls), job 78 ~7 ms, lighting ~6.6, cascade shadows 2 ~4.8, g-buffer, batch lod ~4.4, scene, post effects ~2.7-6.5; the threads have a job for ~10 ms each (8). First line (2 frames, world entry): g-buffer, grass 941.9 ms, 941.4 ms in our calls (175).
+- **Looks (`VICKI_NATIVE_RENDER_LOOKS=1`; 6,119 lines; 167 looks of usual frames, 692 looks of 611 long frames (1.1 each; after median 40.3 ms, max 172; at most 6 long frames in 5 s); 5,081 stacks, 178 threads).** Thread 44984 = engine main thread (its stacks run through `exe+0x81269b < victoria_native.dll+0xd44f15`); 36736 = render thread (`exe+0x23cf104 < 0x23cf2d3 < ...`); 14 pool workers (pool wait `victoria_native.dll+0xf038b3` / `+0xf03580`); 8 `D3D Background Thread *` (the driver's compiler): **66 % of their looks are in nvgpucomp64 in usual and long frames alike** (5.3 of 8 on average in a long look) = the driver's background compile of what it learnt.
+  - Main thread usual looks (167): Reflex sleep (sl.reflex -> nvapi64 -> nvwgf2umx) 52.1 %; job-graph waits ~37 %: +0x7b5a9d 12.0, +0x3d97378 7.8, +0x8c4ea0 6.6, +0x6c539a 4.2, +0x67b779 3.6, +0x6c3950 1.8, +0x674b2d 1.8, +0x29e0b25 1.8, +0xa612ae 0.6; other 7.8.
+  - Main thread long looks (692): **job-graph waits 77 %**: +0x7b5a9d 32.8, +0x6c539a 14.3, +0x674b2d 7.2, +0x67b779 6.9, +0x8c4ea0 4.6, +0x29e0b25 3.9, +0x6c3950 3.8, +0x3d97378 2.2, +0xa612ae 1.3; **waits for the render thread 14.7**; other 7.8 (mostly a WaitOnAddress at exe+0x2064e5f); **Reflex sleep 0.4 %**.
+  - Render thread usual looks: in the frame-list run, waiting inside `victoria_native.dll+0xe5572b` (exe+0x23cf4f2 -> DLL+0xb93046 -> exe+0x43c3d5d) 38.3 %; another native wait (DLL+0xf87774) 27.5 %; waits for the main thread 18.6 %; other 9.6; waits for the frame's list 3.0; user32 1.8.
+  - Render thread long looks: waits for the main thread 34.2 %; in the frame-list run wait 25.0 %; other 16.5; waits for the frame's list 12.1; DLL work (VCRUNTIME) 5.2; other native wait 3.6; user32 3.3.
+  - First look of the 611 long frames: +0x7b5a9d with the render thread waiting for main 142; +0x6c539a with the frame-list run 35; waits for render with the frame-list run 35; +0x6c539a with waits for the list 24; other with the frame-list run 21; +0x7b5a9d with the frame-list run 21; +0x674b2d with other 16; +0x7b5a9d with other 15. During +0x7b5a9d looks: 0.9 of 14 workers on an engine job, 0.7 in MenyooDX12 mod code (the mod runs on pool workers).
+  - **Reading:** in ordinary frames the main thread is at the Reflex pace sleep half of the time; in long frames it does not get there: it is in its own job-graph waits (77 %) or waiting for the render thread (15 %), and the render thread waits for it (34 %) or sits in its list run (25 %). The unexplained 40.5 s is the engine's own tick blocked on its jobs and threads; the top single stop is +0x7b5a9d, whose graph keeps only 1-2 workers busy (a serial tail), and the world's update wait (+0x67b779) spends 36 % of its time with a job queued beside a sleeping worker.
+- **State left.** `launcher.json` `advanced` now has semicolons (the restarted launcher loaded and kept it; `launcher.log` 14:38:09 confirms); the glass launcher (pid 12888) is left open on Home with PLAY; game closed 14:38:03.
+
+## Where the next native speed work goes (from the 14:28 run; written 2026-12-30)
+
+- **What limits the native frame.** 29.5 ms a frame, taken apart from the waits, phases and tick lines: main thread 13.0 ms "goes on" + 16.8 ms in waits; its tick is 18.3 ms wall with 1.1 ms at work (long frames: 45.7 ms, 1.1 at work); Reflex sleeps 9.5-12.7 ms before each tick (301 of 301 frames). Render thread: 18.5 ms in the recorded phases (12.5 of it waiting for 64 recording jobs) + 9.4 ms waiting for main + 1.6 ms for the frame's list = 29.5 ms. So **main is the late thread**; the render side has about 9 ms of slack.
+- **Where main's 16.8 ms of waits go.** Job-graph waits sum 15.55 ms/frame: +0x7b5a9d 4.31, +0x6c539a 2.80, +0x67b779 2.02, +0x8c4ea0 1.63, +0x674b2d 1.40, +0x3d97378 1.26, +0x29e0b25 0.94, +0x6c3950 0.90, +0xa612ae 0.29; the rest is 1.15 ms waiting for render and 0.05 at +0x1da22f. Weighted by the last wait report (301 frames): **8.0 ms/frame of the wait is time with two workers at the most busy; 2.7 ms/frame is time with a job queued beside a sleeping worker** (42 % of +0x67b779's 1.73 ms, 43 % of +0x8c4ea0's 2.04, 24-25 % of +0x674b2d and +0x3d97378, 10-23 % of the rest).
+- **What the 14 pool workers do during the top wait (+0x7b5a9d; 247 looks, 227 of long frames).** 86 % asleep in the pool sleep, 8 % on an engine job, 1 % looking, ~4-5 % on an ntdll wait inside a hooked engine job that is in MenyooDX12 code (stack 242: MenyooDX12+0x189988 -> MenyooDX12+0x50a5b3 -> exe+0x3cbad3f -> exe+0x3cba758 -> exe+0x63e78 -> exe+0x4eaa05a -> worker loop). Busy workers per look: 1 in 132 looks, 2 in 69, 0 in 16, more in 30. So the graph is mostly a **serial tail** (1-2 jobs), not a shortage of threads. This corrects the 12-29 note: Menyoo runs inside a hooked engine job on a pool worker (~0.6 worker a look), not as its own pool thread.
+- **What else has the CPU at that moment.** All 8 D3D Background Threads run nvgpucomp64 in 61-78 % of those looks (6-7 of 8 each); the long-frame lines say "the driver's own threads worked 1,033-1,236 ms a second lately" (about 1.1 processors). This is the driver compiling behind the game after 6,042 pipelines were made from disk at load. `VICKI_NATIVE_DRIVER_ASIDE=1` (confine those 8 to the last 2 of 16 processors and efficiency mode; off by default on NVIDIA) and `VICKI_NATIVE_RENDER_LEARN=0` (discard every 1 s instead of "enough" every 10 s) already exist and have not been tested on this PC.
+- **Render side (not the limiter today).** Recording: 58-73 jobs, all done 11.3-12.9 ms, 10.35-10.94 at the least; 4-6 jobs a frame go ahead, 0.00 kept back for pages, builders or distance; longest jobs scene, water 9.3-12.7 ms (7.5-7.8 ms in our calls, 690-707 calls), lighting 6.7-11.6 (4.3-4.4 ms in our calls, 1,250-1,300 calls), job 78 7.7-8.0 (1.4-1.7 ms ours, 215 calls), cascade shadows 2 4.7-5.4, g-buffer batch lod 3.2-4.4. Ordering is already near its floor; only a shorter `scene, water` or `lighting` job (split it, or cut our ~11 us/call and ~3.4 us/call) or a shorter main tick helps.
+- **Pipelines in play.** 55 from disk in play = 14 waits, 3,684 ms, 10 long frames (2,613 ms excess; 1,047 / 608 / 585 / 192 ms). The load filled 6,042 of the 6,094 RAM cap; `kept_here` allows 8,192; `preload::fill` stops the 2,570 "likely" list the moment somebody plays (`preload.rs`); `likely()` is compute-first, not route-first, so more preload would not reliably cover the 55 (they were not in `drawn.bin` or the usual list). They are now in `drawn.bin` (3,579), so the next run should show the world-entry 937 ms wait gone; the rest are new-area pipelines.
+- **Plan, in order.**
+  1. **Clean baseline first.** The 14:28 run had four timing switches on (`CARD_TIMES=light`, `LOOKS=1`, `PHASE_STATS=1`, `WAITS=1`): LOOKS pauses every thread in long frames, PHASE_STATS adds cycle counts per job, WAITS samples at 2 kHz, the light timer adds 1-2 ms. One run with them off gives the true rate and tail.
+  2. **Driver's background compile (switch only):** `VICKI_NATIVE_DRIVER_ASIDE=1` in one run, then `VICKI_NATIVE_RENDER_LEARN=0`; measure long frames, excess, the tick in the long-frame lines and the looks share. If one wins, make it the NVIDIA default (`driver_aside.rs` `wanted`, `driver.rs` `told`).
+  3. **Worker look and wake (switch only):** `VICKI_NATIVE_JOB_LOOK=30,100,200,0` tests four look times in 10 s turns in ONE run (`engine/jobs.rs`); then `VICKI_NATIVE_WAIT_LOOK=100` or `200` (default 50). Target: fewer sleeps (341 a frame now), less "beside a sleeper" time (2.7 ms/frame), shorter serial hops. If it wins, change `USUAL`/`by_itself` in `jobs.rs` and `USUAL` in `waits.rs`.
+  4. **Code: wake sleepers when jobs wait.** Add to `engine/jobs.rs` a pool helper that wakes sleeping workers while jobs are queued, driven by the existing `pc-waits` thread (`engine/waits.rs`, 500 us) or a light loop only while the main thread waits. Needs the worker's event field (`Worker` is 0x40 bytes, `awake` at +0x10; find the event at the engine's wake call 0x4DA_42B1 / sleep 0x221_C3BD). Expected up to ~2.7 ms/frame plus shorter hops.
+  5. **Menyoo test:** one run with MenyooDX12 off (it holds ~0.6 of the busy workers at +0x7b5a9d inside a hooked engine job). Decide from the numbers.
+  6. **Deeper main tick:** if the tick is still above ~12 ms, name the job kinds inside +0x7b5a9d (worker stacks show job entries 0x4eaa05a, 0x537f832, 0x257035e, 0x256fb83, 0x5207c17, 0x25d7fa8) and either let the waiting main thread run ready jobs of that graph, or split/replace the long job (the `VICKI_NATIVE_SOONER_*` pattern).
+  7. **Render jobs last** (once main is under ~18 ms): split `scene, water` / `lighting`, or cut our per-call time in them; add a call-type breakdown inside those two jobs first.
+- **Not run or changed for this plan:** no game start, no build, no flag change.

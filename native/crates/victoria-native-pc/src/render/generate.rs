@@ -218,12 +218,24 @@ fn told((asked, who, wanted): &(u32, Generator, Result<u32, String>), refused: b
     if made < *asked { said + " " + &format("status.fg_most", &[&(made + 1)]) } else { said }
 }
 
+/// Whether frames turned on now wait for DLSS at the next start: the card's DLSS is through MFG Unlocker and Streamline, and frame generation was off at the start (`unlocker_waits_for_next_start`).
+fn dlss_waits_for_next_start(count: u32, number: u32, dlss_offered: bool, streamline: bool, unlocker_waits: bool) -> bool {
+    unlocker_waits && !streamline && !dlss_offered && count > 0 && matches!(number, 0 | 1)
+}
+
 /// How many the player asks for, who is to make them, and how many are made to each frame, or why none.
 pub(super) fn stands() -> (u32, Generator, Result<u32, String>) {
     let (count, number, answers) = (ASKED.load(Relaxed), WHO.load(Relaxed), answers());
     let streamline = super::streamline::live();
-    let who = chosen(number, [answers[0].is_ok() || streamline, answers[1].is_ok(), answers[2].is_ok(), answers[3].is_ok()]);
+    let dlss = answers[0].is_ok() || streamline;
+    let mut who = chosen(number, [dlss, answers[1].is_ok(), answers[2].is_ok(), answers[3].is_ok()]);
+    let waits = dlss_waits_for_next_start(count, number, dlss, streamline, super::streamline::unlocker_waits_for_next_start());
+    if waits {
+        // (FSR is no stand-in for DLSS here: the player asked for DLSS's pictures, which Streamline makes at the next start.)
+        who = Generator::Dlss;
+    }
     let wanted = match allowed(count, who, number, &answers) {
+        _ if waits => Err(later(Generator::Dlss)),
         // (So are they Intel's.)
         Ok(1..) if crate::classic::xefg::presents() => Err(later(who)),
         // (The window is Streamline's until the game ends.)
@@ -260,12 +272,16 @@ pub(crate) fn makes() -> bool {
     to_a_frame() > 0
 }
 
+/// Whether the settings' generator is DLSS, or left open (DLSS where it can).
+pub(super) fn dlss_chosen() -> bool {
+    chosen(WHO.load(Relaxed), [true, false, false, false]) == Generator::Dlss
+}
+
 /// How many Streamline is to make to each frame, where it is the one who does ([`super::streamline`]).
 pub(super) fn asked_of_streamline() -> u32 {
     let count = ASKED.load(Relaxed);
     // (Whether DLSS's own library is there besides does not count: Streamline has its own.)
-    let who = chosen(WHO.load(Relaxed), [true, false, false, false]);
-    if who != Generator::Dlss || GAVE_UP[0].get().is_some() { 0 } else { count }
+    if !dlss_chosen() || GAVE_UP[0].get().is_some() { 0 } else { count }
 }
 
 /// `number`: whom the settings name.
@@ -556,7 +572,7 @@ pub(super) fn texture(device: &ID3D12Device, desc: &D3D12_RESOURCE_DESC1) -> Res
     // SAFETY: a plain creation; the descriptions live for the call.
     unsafe { device.CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, desc, D3D12_BARRIER_LAYOUT_COMMON, None, None, None, &mut made) }
         .map_err(err("a texture of ours"))?;
-    made.ok_or_else(|| "no texture".into())
+    made.inspect(|made| super::ours::texture(super::ours::Kind::Programs, made)).ok_or_else(|| "no texture".into())
 }
 
 /// What a picture of ours is like.

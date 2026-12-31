@@ -1984,6 +1984,24 @@ pub struct LateMark {
     pub pool: usize,
 }
 
+/// Two steps of the title's graph of a frame's simulation that do not wait for each other: one places people in the world,
+/// one clears it (`apps/victoria` `world_clear.rs`). (Only `asks` is changed; the rest is compared.)
+#[derive(Debug, Clone, Copy)]
+pub struct WorldClear {
+    /// Where the function that makes the graph puts the placing's step in its frame, and the call behind it.
+    pub placing: Function,
+    /// How far up its frame that is.
+    pub kept: u32,
+    /// The making of the clearing's step, up to the load behind [`Self::asks`].
+    pub clearing: Function,
+    /// The call that asks for the step just made: of `current`.
+    pub asks: CallSite,
+    /// `(step, 1)`: the step on top of the stack waits for this one too.
+    pub waits_for: Function,
+    /// `() -> step`: the one on top of the stack.
+    pub current: Function,
+}
+
 /// The pool of what the title's streaming knows of each texture, made once, of a fixed count (`apps/victoria`
 /// `texture_room.rs`). The title stops itself where a take finds it empty (`+0x3E425DA`).
 #[derive(Debug, Clone, Copy)]
@@ -1997,6 +2015,24 @@ pub struct TexturePool {
     pub table_more: u32,
     /// Where that table's length is worked out: `table_more`, then the pool's own count added to it.
     pub table_made: usize,
+}
+
+/// Where a tree gives way to its flat stand-in (`apps/victoria` `trees.rs`).
+#[derive(Debug, Clone, Copy)]
+pub struct Trees {
+    /// How many times as far at each of the four qualities: four numbers of 32 bits, and what stands there.
+    pub factors: usize,
+    pub stock: [f32; 4],
+}
+
+/// The title's request to clear its light cache (`apps/victoria` `light_cache.rs`).
+#[derive(Debug, Clone, Copy)]
+pub struct LightCache {
+    /// `mov byte [flag], 1`, the request: it writes the byte behind the flag instead, which says that the last frame had a
+    /// loading screen.
+    pub asks: Load,
+    /// `cmp [that byte], bl`, by which each frame's preparation decides whether the cache is cleared. It is only compared.
+    pub decides: Function,
 }
 
 /// A callback of the title's frame reset that makes a pass's states again from the pass's render target and its effect, and
@@ -2064,6 +2100,20 @@ pub struct ScriptEnd {
     pub once: CallSite,
     /// The collection, whole: no arguments, `al` whether any object had something to do at its end.
     pub collect: Function,
+}
+
+/// Whether a cutscene plays (`apps/victoria` `cutscene_question.rs`): the title looks up the script that runs and reads
+/// through what it finds, which is nothing while the world loads.
+#[derive(Debug, Clone, Copy)]
+pub struct CutsceneQuestion {
+    /// `() -> u8`.
+    pub asked: Function,
+    /// `(*mut u32)`: the number of the script that runs on this thread.
+    pub number: Function,
+    /// `(number) -> what the title keeps of it`, 0 for none.
+    pub script: Function,
+    /// A pointer it looks at first: with one there the answer is yes, and no script is looked up.
+    pub there: usize,
 }
 
 /// The title's sets of state records, whose sizes are 16-bit
@@ -2337,6 +2387,7 @@ pub struct Hooks {
     pub detail_points: Option<DetailPoints>,
     pub spare_jobs: Option<SpareJobs>,
     pub late_mark: Option<LateMark>,
+    pub world_clear: Option<WorldClear>,
     pub texture_pool: Option<TexturePool>,
     pub reset_pass: Option<ResetPass>,
     /// Where the title stores how far a drawable came since its last frame, for what its rays hit (`apps/victoria`
@@ -2346,6 +2397,7 @@ pub struct Hooks {
     pub broken_halves: Option<BrokenHalves>,
     pub missing_part: Option<MissingPart>,
     pub script_end: Option<ScriptEnd>,
+    pub cutscene_question: Option<CutsceneQuestion>,
     /// `() -> i32`: the frame rate the title runs for, as the command of the scripts that answers it asks (`apps/victoria` `script_rate.rs`).
     pub script_rate: Option<CallSite>,
     pub record_sets: Option<RecordSets>,
@@ -2385,12 +2437,18 @@ pub struct Hooks {
     /// (xmm0, rdx, r8d, xmm3; the band in eax): the first `i` below `n`
     /// with `thresholds[i] > d2 * scale` (an unordered compare is not
     /// above), else `n`, through the byte table {3, 2, 1, 0, 0, 0, 0, 0}.
-    /// A leaf, and the one place every streamed texture's band is chosen:
-    /// its five callers are the entity, sized, type-2 and drawable request
-    /// paths, which cap the result by the view afterwards.
-    /// Replaced whole (`apps/victoria` `hooks.rs`
+    /// A leaf, and the one place every streamed texture's band is chosen
+    /// but for `stream_band_near`: its five callers are the entity, sized,
+    /// type-2 and drawable request paths, which cap the result by the view
+    /// afterwards. Replaced whole (`apps/victoria` `hooks.rs`
     /// `stream_band`).
     pub stream_band: Option<Function>,
+    /// Where the entity path answers 3, the finest band, by itself: some
+    /// part of the entity is nearer than the first threshold (divided by
+    /// the scale). It has the distance in xmm1 and its registers back, and
+    /// so goes on, with the distance in xmm0, to where the path's other
+    /// ways out put the arguments together and jump to `stream_band`.
+    pub stream_band_near: Option<Load>,
     pub settings: Option<SettingsManager>,
     /// The title's world LOD scale and the metres global beside it, which
     /// the object detail distance holds (`apps/victoria` `hooks.rs`
@@ -2455,6 +2513,10 @@ pub struct Hooks {
     /// gets the default picture behind it. The first three become ones that read the low byte of `edi` as well, which
     /// is not 0 for the pass that was given a copy of the scene; the `je` stays.
     pub glass_under_water: Option<Load>,
+    /// The title's request to clear its light cache, which it loses (`apps/victoria` `light_cache.rs`).
+    pub light_cache: Option<LightCache>,
+    /// Where a tree gives way to its flat stand-in.
+    pub trees: Option<Trees>,
     /// The exposure's jump as the player's phone comes out.
     pub phone_exposure: Option<PhoneExposure>,
     /// The far corners of the view, which swing in single precision.
@@ -2914,6 +2976,14 @@ const HOOKS: &[Hooks] = &[Hooks {
         last: CallSite { rva: 0xE5_1040, target: 0x4EA_3F00 },
         pool: 0xA04_EC10,
     }),
+    world_clear: Some(WorldClear {
+        placing: Function { rva: 0x2E1_DB5F, entry: Code::new(10, 0x20c4_c967_7540_d595), rip_relative: &[] },
+        kept: 0x50,
+        clearing: Function { rva: 0x2E1_DCFB, entry: Code::new(69, 0x6369_89af_8d60_ba6a), rip_relative: &[] },
+        asks: CallSite { rva: 0x2E1_DD38, target: 0x12E_C1F0 },
+        waits_for: Function { rva: 0x190_2FD0, entry: Code::new(16, 0xe5bc_0d28_c2ff_5132), rip_relative: &[] },
+        current: Function { rva: 0x12E_C1F0, entry: Code::new(16, 0x689c_b5fb_2b8c_34b9), rip_relative: &[] },
+    }),
     texture_pool: Some(TexturePool {
         made: CallSite { rva: 0x5DC_1061, target: 0x5B5_5A90 },
         stock: 40_000,
@@ -2948,6 +3018,13 @@ const HOOKS: &[Hooks] = &[Hooks {
         around: Function { rva: 0x29D_FB5A, entry: Code::new(36, 0x6640_fa8f_53d3_b460), rip_relative: &[] },
         once: CallSite { rva: 0x29D_FB69, target: 0x404_6C20 },
         collect: Function { rva: 0x404_6C20, entry: Code::new(31, 0x4a2b_6165_6a37_3ebe), rip_relative: &[] },
+    }),
+    cutscene_question: Some(CutsceneQuestion {
+        // push r15, r14, rsi, rdi, rbp, rbx; sub rsp, 68h.
+        asked: Function { rva: 0x1D7_B380, entry: Code::new(12, 0xc8b2_efc7_6f04_6a20), rip_relative: &[] },
+        number: Function { rva: 0x4F6_1F00, entry: Code::new(12, 0xac31_8cd7_8474_3121), rip_relative: &[] },
+        script: Function { rva: 0x4F6_1F30, entry: Code::new(15, 0x6161_b995_32fe_619b), rip_relative: &[] },
+        there: 0xA9E_CAE0,
     }),
     record_sets: Some(RecordSets {
         // push r14, rsi, rdi, rbx; sub rsp, 28h.
@@ -3171,6 +3248,14 @@ const HOOKS: &[Hooks] = &[Hooks {
     // test r8d, r8d; jz short (compared only: the function is replaced, not
     // run).
     stream_band: Some(Function { rva: 0x4F5_0520, entry: Code::new(5, 0x193a_2efa_0ae2_de15), rip_relative: &[] }),
+    stream_band_near: Some(Load {
+        rva: 0x4F5_0211,
+        old: Code::new(9, 0x08ff_566d_ec84_fcce),
+        at: 0,
+        // vmovaps xmm0, xmm1; jmp 4F502EDh.
+        to: &[0xC5, 0xF8, 0x28, 0xC1, 0xE9, 0xD3, 0x00, 0x00, 0x00],
+        new: Code::new(9, 0x9f2d_bf96_3a6f_8f6d),
+    }),
     settings: Some(SettingsManager {
         apply: Function {
             rva: 0x1D7_0C40,
@@ -3664,6 +3749,14 @@ const HOOKS: &[Hooks] = &[Hooks {
         to: &[0x8D, 0x46, 0xF5, 0x24, 0xDF, 0x40, 0x08, 0xF8],
         new: Code::new(14, 0xa8d8_12dd_d2f0_c78f),
     }),
+    light_cache: Some(LightCache {
+        asks: Load { rva: 0x570_97D1, old: Code::new(7, 0x2c37_9464_c069_6781), at: 2, to: &[0x01], new: Code::new(7, 0x7bb7_3532_1d9d_e0ea) },
+        decides: Function { rva: 0x22_CCDE, entry: Code::new(6, 0x889c_87ab_40a7_9a60), rip_relative: &[] },
+    }),
+    trees: Some(Trees {
+        factors: 0x620_34B8,
+        stock: [1.0, 1.0, 1.5, 2.0],
+    }),
     phone_exposure: Some(PhoneExposure {
         // sub rsp, 28h; mov edx, ecx.
         set: Function { rva: 0x3C2_3680, entry: Code::new(6, 0xefdb_b573_1c04_c2bb), rip_relative: &[] },
@@ -4097,7 +4190,7 @@ mod tests {
         for &(rva, code) in &all {
             assert!(there(rva, code.length()).is_some_and(|found| code.is(found)), "title+{rva:#x}");
         }
-        assert_eq!(all.len(), 318);
+        assert_eq!(all.len(), 329);
         let menu = h.pause_menu.unwrap();
         for at in [menu.row, menu.texts[0], menu.texts[1], menu.picture, menu.focusable, menu.confirm] {
             let first = u64::from_le_bytes(there(at, 8).unwrap().try_into().unwrap());
@@ -4151,6 +4244,25 @@ mod tests {
         assert_eq!(code[8..10], [0x0F, 0x84], "the jump");
         code[..l.to.len()].copy_from_slice(l.to);
         assert!(l.new.is(&code));
+    }
+
+    /// The near way out goes where the others put the band's arguments together, which ends in the jump to the band's
+    /// function (that with the player's own copy; skipped without).
+    #[test]
+    fn the_nearest_textures_ask_for_their_band_too() {
+        let h = hooks("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93").expect("the build's table");
+        let (near, band) = (h.stream_band_near.expect("the build's entry"), h.stream_band.expect("the build's entry"));
+        assert_eq!((near.old.length(), near.new.length(), near.at, near.to.len()), (9, 9, 0, 9));
+        assert!(near.new.is(near.to));
+        let to = |at: usize, jump: &[u8]| {
+            assert_eq!(jump[0], 0xE9);
+            (at + 5).wrapping_add_signed(i32::from_le_bytes(jump[1..5].try_into().unwrap()) as isize)
+        };
+        let asks = to(near.rva + 4, &near.to[4..]);
+        let Some(file) = victoria_core::title_code::player_copy() else { return };
+        assert!(near.old.is(victoria_core::title_code::in_file(&file, near.rva, 9).expect("in the file")));
+        let code = victoria_core::title_code::in_file(&file, asks, 39).expect("in the file");
+        assert_eq!(to(asks + 34, &code[34..]), band.rva);
     }
 
     /// Jenkins' one-at-a-time hash, as the title names its profiles.

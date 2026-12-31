@@ -184,9 +184,14 @@ mod tests {
     fn the_processors_use_comes_from_the_second_sample_on() {
         let mut cpu = Cpu::default();
         assert!(cpu.sample().is_none());
+        // (A fixed count of turns can end inside one clock tick of the process's own time, which
+        // then reads 0: spin for a wall time longer than the tick instead.)
+        let start = std::time::Instant::now();
         let mut spin = 0u64;
-        for i in 0..5_000_000u64 {
-            spin = spin.wrapping_add(i * i);
+        while start.elapsed() < std::time::Duration::from_millis(50) {
+            for i in 0..100_000u64 {
+                spin = spin.wrapping_add(i * i);
+            }
         }
         std::hint::black_box(spin);
         let (pc, own) = cpu.sample().unwrap();

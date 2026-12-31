@@ -4,12 +4,14 @@
 //! * [`policy`]: the runtime half of rule #1, refusing to write
 //!   game-derived data into the source tree.
 //! * [`logging`]: one tracing setup for all binaries.
+//! * [`memory`]: how long the allocator keeps freed pages before Windows gets them back.
 //! * [`patience`]: files somebody else has open for a moment.
 //! * [`text`]: text files players write in.
 
 pub mod config;
 mod log_behind;
 pub mod logging;
+pub mod memory;
 pub mod masked;
 pub mod pad;
 pub mod patience;

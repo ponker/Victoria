@@ -13,7 +13,8 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::core::{Interface, PCSTR};
 
-use super::{crash, crawl, cvv, driver_profile, renewed, sampler_places, streamline};
+use super::queues::Queue;
+use super::{crash, crawl, cvv, driver_profile, ours, renewed, sampler_places, streamline};
 use crate::d3d::err;
 
 /// What this renderer cannot do without, as far as a device says it can.
@@ -72,6 +73,17 @@ impl Radeon {
 }
 
 static RADEON: OnceLock<Option<Radeon>> = OnceLock::new();
+static RX_9000: OnceLock<bool> = OnceLock::new();
+
+/// Navi 48 and Navi 44, by a card's maker and number.
+fn of_rx_9000(vendor: u32, device: u32) -> bool {
+    vendor == 0x1002 && matches!(device, 0x7550..=0x755f | 0x7590..=0x759f)
+}
+
+/// Whether the renderer's card is a Radeon RX 9000 with AMD's own driver: not under Wine. (No until there is one.)
+pub(super) fn is_rx_9000() -> bool {
+    RX_9000.get().copied().unwrap_or(false)
+}
 
 /// Intel's cards by their kind, told apart as the classic renderer does (`victoria-gpu`, `arc.rs`): what their driver is spared goes by that ([`intel`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,6 +153,39 @@ pub(super) fn intel() -> Option<Intel> {
 /// Whether the renderer's card is one of Intel's, whoever's driver it has.
 pub(super) fn intels() -> bool {
     intel().is_some() || super::figures::card_ids().is_some_and(|(vendor, ..)| vendor == 0x8086)
+}
+
+/// Whether the renderer's card is one of AMD's with AMD's own driver: not under Wine. (For [`copy_barriers`] this alone says so.)
+pub(super) fn radeon_under_windows() -> bool {
+    radeon().is_some() && !crate::panels::on_wine()
+}
+
+/// Whether lists for a queue that only copies have barriers in them: the files' textures ([`super::files_card`]), and what the processor writes where that goes by
+/// copies ([`super::carry`]). Not with AMD's own driver: a global one on such a queue stopped the card (`0x887A0006`) in the classic renderer. What has to be behind something else is in a list handed in after that one's then:
+/// Direct3D has all of the first be done and seen before the second begins. `VICKI_COPY_QUEUE_BARRIER`, the classic renderer's switch, says otherwise on
+/// any card.
+pub(super) fn copy_barriers() -> bool {
+    static ASKED: OnceLock<Option<String>> = OnceLock::new();
+    copy_barriers_for(ASKED.get_or_init(|| std::env::var("VICKI_COPY_QUEUE_BARRIER").ok()).as_deref(), radeon_under_windows())
+}
+
+/// [`copy_barriers`] with the switch saying `asked`, with AMD's own driver (`amds`) or not.
+fn copy_barriers_for(asked: Option<&str>, amds: bool) -> bool {
+    match asked.map(|word| word.trim().to_ascii_lowercase()).as_deref() {
+        Some("0" | "off" | "false" | "no") => false,
+        Some("1" | "on" | "true" | "yes") => true,
+        _ => !amds,
+    }
+}
+
+/// Memory of commands of our own that the card is through with (an allocator and its list): it goes, or stays until the game ends. `VICKI_KEEP_COMMAND_MEMORY`,
+/// the classic renderer's switch, by itself on with Intel's cards: an Arc B580 stopped, reading its driver's own memory, once an allocator other lists
+/// had followed was released. (Those of the frames' lists are kept on every card: [`super::submit`].)
+pub(super) fn through_with<T>(commands: T) {
+    static ASKED: OnceLock<Option<String>> = OnceLock::new();
+    if for_intel(ASKED.get_or_init(|| std::env::var("VICKI_KEEP_COMMAND_MEMORY").ok()).as_deref(), Intel::any) {
+        std::mem::forget(commands);
+    }
 }
 
 /// Whether something Intel's driver is spared is on: what its switch says (`asked`: `0` or `off`, `1` or `on`), else what `usual` says of the
@@ -228,7 +273,7 @@ fn memory_for(own: u64, half: u64, shares: bool) -> u64 {
 /// The card's device and the queue for graphics, once [`make`] has made them, and the bytes of memory it has.
 pub(super) struct Card {
     pub(super) device: ID3D12Device,
-    pub(super) graphics: ID3D12CommandQueue,
+    pub(super) graphics: Queue,
     pub(super) memory: u64,
     /// That is the PC's own ([`shares_memory`]).
     shares: bool,
@@ -262,6 +307,9 @@ const SHORT: u64 = 768 << 20;
 /// (origin: NOTICE.md)
 const NOT_SHORT: u64 = SHORT + (256 << 20);
 static IS_SHORT: AtomicBool = AtomicBool::new(false);
+/// With less than this left there is no room even for what is about to be wanted.
+const FULL: u64 = 256 << 20;
+static IS_FULL: AtomicBool = AtomicBool::new(false);
 /// What Windows gave us of the card's memory when it was last asked (0: it was not, or does not say).
 static ROOM: AtomicU64 = AtomicU64::new(0);
 
@@ -271,11 +319,21 @@ thread_local! {
     pub(super) static TEST_SHORT: std::cell::Cell<Option<(bool, u64)>> = const { std::cell::Cell::new(None) };
 }
 
-/// A frame ended: whether the card's memory is short is looked at anew.
+/// A frame ended: whether the card's memory is short is looked at anew. The WDDM governor (`governor.rs`) is asked first: when it sees the
+/// process nearer the card's limit than the budget Windows gives says, or heaps Windows already demoted, the card counts as short (and, at its
+/// second stage, as full) before DXGI alone would say so.
 pub(super) fn look() {
+    let now = Instant::now();
     let there = memory_used();
+    super::governor::frame(now, there);
     ROOM.store(there.map_or(0, |[_, room]| room), Relaxed);
-    IS_SHORT.store(there.is_some_and(|[used, room]| is_short(IS_SHORT.load(Relaxed), used, room)), Relaxed);
+    let tight = there.is_some_and(|[used, _]| super::governor::tight_on(used));
+    IS_SHORT.store(there.is_some_and(|[used, room]| is_short(IS_SHORT.load(Relaxed), used, room) || tight), Relaxed);
+    IS_FULL.store(there.is_some_and(|[used, room]| is_full(used, room) || super::governor::urgent()), Relaxed);
+}
+
+fn is_full(used: u64, room: u64) -> bool {
+    used + FULL > room
 }
 
 fn is_short(was: bool, used: u64, room: u64) -> bool {
@@ -305,13 +363,29 @@ pub(super) fn short() -> bool {
     IS_SHORT.load(Relaxed)
 }
 
+/// Whether empty heaps for buffers are too much to keep. A card with little memory gives them back as soon as it is [`short`]. One with more has all its
+/// buffers on it however short it is, and it is the textures of a street that is being loaded that make it short: the frames that need heaps then make
+/// them all the same, some milliseconds for each, while everybody waits (44.6 ms in one frame of an RTX 5070). It keeps them until it is all but full.
+/// (origin: NOTICE.md)
+pub(super) fn no_stock() -> bool {
+    #[cfg(test)]
+    if let Some((short, _)) = TEST_SHORT.get() {
+        return short;
+    }
+    no_stock_with(small(), short(), IS_FULL.load(Relaxed))
+}
+
+fn no_stock_with(small: bool, short: bool, full: bool) -> bool {
+    if small { short } else { full }
+}
+
 /// What is kept for so long with nothing in it is not wanted any more.
 const KEPT: Duration = Duration::from_secs(5);
 
 /// Whether memory nothing has been in since then goes back to the card. (By the clock and not by frames alone: those are longest when there is not
 /// enough memory.)
 pub(super) fn is_done_with(since: Instant) -> bool {
-    short() || since.elapsed() >= KEPT
+    short() || super::governor::urgent() || since.elapsed() >= KEPT
 }
 
 /// This memory of the card's is to stay there when there is not enough for everybody. Windows puts away what counts least, and what it put away lies
@@ -330,11 +404,17 @@ pub(super) fn memory() -> Option<[u64; 3]> {
     Some([used, room, beside])
 }
 
-/// The same in a few words, for the log.
+/// The same in a few words, for the log. With the WDDM governor on and its counters fresh, its line goes beside DXGI's.
 pub(super) fn memory_line([used, room, beside]: [u64; 3]) -> String {
-    let strayed = super::strayed::bytes();
-    let moved = if strayed < super::strayed::WORTH_A_WORD { String::new() } else { format!(" ({} MiB of the card's moved out by Windows)", strayed >> 20) };
-    format!("{} of {} MiB on the card, {} beside it{moved}", used >> 20, room >> 20, beside >> 20)
+    if let Some(line) = super::governor::line() {
+        return format!("{} of {} MiB on the card, {} beside it (DXGI); {line}", used >> 20, room >> 20, beside >> 20);
+    }
+    format!("{} of {} MiB on the card, {} beside it{}", used >> 20, room >> 20, beside >> 20, moved_out(super::strayed::bytes()))
+}
+
+/// What of the card's Windows moved out, in a few words, if that is worth one.
+pub(super) fn moved_out(strayed: u64) -> String {
+    if strayed < super::strayed::WORTH_A_WORD { String::new() } else { format!(" ({} MiB of the card's moved out by Windows)", strayed >> 20) }
 }
 
 /// What this process has of one kind of memory, and what Windows gives it.
@@ -586,7 +666,7 @@ pub(super) fn make() -> Result<(), String> {
         // SAFETY: a plain query.
         let driver = unsafe { card.CheckInterfaceSupport(&IDXGIDevice::IID) }.unwrap_or(0) as u64;
         let version = (0..4).rev().map(|i| (driver >> (16 * i) & 0xffff).to_string()).collect::<Vec<_>>().join(".");
-        crawl::before(&name, &version);
+        crawl::before(&name, &version, said.VendorId);
         let can = Can::of(&device, said.VendorId);
         crawl::chosen(can.in_place);
         let lacks = can.lacks();
@@ -606,22 +686,21 @@ pub(super) fn make() -> Result<(), String> {
         crate::system::pieces::open_with(&device)?;
         // (Before anything else is made with the device.)
         let samplers = sampler_places::take(&device)?;
-        // SAFETY: plain creations and queries.
-        let graphics: ID3D12CommandQueue = unsafe {
-            match streamline::device_made(&device) {
-                Some(queue) => queue,
-                None => device
-                    .CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() })
-                    .map_err(err("the queue for graphics"))?,
-            }
+        let graphics = match streamline::device_made(&device) {
+            Some(queue) => queue,
+            None => Queue::of_kind(&device, D3D12_COMMAND_LIST_TYPE_DIRECT).map_err(err("the queue for graphics"))?,
         };
         tracing::info!("PC renderer: the card: {name}, {} MiB, driver {version}; {can:x?}", said.DedicatedVideoMemory >> 20);
         renewed::drawn_with(said.VendorId, crate::panels::on_wine());
         super::shorter::drawn_with(said.VendorId);
         super::packed::drawn_with(said.VendorId, crate::panels::on_wine());
         super::woven::drawn_with(said.VendorId, crate::panels::on_wine());
+        RX_9000.get_or_init(|| of_rx_9000(said.VendorId, said.DeviceId) && !crate::panels::on_wine());
         if let Some(kind) = *RADEON.get_or_init(|| Radeon::of(said.VendorId, said.DeviceId)) {
             tracing::info!("PC renderer: one of AMD's cards ({kind:?}, {:#06x}): made for with the care its driver wants", said.DeviceId);
+        }
+        if !copy_barriers() {
+            tracing::info!("PC renderer: copies that build on one another or overlap go in submissions of their own, with no barrier (VICKI_COPY_QUEUE_BARRIER)");
         }
         if let Some(kind) = *INTEL.get_or_init(|| Intel::of(said.VendorId, said.DeviceId).filter(|_| !crate::panels::on_wine())) {
             tracing::info!("PC renderer: one of Intel's cards ({kind:?}, {:#06x}): made for with the care its driver wants", said.DeviceId);
@@ -632,6 +711,7 @@ pub(super) fn make() -> Result<(), String> {
             tracing::info!("PC renderer: the card shares the PC's memory: {} MiB of it count as the card's", memory >> 20);
         }
         let _ = CARD.set(Card { device, graphics, memory, shares, _samplers: samplers });
+        ours::say("the device is just made");
         return Ok(());
     }
     Err(if refused.is_empty() { "this PC has no graphics card".into() } else { refused.join("; ") })
@@ -648,6 +728,17 @@ mod tests {
         let with_left = |was, left| is_short(was, room - left, room);
         assert_eq!([with_left(false, SHORT), with_left(false, SHORT - 1)], [false, true]);
         assert_eq!([with_left(true, SHORT), with_left(true, NOT_SHORT - 1), with_left(true, NOT_SHORT)], [true, true, false]);
+    }
+
+    /// Empty heaps go back from a small card when it is short, from a larger one when there is no room left.
+    #[test]
+    fn a_larger_card_keeps_its_stock_until_it_is_all_but_full() {
+        const MIB: u64 = 1 << 20;
+        let room = 11_000 * MIB;
+        assert!(is_short(false, room - 500 * MIB, room) && !is_full(room - 500 * MIB, room), "short, and not full");
+        assert_eq!([is_full(room - FULL, room), is_full(room - FULL + 1, room)], [false, true]);
+        assert_eq!([(true, true, false), (true, false, false)].map(|(small, short, full)| no_stock_with(small, short, full)), [true, false]);
+        assert_eq!([(false, true, false), (false, true, true)].map(|(small, short, full)| no_stock_with(small, short, full)), [false, true]);
     }
 
     #[test]
@@ -702,6 +793,30 @@ mod tests {
         }
     }
 
+    /// The classic renderer's words for it, and by itself every kind of AMD's cards and no other.
+    #[test]
+    fn lists_of_copies_have_no_barriers_with_amds_driver_or_as_the_switch_says() {
+        let said = |asked| [false, true].map(|amds| copy_barriers_for(asked, amds));
+        for none in [None, Some(""), Some("?")] {
+            assert_eq!(said(none), [true, false], "{none:?}");
+        }
+        for off in ["0", " off ", "False", "NO"] {
+            assert_eq!(said(Some(off)), [false; 2], "{off:?}");
+        }
+        for on in ["1", " on ", "True", "YES"] {
+            assert_eq!(said(Some(on)), [true; 2], "{on:?}");
+        }
+        assert!(!radeon_under_windows(), "no card of AMD's");
+        TEST_INTEL.set(Some(Intel::Second));
+        assert!(!radeon_under_windows(), "one of Intel's");
+        TEST_INTEL.set(None);
+        for card in [Radeon::Rdna2, Radeon::Rdna3, Radeon::Later] {
+            TEST_RADEON.set(Some(card));
+            assert!(radeon_under_windows(), "{card:?}");
+        }
+        TEST_RADEON.set(None);
+    }
+
     #[test]
     fn what_intels_driver_is_spared_goes_by_the_card_and_its_switch() {
         let said = |asked| [for_intel(asked, Intel::any), for_intel(asked, Intel::careful)];
@@ -715,6 +830,27 @@ mod tests {
         TEST_RADEON.set(Some(Radeon::Rdna3));
         assert_eq!(said(None), [false; 2], "one of AMD's");
         TEST_RADEON.set(None);
+    }
+
+    #[test]
+    fn memory_of_commands_stays_on_intels_cards_alone() {
+        let commands = std::sync::Arc::new(());
+        through_with(commands.clone());
+        assert_eq!(std::sync::Arc::strong_count(&commands), 1);
+        TEST_INTEL.set(Some(Intel::Second));
+        through_with(commands.clone());
+        TEST_INTEL.set(None);
+        assert_eq!(std::sync::Arc::strong_count(&commands), 2);
+    }
+
+    #[test]
+    fn an_rx_9000_is_known_by_its_number() {
+        for device in [0x7550, 0x7551, 0x7590] {
+            assert!(of_rx_9000(0x1002, device), "{device:#x}");
+        }
+        for (vendor, device) in [(0x1002, 0x744c), (0x1002, 0x73bf), (0x1002, 0x1586), (0x1002, 0x9999), (0x10de, 0x7550), (0x8086, 0xe20b)] {
+            assert!(!of_rx_9000(vendor, device), "{vendor:#x} {device:#x}");
+        }
     }
 
     #[test]

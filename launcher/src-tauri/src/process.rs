@@ -99,6 +99,8 @@ pub(crate) enum CrashReason {
     FailFast,
     /// One of the game's pools was full because Windows gave no memory for it.
     NoMemory,
+    /// What was read of the game's files was damaged in the PC's memory during the run, and fine on the drive.
+    DamagedMemory,
     UnsupportedGpu,
     /// 0xC000001D on a processor without what victoria.exe is built for ([`processor_lacks`]).
     OldProcessor,
@@ -692,6 +694,10 @@ fn env_for(config: &Config, root: &Path, kind: Kind, writes: bool) -> Result<Com
     }
     if let Some(display) = displays::launch_value(&launch.game_display) {
         child.env("VICKI_DISPLAY", display);
+    }
+    // Both engines read this name (the native one is told it by its own, `apps/victoria/src/native.rs`).
+    if launch.total_frame_rate == "auto" || launch.total_frame_rate.parse::<u32>().is_ok() {
+        child.env("VICKI_FG_FRAME_CAP", &launch.total_frame_rate);
     }
     // PLAY and what is made before it: the questions to victoria.exe and the benchmark are the usual engine's.
     if writes && native_engine::chosen(config) {
@@ -1476,7 +1482,13 @@ fn run_end(
         Ok(report) => {
             status.failed = true;
             if kind != Kind::Profile {
-                status.reason = Some(if cfg!(windows) && no_memory_left(&report) { CrashReason::NoMemory } else { crash_reason(report.code(), report.panic.is_some()) });
+                status.reason = Some(if cfg!(windows) && no_memory_left(&report) {
+                    CrashReason::NoMemory
+                } else if by_damaged_memory(&report) {
+                    CrashReason::DamagedMemory
+                } else {
+                    crash_reason(report.code(), report.panic.is_some())
+                });
             }
             status.mods = blamed_mods(kind, &report);
             status.said = (kind != Kind::Profile).then(|| last_words(&report)).flatten();
@@ -1527,6 +1539,8 @@ struct RunReport {
     card_lost: bool,
     /// The game said that Windows refused it memory.
     memory_refused: bool,
+    /// The native engine found bytes of the game's files damaged in memory ([`native_engine::memory_damaged`]).
+    memory_damaged: bool,
     /// The last `Error: …` victoria.exe gave up with.
     error: Option<String>,
     /// The lines under it, after `Caused by:`.
@@ -2028,6 +2042,7 @@ impl Runner {
                 let end = native_engine::log_ends(&config, FIRST, LINES);
                 output.lines(&end.into_iter().map(|text| Line { source: "native", text }).collect::<Vec<_>>());
                 if let Ok(report) = &mut result {
+                    report.memory_damaged = native_engine::memory_damaged(&config);
                     report.mods.extend(native_engine::last_mods(&config).into_iter().take(5).map(|name| name.chars().take(40).collect::<String>()));
                     // (Where Windows' own code, or a driver, was called from: the game's place is in the calls.)
                     if report.native.is_some()
@@ -2047,6 +2062,9 @@ impl Runner {
                 let mods = crate::mods::mods_dir(config.paths.victoria_exe.parent()?);
                 mod_at_fault(report.last_calls(), &report.mods, &mods)
             });
+            let rivatuner = result.as_ref().ok().is_some_and(|report| {
+                !active.cancelled && kind == Kind::Play && !report.exit.success() && rivatuner_among(report.last_calls())
+            });
             let mut message = run_end(
                 kind,
                 active.cancelled,
@@ -2060,6 +2078,8 @@ impl Runner {
             if let Some(name) = &at_fault {
                 // The general advice (the pagefile, frame generation) is not for a mod's crash.
                 message = at_fault_note(name);
+            } else if rivatuner {
+                message = RIVATUNER_NOTE.to_owned();
             }
             output.note(&message);
             if let Some(note) = mods_note(&output.status.mods).filter(|_| at_fault.is_none()) {
@@ -2371,6 +2391,7 @@ impl Runner {
             frames,
             card_lost: card.is_some(),
             memory_refused,
+            memory_damaged: false,
             removed: card.and_then(|(line, next)| device_removed::reason(&line, next.as_deref())),
             raised_clocks,
             error,
@@ -2448,6 +2469,15 @@ fn no_memory_left(report: &RunReport) -> bool {
         && report.fault.iter().any(|line| line.to_ascii_lowercase().contains("+0x2219650"))
 }
 
+/// A crash of a run in which memory did not keep what was read into it: whatever it crashed in, that comes first. (Not where the end has a
+/// reason of its own, as a card that cannot run the game.)
+fn by_damaged_memory(report: &RunReport) -> bool {
+    use CrashReason::*;
+    report.memory_damaged && matches!(crash_reason(report.code(), report.panic.is_some()), AccessViolation | DeviceLost | CppException | FailFast | Other)
+}
+
+const DAMAGED_MEMORY: &str = "Part of the game's files was damaged in this PC's memory, while it is fine on the drive. That is a sign of a processor or memory that is not stable, and the game can then close at any moment. Update the PC's BIOS, remove any overclock (XMP or EXPO too), and test the memory.";
+
 /// The game's pools are filled by memory that has to come from the system: where it gives none, they are not to blame.
 #[cfg(not(target_os = "linux"))]
 const NO_MEMORY_LEFT: &str = "Windows had no memory left to give (0x80000003): the pagefile is off or too small. Open PC Setup and press \"Set to System managed\" at Windows pagefile, restart Windows, and close other programs before you play.";
@@ -2472,6 +2502,9 @@ fn diagnose_exit(kind: Kind, report: &RunReport, root: &Path, data_dir: &Path) -
     }
     if no_memory_left(report) {
         return NO_MEMORY_LEFT.into();
+    }
+    if by_damaged_memory(report) {
+        return DAMAGED_MEMORY.into();
     }
     let mut said = diagnose_exit_code(kind, report.code(), &tail, report.vendor);
     // (The message of a fast fail names no place of its own.)
@@ -2572,6 +2605,14 @@ fn mod_at_fault(calls: &[String], loaded: &[String], mods: &Path) -> Option<Stri
 fn at_fault_note(name: &str) -> String {
     format!("The game stopped in the middle of a call of the mod {name}: turn it off on the Mods page first, then play again.")
 }
+
+/// Whether RivaTuner's overlay was among the game's last calls. It puts itself between the game and Windows as a picture is shown.
+fn rivatuner_among(calls: &[String]) -> bool {
+    calls.iter().any(|call| call.to_ascii_lowercase().contains("rtsshooks"))
+}
+
+/// The Console's line then. (It may only have been on the way there, as a mod.)
+const RIVATUNER_NOTE: &str = "The game stopped in the middle of a call of RivaTuner Statistics Server, the overlay that comes with MSI Afterburner: close both first, then play again.";
 
 /// The mods to name for a failed run: PLAY's, unless the card cannot run the game at all.
 fn blamed_mods(kind: Kind, report: &RunReport) -> Vec<String> {
@@ -2949,6 +2990,13 @@ mod tests {
         assert_eq!(named(&[]), None);
         assert_eq!(mod_at_fault(&calls(&["two.asi"]), &[], &mods).as_deref(), Some("two"), "not among the names the game gave");
         assert_eq!(mod_at_fault(&calls(&["two.asi"]), &loaded, &temp.path().join("none")), None);
+    }
+
+    #[test]
+    fn rivatuners_overlay_among_the_last_calls_is_told() {
+        let calls = |of: &[&str]| of.iter().enumerate().map(|(n, module)| format!("#{n}  {module}+0x1a2b")).collect::<Vec<_>>();
+        assert!(rivatuner_among(&calls(&["nvwgf2umx.dll", "RTSSHooks64.dll", "victoria.exe"])));
+        assert!(!rivatuner_among(&calls(&["nvwgf2umx.dll", "victoria.exe"])) && !rivatuner_among(&[]));
     }
 
     /// As a player's log had it: the process ended at an exception it told of while it went on, and no line says
@@ -3882,6 +3930,24 @@ foo=1;VICKI_A=3;VICKI_C;VICKI_D=\"x\"y;victoria_e=1");
         assert!(hung(None).contains("Compile only"));
     }
 
+    /// Bytes that memory did not keep say more of a crash than the place it happened in, but not of an end with a reason of its own.
+    #[test]
+    fn a_crash_with_damaged_memory_is_told_as_that() {
+        let temp = tempfile::tempdir().unwrap();
+        let end = |code: u32, memory_damaged| {
+            let mut status = active(Kind::Play);
+            let fault = vec!["unhandled exception 0xc0000005 at nvwgf2umx.dll+0x12ab".to_owned()];
+            let report = RunReport { memory_damaged, fault, native: Some(Some(code as i32)), ..exited(1) };
+            (run_end(Kind::Play, false, Ok(report), None, &mut status, temp.path(), temp.path()), status.reason)
+        };
+        let (message, reason) = end(0xC000_0005, true);
+        assert!(message == DAMAGED_MEMORY && reason == Some(CrashReason::DamagedMemory), "{message}");
+        let (message, reason) = end(0xC000_0005, false);
+        assert!(message.contains("NVIDIA") && reason == Some(CrashReason::AccessViolation), "{message}");
+        assert_eq!(end(NOT_RESPONDING, true).1, Some(CrashReason::NotResponding));
+        assert_eq!(end(78, true).1, Some(CrashReason::UnsupportedGpu));
+    }
+
     fn exited_like(report: &RunReport) -> Option<Crash> {
         RunReport { fault: report.fault.clone(), ..exited(0xC000_0005) }.crash(Kind::Play)
     }
@@ -3928,7 +3994,7 @@ foo=1;VICKI_A=3;VICKI_C;VICKI_D=\"x\"y;victoria_e=1");
         let exit = std::os::windows::process::ExitStatusExt::from_raw(code);
         #[cfg(unix)]
         let exit = std::os::unix::process::ExitStatusExt::from_raw((code as i32) << 8);
-        RunReport { exit, unknown_prepare: false, compatibility_mode: false, panic: None, panic_said: None, fault: Vec::new(), removed: None, raised_clocks: None, card_lost: false, memory_refused: false, frames: Vec::new(), chance: None, error: None, causes: Vec::new(), mods: Vec::new(), vendor: None, native: None }
+        RunReport { exit, unknown_prepare: false, compatibility_mode: false, panic: None, panic_said: None, fault: Vec::new(), removed: None, raised_clocks: None, card_lost: false, memory_refused: false, memory_damaged: false, frames: Vec::new(), chance: None, error: None, causes: Vec::new(), mods: Vec::new(), vendor: None, native: None }
     }
 
     /// A pool that ran full where Windows gave no memory is not the settings' fault, and one that ran full by itself is not Windows'.
@@ -4776,6 +4842,23 @@ foo=1;VICKI_A=3;VICKI_C;VICKI_D=\"x\"y;victoria_e=1");
         assert_eq!(passed(&config, &root, "VICKI_DISPLAY_MODE"), None);
     }
 
+    #[test]
+    fn the_total_cap_is_passed_only_when_chosen_and_the_raw_options_win() {
+        let temp = tempfile::tempdir().unwrap();
+        let (mut config, root) = play_config(temp.path());
+        assert_eq!(config.launch.total_frame_rate, "default");
+        assert_eq!(passed(&config, &root, "VICKI_FG_FRAME_CAP"), None);
+        for cap in ["auto", "120"] {
+            config.launch.total_frame_rate = cap.into();
+            config.validate().unwrap();
+            assert_eq!(passed(&config, &root, "VICKI_FG_FRAME_CAP").as_deref(), Some(cap));
+        }
+        config.launch.advanced = "VICKI_FG_FRAME_CAP=off".into();
+        assert_eq!(passed(&config, &root, "VICKI_FG_FRAME_CAP").as_deref(), Some("off"));
+        config.launch.total_frame_rate = "fast".into();
+        assert_eq!(config.validate().unwrap_err().to_string(), "Choose a total frame-rate cap");
+    }
+
     /// HDR is the game's own setting, in settings.ini: passed, it would hold F1's row.
     #[test]
     fn hdr_is_passed_only_when_it_is_typed() {
@@ -5463,7 +5546,7 @@ mod run_end_and_precompile_lines {
             removed: None,
             raised_clocks: None,
             card_lost: false,
-            memory_refused: false,
+            memory_refused: false, memory_damaged: false,
             error: None,
             causes: Vec::new(),
             mods: Vec::new(),

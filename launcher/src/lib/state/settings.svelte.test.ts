@@ -18,6 +18,7 @@ const launch: LaunchOptions = {
   displayMode: 'default',
   gameDisplay: 'last',
   gameDisplayName: '',
+  totalFrameRate: 'default',
   advanced: '',
   linuxRunner: 'auto',
   useGamemode: false,
@@ -935,25 +936,158 @@ describe('resetTab', () => {
   })
 })
 
+describe('resetAll', () => {
+  const start = async () => {
+    const { store, commands } = setup(
+      {},
+      {},
+      { frame_rate: '60', upscaler: 'dlss', texture_quality: 'high', 'menu_style.skip_intro': '1' },
+    )
+    await store.loadValues()
+    store.setLaunch('console', 'series-x')
+    store.setLanguage('fr')
+    await store.flush()
+    commands.saveConfig.mockClear()
+    commands.saveSettings.mockClear()
+    return { store, commands }
+  }
+
+  test('puts every tab back to its defaults in one save of each; paths and language stay', async () => {
+    const { store, commands } = await start()
+    expect(store.canUndoReset).toBe(false)
+    await store.resetAll()
+    expect(store.values).toEqual({})
+    expect(store.config.launch).toEqual(store.defaultLaunch)
+    expect(commands.saveConfig).toHaveBeenCalledTimes(1)
+    expect(commands.saveSettings).toHaveBeenCalledTimes(1)
+    expect(store.config.language).toBe('fr')
+    expect(store.config.paths.gameDir).toBe('C:/game')
+    expect(store.canUndoReset).toBe(true)
+  })
+
+  test('its undo brings everything back, once', async () => {
+    const { store } = await start()
+    const [values, launch] = [store.values, { ...store.config.launch }]
+    await store.resetAll()
+    await store.undoReset()
+    expect(store.values).toEqual(values)
+    expect(store.config.launch).toEqual(launch)
+    expect(store.canUndoReset).toBe(false)
+  })
+
+  test('its undo leaves what was changed since', async () => {
+    const { store } = await start()
+    await store.resetAll()
+    store.setValue('frame_rate', '30')
+    await store.undoReset()
+    expect(store.values).toMatchObject({ frame_rate: '30', upscaler: 'dlss', texture_quality: 'high' })
+    expect(store.config.launch.console).toBe('series-x')
+  })
+
+  test('PS5 Pro goes with all it set, and the undo brings it back whole', async () => {
+    const { store } = await start()
+    store.setGraphicsPreset('ps5-pro')
+    await store.flush()
+    const [values, replaced] = [store.values, store.config.ps5ProReplaced]
+    await store.resetAll()
+    expect(store.values).toEqual({})
+    expect(store.config.ps5ProReplaced).toBeNull()
+    await store.undoReset()
+    expect(store.values).toEqual(values)
+    expect(store.config.ps5ProReplaced).toEqual(replaced)
+  })
+})
+
 describe('applyMfgDefault', () => {
   const hardware = (gpu: string) => ({ gpu, vramBytes: null, logicalCores: 8, os: 'Windows' })
 
-  test('turns the MFG Unlocker on once for an RTX 20/30 and saves it', async () => {
+  test('turns the MFG Unlocker on once for an RTX 20/30, writes only the DLSS generator, and saves it', async () => {
     const { store, commands } = setup()
-    store.applyMfgDefault(hardware('NVIDIA GeForce RTX 3090'))
+    await store.loadValues()
+    await store.applyMfgDefault(hardware('NVIDIA GeForce RTX 3090'))
     await store.flush()
     expect(store.config.launch.useMfgUnlocker).toBe(true)
+    expect(store.values).toEqual({ frame_generator: 'dlss' })
+    expect(commands.saveSettings).toHaveBeenCalledWith('C:/data', { frame_generator: 'dlss' })
     expect(commands.saveConfig).toHaveBeenCalledTimes(1)
     store.setLaunch('useMfgUnlocker', false)
-    store.applyMfgDefault(hardware('NVIDIA GeForce RTX 3090'))
+    await store.applyMfgDefault(hardware('NVIDIA GeForce RTX 3090'))
     await store.flush()
     expect(store.config.launch.useMfgUnlocker).toBe(false)
   })
+  test('keeps a generator already in the file, and never touches frame generation', async () => {
+    const { store, commands } = setup({}, {}, { frame_generation: '3x', frame_generator: 'fsr' })
+    await store.loadValues()
+    await store.applyMfgDefault(hardware('NVIDIA GeForce RTX 3090'))
+    await store.flush()
+    expect(store.config.launch.useMfgUnlocker).toBe(true)
+    expect(store.values).toEqual({ frame_generation: '3x', frame_generator: 'fsr' })
+    expect(commands.saveSettings).not.toHaveBeenCalled()
+    expect(commands.saveConfig).toHaveBeenCalledTimes(1)
+  })
+  test('writes nothing when the file already names DLSS', async () => {
+    const { store, commands } = setup({}, {}, { frame_generation: '2x', frame_generator: 'dlss' })
+    await store.loadValues()
+    await store.applyMfgDefault(hardware('NVIDIA GeForce RTX 3090'))
+    await store.flush()
+    expect(store.config.launch.useMfgUnlocker).toBe(true)
+    expect(store.values).toEqual({ frame_generation: '2x', frame_generator: 'dlss' })
+    expect(commands.saveSettings).not.toHaveBeenCalled()
+  })
+  test('waits for the first settings read before it writes the DLSS generator', async () => {
+    const reading = deferred<Values>()
+    const { store, commands } = setup({ loadSettings: () => reading.promise })
+    void store.loadValues()
+    const applying = store.applyMfgDefault(hardware('NVIDIA GeForce RTX 3090'))
+    await Promise.resolve()
+    expect(commands.saveSettings).not.toHaveBeenCalled()
+    reading.resolve({})
+    await applying
+    await store.flush()
+    expect(store.values).toEqual({ frame_generator: 'dlss' })
+    expect(commands.saveSettings).toHaveBeenCalledWith('C:/data', { frame_generator: 'dlss' })
+  })
+  test('waits for a second read that began meanwhile, and keeps the generator that one finds', async () => {
+    const reads = [deferred<Values>(), deferred<Values>()]
+    let asked = 0
+    const { store, commands } = setup({ loadSettings: () => reads[asked++]!.promise })
+    void store.loadValues()
+    const applying = store.applyMfgDefault(hardware('NVIDIA GeForce RTX 3090'))
+    void store.loadValues()
+    reads[0]!.resolve({ frame_generation: '3x', frame_generator: 'fsr' })
+    await Promise.resolve()
+    reads[1]!.resolve({ frame_generation: '3x', frame_generator: 'fsr' })
+    await applying
+    await store.flush()
+    expect(store.values).toEqual({ frame_generation: '3x', frame_generator: 'fsr' })
+    expect(commands.saveSettings).not.toHaveBeenCalled()
+  })
+  test('writes no generator over a file that could not be read', async () => {
+    const { store, commands } = setup({ loadSettings: () => Promise.reject(new Error('os error 32')) })
+    await store.loadValues()
+    await store.applyMfgDefault(hardware('NVIDIA GeForce RTX 3090'))
+    await store.flush()
+    expect(store.config.launch.useMfgUnlocker).toBe(true)
+    expect(commands.saveSettings).not.toHaveBeenCalled()
+  })
+  test('turns the option off on another card but leaves the game settings alone', async () => {
+    const build = boot()
+    build.config.launch.useMfgUnlocker = true
+    const { store, commands } = setup({}, { config: build.config }, { frame_generation: '2x', frame_generator: 'dlss' })
+    await store.loadValues()
+    await store.applyMfgDefault(hardware('NVIDIA GeForce RTX 4090'))
+    await store.flush()
+    expect(store.config.launch.useMfgUnlocker).toBe(false)
+    expect(store.values).toEqual({ frame_generation: '2x', frame_generator: 'dlss' })
+    expect(commands.saveSettings).not.toHaveBeenCalled()
+    expect(commands.saveConfig).toHaveBeenCalledTimes(1)
+  })
   test('leaves it off on another card without a save', async () => {
     const { store, commands } = setup()
-    store.applyMfgDefault(hardware('NVIDIA GeForce RTX 4090'))
+    await store.applyMfgDefault(hardware('NVIDIA GeForce RTX 4090'))
     await store.flush()
     expect(commands.saveConfig).not.toHaveBeenCalled()
+    expect(commands.saveSettings).not.toHaveBeenCalled()
   })
 })
 

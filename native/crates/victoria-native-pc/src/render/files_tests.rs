@@ -912,6 +912,15 @@ fn cache_pressure_threshold_separates_8_and_11_gib_runs() {
     assert!(under_pressure(16384 * MIB, (16384 - 900) * MIB));
 }
 
+/// The WDDM governor adds pressure on its own: tight, over its target, or its second stage, where DXGI alone would not be.
+#[test]
+fn governor_pressure_reaches_the_host_cache() {
+    const MIB: u64 = 1 << 20;
+    assert!(!under_pressure_with(11006 * MIB, 10085 * MIB, false));
+    assert!(under_pressure_with(11006 * MIB, 10085 * MIB, true));
+    assert!(under_pressure_with(16384 * MIB, (16384 - 900) * MIB, true));
+}
+
 /// The TTL is idle time from eviction; refresh renews it only when the texture leaves VRAM again.
 #[test]
 fn host_cache_expires_without_a_new_eviction_and_refreshes_on_one() {

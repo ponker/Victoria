@@ -83,7 +83,12 @@ What `bindings.rs` of `crates/victoria-native-pack` bridges:
 4. **Memory by address (`t254`, `u253`)**: not served here. Only the translations of ray programs ask for it, and for all 52 of those there is one of
    ours, which binds what its code declares and nothing else.
    For a card that traces no rays (`nvidia-32-without-rays`) each of ours that traces, 64 of them, is compiled once more with `no_rays.hlsli` in front:
-   every ray misses, no structure is bound, and the rest of what the program does stays.
+   every ray misses, no structure is bound, and the rest of what the program does stays. For AMD's cards each is compiled with `sound_rays.hlsli` in
+   front: a ray that comes from or goes to infinity, or goes nowhere, meets nothing and never reaches the card, for Radeon cards were lost at times
+   where the title traces such rays (`VICKI_NATIVE_SHADER_RAY_SOUND=0`: as it is for the others).
+   For AMD's cards all of ours are compiled without the `fast` flag as well (`-Gis`), as in the usual engine
+   (`VICKI_NATIVE_SHADER_EXACT_REPLACEMENTS=0`: as they are for the others).
+   In `amd-64-later` one program of the fog is the translation in place of ours (`VICKI_NATIVE_SHADER_FOG_TRANSLATED=0`: ours).
 5. **Which signature elements share a row**: the validator wants those of one register in the order of the elements, and one interpolation mode for all.
    95 and 6 programs of an earlier port's converter had it otherwise.
 
@@ -156,12 +161,20 @@ for AMD's cards (`emit::set_radeon`, all of it an earlier port's, see `NOTICE.md
 * `3e28ebd6128bd351` says of its places that they differ between lanes, on RX 6000 cards; and since version 3.1 of the packs,
   which AMD's cards alone have, `3e7c51f5a390d0f0` too, the light around, in which an RX 6800 XT was lost (`VICKI_NATIVE_SHADER_LIGHT_APART=0`: as before);
 * since version 3.1 64-bit whole numbers are compared by their dwords, on all of them: AMD's compiler gets the order wrong where both sides have a dword
-  alike (`VICKI_NATIVE_SHADER_DWORD_COMPARES=0`: as before).
+  alike (`VICKI_NATIVE_SHADER_DWORD_COMPARES=0`: as before);
+* since version 5 a compute program that goes on with a descriptor of either side of a branch lets each lane go its own way there, and the handle says that
+  it differs between them. Before, the whole wave took the branch: AMD's compiler crashed on that form, and RX 7000 and RX 9000 cards were lost
+  on the way into the world (`VICKI_NATIVE_SHADER_SPLIT_JOINS=0`: as before). 691 of the 2,682 compute programs are others for it, and nothing else.
+
+In `amd-64-later` the program of the fog that is the translation there alone (step 4 above) is made without the fast floats (`FOG` in `victoria-native-pack`),
+byte for byte as with `VICKI_NATIVE_FAST_FP=0`: no `fast` flag, and the console's rules for a maximum, a median, a sine, a product with nought and a number
+of 16 bits (`VICKI_NATIVE_SHADER_FOG_EXACT=0`: as every other translation). The usual engine gives that flag to NVIDIA's cards alone.
 
 Which kind a card is goes by its number (`victoria_native_pack::is_rdna2`, and `Radeon::of` in the renderer's `card.rs`). NVIDIA's programs are the same as before, byte for byte.
 
 **RX 7000 cards (`amd-64-rdna3`)** have the programs of the later ones, but for six pixel programs that ask once, as they begin, whether a lane is a helper, and
-not in each round of the loops that take their lanes apart (`emit/mod.rs`, `HELPERS`): AMD's driver hung in them. Under Wine they are `amd-64-later`.
+not in each round of the loops that take their lanes apart (`emit/mod.rs`, `HELPERS`): AMD's driver hung in them. And one program of the fog is ours
+there, where the later ones have the translation (`ours.rs`, `TRANSLATED_LATER`). Under Wine they are `amd-64-later`.
 
 ## Intel's cards (`intel-32`)
 

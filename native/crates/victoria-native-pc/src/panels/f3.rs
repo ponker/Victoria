@@ -3,7 +3,7 @@
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use victoria_native_menu::hud::{Fg, FgOff, FgRun, Level, Limit, Making, PanelData, PillData, Ram, Tech, Up};
+use victoria_native_menu::hud::{Fg, FgOff, FgRun, Kinds, Level, Limit, Making, PanelData, PillData, Ram, Tech, Up};
 use victoria_native_menu::shown::Live;
 use victoria_native_menu::Painter;
 
@@ -12,7 +12,7 @@ use super::figures::Figures;
 use super::load::Load;
 use crate::render::figures::{Made, Runs};
 use crate::render::rr::State;
-use crate::{render, system};
+use crate::render;
 
 /// How often there are new numbers.
 const EVERY: Duration = Duration::from_millis(500);
@@ -232,7 +232,9 @@ impl Shown {
             painter.pill(&PillData { fps, per, making, shaders_left }, picture)
         } else {
             let mb = |bytes: u64| bytes >> 20;
+            let kept = render::figures::kept();
             let data = PanelData {
+                engine: "f3.engine.native",
                 fps,
                 per,
                 limit: self.holds.now,
@@ -240,9 +242,18 @@ impl Shown {
                 card: self.holds.busy,
                 shaders_left,
                 times: self.numbers.last.clone(),
+                latency: victoria_core::latency::newest(),
                 vram: self.numbers.card_memory.map(|[has, may]| (mb(has), mb(may))),
+                kinds: Some(Kinds {
+                    textures: mb(kept.files + kept.later + kept.free),
+                    drawn: mb(kept.drawn),
+                    buffers: mb(kept.buffers),
+                    rays: mb(render::figures::for_rays()),
+                }),
+                longest: self.numbers.longest,
+                pipelines: Some(render::figures::counted().pipelines).filter(|&n| n > 0),
                 ram: self.numbers.memory.map(|[game, free]| Ram { game: mb(game), free: mb(free), total: mb(super::load::all_memory()) }),
-                preset: system::model().trim_start_matches("Xbox "),
+                preset: crate::start::shown_as(),
                 render: made.upscaler.map(|(_, drawn)| drawn),
                 output: made.output,
                 making,

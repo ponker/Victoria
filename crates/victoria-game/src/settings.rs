@@ -122,6 +122,8 @@ pub enum Target {
     NeuralAutoMask,
     /// DLSS 5: what is bright keeps its brightness.
     NeuralKeepLights,
+    /// DLSS 5 stays on when the card's memory is short.
+    NeuralForce,
     /// NVIDIA Reflex 2 Frame Warp (`victoria_gpu::framewarp`): 0 off, 1 on.
     FrameWarp,
     /// The most Frame Warp turns a frame, in degrees
@@ -130,6 +132,8 @@ pub enum Target {
     /// DLSS Ray Reconstruction in place of DLSS Super Resolution
     /// (`victoria_gpu::rr`): 0 off, 1 on.
     RayReconstruction,
+    /// AMD FSR Ray Regeneration ahead of FSR, on Radeon RX 9000 cards (`victoria_gpu::regeneration`): 0 off, 1 on.
+    RayRegeneration,
     /// The title's reflections given to it as their rays gave them (`victoria_gpu::rr::raw`): 0 off, 1 on.
     RawReflections,
     /// Live exposure brightness offset in EV (`victoria_gpu::planes`): -2.0 to +2.0.
@@ -194,6 +198,8 @@ pub enum Target {
     PerfAlerts,
     /// Whether the picture says that Windows is almost out of commit (`victoria_gpu` `low_commit.rs`): 0 never, 1 yes.
     MemoryWarning,
+    /// Whether the game is silent while another window is in front (`victoria_hle` `quiet.rs`): 0 never, 1 yes.
+    QuietBehind,
     /// The title's limit on how fine a texture is loaded while the player drives fast (`apps/victoria`
     /// `stream_speed.rs`): 0 kept, 1 let go while the card has room, 2 let go. Asked for each texture.
     SharpAtSpeed,
@@ -227,7 +233,7 @@ impl Target {
         match self {
             Target::Field { .. } | Target::OutputSize { .. } => None,
             Target::Upscaler => Some("DLSS where the card has it, else FSR"),
-            Target::UpscalerScale => Some("performance"),
+            Target::UpscalerScale => Some("quality"),
             Target::Sharpening => Some("off"),
             Target::NeuralRendering => Some("off"),
             Target::NeuralStrength(Neural::Intensity) => Some("1"),
@@ -236,10 +242,10 @@ impl Target {
             Target::NeuralLevel => Some("x1"),
             Target::NeuralScale => Some("100%"),
             Target::NeuralLocalTone => Some("auto"),
-            Target::NeuralAutoMask | Target::NeuralKeepLights => Some("off"),
+            Target::NeuralAutoMask | Target::NeuralKeepLights | Target::NeuralForce => Some("off"),
             Target::FrameWarp => Some("off"),
             Target::FrameWarpReach => Some("1.9"),
-            Target::RayReconstruction | Target::RawReflections => Some("off"),
+            Target::RayReconstruction | Target::RayRegeneration | Target::RawReflections => Some("off"),
             Target::Exposure => Some("0.0 EV"),
             Target::Color(Color::Saturation | Color::Contrast) => Some("1.0"),
             Target::Color(Color::Warmth) => Some("0.0"),
@@ -256,7 +262,7 @@ impl Target {
                 | Color::Grain
                 | Color::Vignette,
             ) => Some("off"),
-            Target::HudPlacement => Some("screen edges"),
+            Target::HudPlacement => Some("centered"),
             Target::HudScale => Some("100%"),
             Target::Reflex => Some("on"),
             Target::FramePacer => Some("on"),
@@ -271,7 +277,7 @@ impl Target {
             Target::NoVignette | Target::EffectVignettes | Target::NoLetterbox => Some("off"),
             Target::FullReflections | Target::ReflectionSparkles => Some("off"),
             Target::DepthOfField | Target::HeatHaze | Target::MemoryWarning => Some("on"),
-            Target::PerfAlerts | Target::SharpAtSpeed => Some("off"),
+            Target::PerfAlerts | Target::SharpAtSpeed | Target::QuietBehind => Some("off"),
             Target::CrowdDensity | Target::TrafficDensity => Some("100%"),
             Target::TextureSharpness => Some("soft"),
             Target::Anisotropic16 => Some("on"),
@@ -298,9 +304,11 @@ impl Target {
             | Target::NeuralLocalTone
             | Target::NeuralAutoMask
             | Target::NeuralKeepLights
+            | Target::NeuralForce
             | Target::FrameWarp
             | Target::FrameWarpReach
             | Target::RayReconstruction
+            | Target::RayRegeneration
             | Target::RawReflections
             | Target::HudPlacement
             | Target::HudScale
@@ -326,6 +334,7 @@ impl Target {
             | Target::TrafficDensity
             | Target::PerfAlerts
             | Target::MemoryWarning
+            | Target::QuietBehind
             | Target::SharpAtSpeed
             | Target::TextureSharpness
             | Target::Anisotropic16
@@ -355,7 +364,7 @@ pub fn size_of(v: f64) -> (u32, u32) {
 /// ([`CENTRED_SIZES`]).
 pub const TITLE_SIZES: [(u32, u32); 5] = [(3840, 2160), (2560, 1440), (1920, 1080), (1664, 936), (1280, 720)];
 
-/// The wide sizes whose interface can be kept in the middle, 16:9
+/// The wide sizes whose whole interface can be kept in the middle, 16:9
 /// (`apps/victoria` hooks' `ultrawide_output`).
 pub const CENTRED_SIZES: [(u32, u32); 2] = [(5120, 1440), (3440, 1440)];
 
@@ -945,6 +954,16 @@ pub const SETTINGS: &[Setting] = &[
         env: Some("VICKI_DLSS_RR"),
     },
     Setting {
+        key: "fsr_rr",
+        page: Page::Picture,
+        label: "FSR Ray Regeneration",
+        about: "AMD FSR Ray Regeneration ahead of FSR's upscaling: AMD's network takes grain out of the ray-traced light. Experimental, and not yet seen on such a card by who wrote it: look for blur or trails in shadows and reflections. AMD Radeon RX 9000 cards only, with FSR as the upscaler, ray tracing on, Windows 11 and AMD's amd_fidelityfx_denoiser_dx12.dll beside its FSR files, which the game does not include; without one of these FSR upscales as usual. Costs frame rate and some hundred MB of the card's memory.",
+        target: Target::RayRegeneration,
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("VICKI_FSR_RR"),
+    },
+    Setting {
         key: "raw_reflections",
         page: Page::Picture,
         label: "Raw reflections",
@@ -1085,6 +1104,16 @@ pub const SETTINGS: &[Setting] = &[
         env: Some("VICKI_DLSS_NR_KEEP_LIGHTS"),
     },
     Setting {
+        key: "neural_force",
+        page: Page::Picture,
+        label: "Neural rendering: force on",
+        about: "Neural rendering stays on when the card's memory is short, instead of making way by itself. The game can then stutter or slow down a lot.",
+        target: Target::NeuralForce,
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("VICKI_DLSS_NR_FORCE"),
+    },
+    Setting {
         key: "hdr",
         page: Page::Picture,
         label: "HDR",
@@ -1155,7 +1184,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "hud_placement",
         page: Page::Picture,
         label: "HUD placement",
-        about: "On an ultrawide screen: the interface over the whole width, or 16:9 in the middle (3440x1440 and 5120x1440).",
+        about: "On an ultrawide screen: the HUD, the menus and the HUD of the mini-games in its 16:9 middle or at its edges. The map, backgrounds and fades fill the screen either way.",
         target: Target::HudPlacement,
         choices: &[c("centered", 0.0), c("screen edges", 1.0)],
         when: When::Now,
@@ -1165,7 +1194,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "hud_scale",
         page: Page::Picture,
         label: "HUD scale",
-        about: "On an ultrawide screen: the size of the interface (80% at least); of the minimap alone with the interface in the middle.",
+        about: "On an ultrawide screen: the size of the interface (80% at least).",
         target: Target::HudScale,
         choices: &[c("50%", 0.5), c("75%", 0.75), c("100%", 1.0), c("125%", 1.25), c("150%", 1.5)],
         when: When::Now,
@@ -1487,6 +1516,16 @@ pub const SETTINGS: &[Setting] = &[
         env: Some("VICKI_LOW_COMMIT_MB"),
     },
     Setting {
+        key: "quiet_behind",
+        page: Page::Picture,
+        label: "Mute in background",
+        about: "The game is silent while another window is in front. It goes on all the same. Off by default. At once.",
+        target: Target::QuietBehind,
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("VICKI_QUIET_BEHIND"),
+    },
+    Setting {
         key: "sharp_at_speed",
         page: Page::Picture,
         label: "Sharp textures at high speed",
@@ -1510,7 +1549,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "anisotropic_16",
         page: Page::Picture,
         label: "16x anisotropic filtering",
-        about: "Keeps roads, floors and walls sharp far away and at a low angle, for a little of the card's time. On by default.",
+        about: "Keeps roads, floors and walls sharp far away and at a low angle, for a little of the card's time. On by default. Takes full effect at the next start.",
         target: Target::Anisotropic16,
         choices: SWITCH,
         when: When::Now,
@@ -2026,7 +2065,7 @@ mod neural_tests {
     /// size, the local contrast with light and colour, no mask.
     #[test]
     fn neural_rendering_controls_are_live_and_default_to_what_there_was() {
-        for (key, default) in [("neural_scale", "100%"), ("neural_local_tone", "auto"), ("neural_auto_mask", "off"), ("neural_keep_lights", "off"), ("neural_skin", "0.5")] {
+        for (key, default) in [("neural_scale", "100%"), ("neural_local_tone", "auto"), ("neural_auto_mask", "off"), ("neural_keep_lights", "off"), ("neural_force", "off"), ("neural_skin", "0.5")] {
             let def = SETTINGS.iter().find(|s| s.key == key).unwrap();
             assert_eq!((def.page, def.when), (Page::Picture, When::Now), "{key}");
             assert_eq!(def.target.layer_default(), Some(default), "{key}");

@@ -43,6 +43,7 @@ Shaders are translated when the title creates a pipeline, from the bytes it pass
 | `victoria-menu` | the F3 panel and the F4 trainer menu |
 | `victoria-lua` | Lua mods ([lua-modding.md](lua-modding.md)) |
 | `victoria-ultrawide` | what is changed in the title for a screen wider than 16:9 |
+| `victoria-wide` | what the title lays out, draws and shows for 16:9, put where it belongs on such a screen; both engines use it |
 | `victoria-tracy` | instrumentation for the Tracy profiler (feature `tracy`) |
 | `victoria-sooner` | functions of the title's that take much of its processor time, with the same outcome sooner; the native engine uses it too |
 | `victoria-time-left` | how long a preparation before the game still takes, by what earlier ones took on this PC; the native engine uses it too |

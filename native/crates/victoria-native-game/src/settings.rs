@@ -67,7 +67,9 @@ pub enum Target {
     Sharpener,
     /// DLSS Ray Reconstruction: 0 off, 1 on.
     RayReconstruction,
-    /// DLSS's model, as NGX's number for it (11 K, 13 M); not chosen: M, and K at the full size.
+    /// AMD FSR Ray Regeneration ahead of FSR, on Radeon RX 9000 cards: 0 off, 1 on.
+    RayRegeneration,
+    /// DLSS's model, as NGX's number for it (11 K, 13 M); not chosen: by the quality and the card.
     DlssPreset,
     /// Ray Reconstruction's (4 D, 5 E); not chosen: the library's own choice.
     RrPreset,
@@ -87,6 +89,7 @@ pub enum Target {
     NeuralLocalTone,
     NeuralAutoMask,
     NeuralKeepLights,
+    NeuralForce,
     /// The pictures frame generation makes to each of the title's frames
     /// (`victoria_native_gpu::dlssfg`): 0 none, 1 to 5.
     FrameGeneration,
@@ -94,6 +97,8 @@ pub enum Target {
     FrameGenerator,
     /// Fewer of the title's frames where the finished ones, generated ones too, would be more than the screen shows: 0 off, 1 on.
     UnderScreen,
+    /// The most finished frames a second, generated ones too; 0: any, 1: just under what the screen shows.
+    TotalFrames,
     /// Textures loaded for the screen's size and at every speed: 0 as the engine does it, 1 so, 2 only at every speed, 3 that while the card has room.
     SharperTextures,
     /// The levels below the title's choice every streamed texture is asked
@@ -166,6 +171,8 @@ pub enum Ours {
     DarkTitle,
     /// The screen stays on, and the PC awake.
     KeepAwake,
+    /// The game is silent while another window is in front.
+    QuietBehind,
     /// Paused and untouched for so many seconds, the game goes at a few frames a second (0: never).
     PauseIdle,
     /// The title's render and recording threads stand as high as its job threads.
@@ -207,8 +214,8 @@ impl Target {
             Target::Filter(of) => title::Target::Color(of).layer_default(),
             Target::HudPlacement => Some("centered"),
             Target::HudScale => Some("100%"),
-            Target::RayReconstruction | Target::Fsr4Int8 => Some("off"),
-            Target::DlssPreset => Some("m, k at native"),
+            Target::RayReconstruction | Target::RayRegeneration | Target::Fsr4Int8 => Some("off"),
+            Target::DlssPreset => Some("by quality and card"),
             Target::RrPreset => Some("auto"),
             Target::RrRaw => Some("off"),
             Target::NeuralRendering => Some("off"),
@@ -219,6 +226,7 @@ impl Target {
             Target::NeuralLocalTone => title::Target::NeuralLocalTone.layer_default(),
             Target::NeuralAutoMask => title::Target::NeuralAutoMask.layer_default(),
             Target::NeuralKeepLights => title::Target::NeuralKeepLights.layer_default(),
+            Target::NeuralForce => title::Target::NeuralForce.layer_default(),
             Target::Sharpener => Some("rcas"),
             Target::Reflex => Some("on"),
             Target::FrameWarp => Some("off"),
@@ -228,6 +236,7 @@ impl Target {
             // (No other generator is in this program.)
             Target::FrameGenerator => Some("dlss"),
             Target::UnderScreen | Target::SharperTextures => Some("off"),
+            Target::TotalFrames => Some("unlimited"),
             Target::TextureDetail => Some("full"),
             Target::FirstPerson => Some("off"),
             // (In a vehicle through the eyes: the angle on foot, as when there was one angle for both.)
@@ -272,6 +281,7 @@ impl Target {
             | Target::UltimateEdition
             | Target::Sharpener
             | Target::RayReconstruction
+            | Target::RayRegeneration
             | Target::DlssPreset
             | Target::RrPreset
             | Target::RrRaw
@@ -284,9 +294,11 @@ impl Target {
             | Target::NeuralLocalTone
             | Target::NeuralAutoMask
             | Target::NeuralKeepLights
+            | Target::NeuralForce
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::UnderScreen
+            | Target::TotalFrames
             | Target::SharperTextures
             | Target::TextureDetail
             | Target::FirstPerson
@@ -326,7 +338,7 @@ impl Ours {
             Ours::PreloadWorkers => "auto",
             Ours::ScreenshotFolder => "mandy",
             Ours::SpeakerVolume => "100%",
-            Ours::Pace | Ours::PauseIdle | Ours::RecordSide | Ours::SkipIntro | Ours::SkipStart | Ours::Supersampling | Ours::Stretch => "off",
+            Ours::Pace | Ours::QuietBehind | Ours::PauseIdle | Ours::RecordSide | Ours::SkipIntro | Ours::SkipStart | Ours::Supersampling | Ours::Stretch => "off",
         }
     }
 }
@@ -776,7 +788,6 @@ pub fn anothers_key(key: &str) -> bool {
 /// test there holds this list to it.
 pub const USUAL_LACKS: &[(&str, &[&str])] = &[
     ("memory_warning", &[]),
-    ("resolution", &["3840x1080"]),
 ];
 
 /// Whether `value` (or `default`) of the usual engine's option `key` does something here.
@@ -813,6 +824,7 @@ pub const SETTINGS: &[Setting] = &[
             c("3840x2400", size(3840, 2400)),
             c("3840x2160", size(3840, 2160)),
             c("3840x1600", size(3840, 1600)),
+            c("3840x1080", size(3840, 1080)),
             c("3440x1440", size(3440, 1440)),
             c("2560x1600", size(2560, 1600)),
             c("2560x1440", size(2560, 1440)),
@@ -939,6 +951,16 @@ pub const SETTINGS: &[Setting] = &[
         env: Some("VICKI_NATIVE_RR"),
     },
     Setting {
+        key: "fsr_rr",
+        page: Page::Picture,
+        label: "FSR Ray Regeneration",
+        about: "AMD's network cleans ray-traced light before FSR enlarges the picture. Experimental. Radeon RX 9000 cards with FSR, ray tracing on and Windows 11 only. Requires amd_fidelityfx_denoiser_dx12.dll beside AMD's other files.",
+        target: Target::RayRegeneration,
+        choices: &[c("off", 0.0), c("on", 1.0)],
+        when: When::Now,
+        env: Some("VICKI_FSR_RR"),
+    },
+    Setting {
         key: "rr_preset",
         page: Page::Picture,
         label: "Ray Reconstruction preset",
@@ -962,7 +984,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "dlss_preset",
         page: Page::Picture,
         label: "DLSS model",
-        about: "The model DLSS works with. Default: M, and K at native size, where M costs more of the card's time.",
+        about: "The model DLSS works with. Default: K, and on RTX 40 and 50 cards M at Performance and L at Ultra Performance. M and L cost more of the card's time, on older cards most.",
         target: Target::DlssPreset,
         choices: &[c("k", 11.0), c("j", 10.0), c("m", 13.0), c("l", 12.0)],
         when: When::Now,
@@ -989,14 +1011,15 @@ pub const SETTINGS: &[Setting] = &[
     usual("neural_scale", Target::NeuralScale, When::Now),
     usual("neural_auto_mask", Target::NeuralAutoMask, When::Now),
     usual("neural_keep_lights", Target::NeuralKeepLights, When::Now),
+    usual("neural_force", Target::NeuralForce, When::Now),
     Setting {
         key: "hud_placement",
         page: Page::Picture,
         label: "HUD placement",
-        about: "Experimental: where the radar is on a picture wider than 16:9, beside the rest of the interface or at the screen's edge.",
+        about: "On a picture wider than 16:9: the HUD, the menus and the HUD of the mini-games in its 16:9 middle or at the screen's edges. Backgrounds, the map and fades fill the screen either way.",
         target: Target::HudPlacement,
         choices: &[c("centered", 0.0), c("screen edges", 1.0)],
-        when: When::Now,
+        when: When::Start("the interface is laid out once, before the game begins"),
         env: Some("VICKI_NATIVE_HUD_PLACEMENT"),
     },
     Setting {
@@ -1095,6 +1118,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("dlss", 1.0), c("fsr", 2.0), c("mvfg", 3.0), c("ditto", 4.0), c("xefg", 5.0)],
         when: When::Now,
         env: Some("VICKI_NATIVE_FRAME_GENERATOR"),
+    },
+    Setting {
+        key: "total_frame_rate",
+        page: Page::Picture,
+        label: "Total frame-rate cap",
+        about: "The most frames a second on the screen, generated ones too: 120 with 2x is 60 real ones. Auto stays just under what the screen shows. Never under 30 real ones.",
+        target: Target::TotalFrames,
+        choices: &[c("unlimited", 0.0), c("auto", 1.0), c("60", 60.0), c("90", 90.0), c("116", 116.0), c("120", 120.0), c("138", 138.0), c("144", 144.0), c("158", 158.0), c("165", 165.0), c("180", 180.0), c("224", 224.0), c("240", 240.0)],
+        when: When::Now,
+        env: Some("VICKI_NATIVE_FG_FRAME_CAP"),
     },
     Setting {
         key: "stay_under_screen",
@@ -1325,7 +1358,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "shadow_lift",
         page: Page::Picture,
         label: "Gray shadow lift",
-        about: "Makes the dark parts of the finished picture lighter; bright ones and the interface stay. Not in HDR.",
+        about: "Makes the dark parts of the finished picture lighter; bright ones and the interface stay. In HDR black stays black too.",
         target: Target::Light(Light::ShadowLift),
         choices: &[
             c("off", 0.0),
@@ -1750,6 +1783,7 @@ pub const SETTINGS: &[Setting] = &[
         Some("VICKI_NATIVE_DARK_TITLE"),
     ),
     ours("keep_awake", "Keep screen on", "The screen stays on while the game runs.", Ours::KeepAwake, SWITCH, When::Now, Some("VICKI_NATIVE_KEEP_AWAKE")),
+    ours("quiet_behind", "Mute in background", "The game is silent while another window is in front. It goes on all the same.", Ours::QuietBehind, SWITCH, When::Now, Some("VICKI_NATIVE_QUIET_BEHIND")),
     ours(
         "pause_idle",
         "Idle power saver",
@@ -1878,7 +1912,7 @@ mod tests {
             assert_eq!(output_choice(&c.text.to_uppercase()), Some((w, h)));
             // Only offer unlisted sizes covered by the hosted patches.
             if !title_lists(w, h) {
-                assert!(w * 10 == h * 16 || [(2560, 1080), (3440, 1440), (3840, 1600), (5120, 1440), (5120, 2160)].contains(&(w, h)), "{w}x{h}");
+                assert!(w * 10 == h * 16 || [(2560, 1080), (3440, 1440), (3840, 1080), (3840, 1600), (5120, 1440), (5120, 2160)].contains(&(w, h)), "{w}x{h}");
                 assert!((640..=7680).contains(&w) && (360..=4320).contains(&h));
             }
         }
@@ -1888,6 +1922,7 @@ mod tests {
         assert_eq!(ui_plane(5120, 2160), (5171, 2182));
         assert_eq!(ui_plane(3840, 1600), (5184, 2160));
         assert_eq!(ui_plane(2560, 1080), (5120, 2160));
+        assert_eq!(ui_plane(3840, 1080), (7680, 2160));
         assert_eq!(ui_plane(1920, 1080), (3840, 2160));
         assert_eq!(output_choice(" 2560x1600 "), Some((2560, 1600)));
         assert!(!title_lists(2560, 1600));

@@ -833,6 +833,12 @@ pub fn still_making() -> bool {
     making() != 0
 }
 
+/// Host pipelines there are since the start, compiled or from their blob.
+pub(crate) fn there() -> u64 {
+    use std::sync::atomic::Ordering::Relaxed;
+    library::MADE.load(Relaxed) + library::LOADED.load(Relaxed)
+}
+
 /// Pipelines the driver really compiled (a making of 20 ms or more) in about
 /// the last two seconds: what the F3 pill shows as compiling. [`making`]
 /// counts the queue, which also holds pipelines that come from the driver's
@@ -945,7 +951,7 @@ fn writes_buffers(shaders: &[Arc<Shader>]) -> bool {
     shaders.iter().any(|s| s.translated.get().and_then(Option::as_ref).is_none_or(|t| t.stores || t.stores_by_address))
 }
 
-/// A dispatch of `this` is left out because its program is not there: what it writes stays old memory
+/// A dispatch of `this` is left out, its program not there or not bound: what it writes stays old memory
 /// (`crate::unwritten`). One of no pipeline writes nothing.
 #[cold]
 pub(crate) fn note_unwritten(this: This) {

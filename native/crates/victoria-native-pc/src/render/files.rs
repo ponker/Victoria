@@ -780,9 +780,14 @@ fn reserve(room: u64) -> u64 {
     RESERVE.max(room.saturating_sub(PLENTY) / 3)
 }
 
-/// Whether free memory is low enough that textures leaving the card are real pressure, not just the reserve being kept empty.
+/// Whether free memory is low enough that textures leaving the card are real pressure, not just the reserve being kept empty. The WDDM governor's tight
+/// state, or a use over its target, counts too (never with the governor off).
 fn under_pressure(room: u64, used: u64) -> bool {
-    room.saturating_sub(used) < reserve(room) * 3 / 4
+    under_pressure_with(room, used, super::governor::tight_on(used))
+}
+
+fn under_pressure_with(room: u64, used: u64, governed: bool) -> bool {
+    governed || room.saturating_sub(used) < reserve(room) * 3 / 4
 }
 
 /// The levels a handle is to have next: from `first` on, of which `new` (from, up to) come with reads of their own.
@@ -2048,17 +2053,12 @@ impl Files {
                 self.books().store.host.skip();
                 continue;
             };
-            let mut make_room = || {
-                if self.card.snapshot_make_room() {
-                    return true;
-                }
+            // (It goes without the books.)
+            let mut drop_old = || {
                 let old = self.books().store.host.evict_one();
-                let some = old.is_some();
-                drop(old);
-                self.card.snapshot_make_room();
-                some
+                old.is_some()
             };
-            match self.card.capture_snapshot(&tex, &layout, &mut make_room) {
+            match self.card.capture_snapshot(&tex, &layout, &mut drop_old) {
                 Ok(snap) => {
                     self.counts.capturing.fetch_add(1, Relaxed);
                     let pending = self.counts.capture_bytes.fetch_add(held, Relaxed) + held;

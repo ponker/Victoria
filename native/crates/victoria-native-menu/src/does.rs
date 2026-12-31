@@ -1,8 +1,8 @@
 //! What this engine does with each row of the menu: which of its own settings a value of the usual engine's is, or that it has nothing for it yet. The one
 //! place where the two are brought together, for a change in the menu ([`crate::menu`]) as for a start ([`given`]).
 //!
-//! The defaults differ (the usual engine draws with DLSS at Performance and its model K, this one by itself at Quality with M), so an option left at its
-//! default is said here too: the same `settings.ini` gives the same picture with both.
+//! The defaults differ (DLSS's model is K at every quality in the usual engine, and goes by the quality and the card in this one by itself), so an option
+//! left at its default is said here too: the same `settings.ini` gives the same picture with both.
 use victoria_game::settings::{self as usual_settings, PS5_PRO, PS5_PRO_KEPT_BY_TITLE, SETTINGS, Setting, Target};
 use victoria_native_game::settings as native;
 
@@ -158,11 +158,6 @@ const OF_STARTS: &[(&str, Does, As)] = &[
     ("ds_edge_right_fn", Does::Pad(Pad::Extra("paddle_r2")), As::Same),
 ];
 
-/// The start options this engine has nothing for.
-#[cfg(test)]
-// (`fps_line` has a row in `rows.rs`, but nothing there draws the line yet.)
-pub(crate) const NOTHING_AT_THE_START: &[&str] = &["fps_line"];
-
 /// What comes of an option (by its key).
 pub fn of_option(key: &str) -> Does {
     match OPTIONS.iter().find(|(of, _)| *of == key) {
@@ -316,13 +311,32 @@ pub fn pro_runs(data: &std::path::Path) -> Result<(), String> {
     if style.get(PRO_RAN) == Some("1") { Ok(()) } else { style.set(PRO_RAN, Some("1")) }
 }
 
-/// The size of the picture on a screen so large, where none is chosen: the usual engine's.
+/// The size of the picture on a screen so large, where none is chosen: on one that is clearly wider than 16:9 the largest of the list that fits, of the
+/// screen's own shape if there is one; else the usual engine's.
 pub(crate) fn for_screen(def: &Setting, screen: Option<(u32, u32)>) -> Option<&'static str> {
     if !matches!(def.target, Target::OutputSize { .. }) {
         return None;
     }
-    let (w, h) = usual_settings::auto_output_size(screen?, None)?;
+    let screen = screen?;
+    if let Some(wide) = for_wide_screen(def, screen) {
+        return Some(wide);
+    }
+    let (w, h) = usual_settings::auto_output_size(screen, None)?;
     def.choices.iter().find(|c| c.value == usual_settings::size(w, h)).map(|c| c.text)
+}
+
+/// None: the screen is not wide, or none of the list fits. (The usual engine takes any size of such a screen, `victoria_ultrawide::automatic`; this one those
+/// of its list.)
+fn for_wide_screen(def: &Setting, (width, height): (u32, u32)) -> Option<&'static str> {
+    let of = |a: u32, b: u32| u64::from(a) * u64::from(b);
+    if height == 0 || of(width, 90) <= of(height, 176) {
+        return None;
+    }
+    // (All of 21:9 is one shape: 2.33 to 2.4.)
+    let alike = |w, h| of(w, height).max(of(width, h)) * 100 <= of(w, height).min(of(width, h)) * 103;
+    let sizes = def.choices.iter().map(|c| (usual_settings::size_of(c.value), c.text));
+    let fits = sizes.filter(|&((w, h), _)| w <= width && h <= height);
+    fits.max_by_key(|&((w, h), _)| (alike(w, h), of(w, h))).map(|(_, text)| text)
 }
 
 /// Everything this engine is to be told at a start, by its own keys and words: what stands in the usual engine's `settings.ini` and in the file of the menu
@@ -457,13 +471,11 @@ mod tests {
             }
         }
         for start in STARTS {
-            let nothing = NOTHING_AT_THE_START.contains(&start.key);
-            assert_eq!(nothing, matches!(of_start(start.key).0, Does::Nothing), "{}", start.key);
+            assert!(!matches!(of_start(start.key).0, Does::Nothing), "{}", start.key);
         }
         assert!(NOTHING.iter().all(|(key, why)| SETTINGS.iter().any(|d| d.key == *key) && !why.is_empty()));
         assert!(OPTIONS.iter().all(|(key, _)| SETTINGS.iter().any(|d| d.key == *key)));
         assert!(OF_STARTS.iter().all(|(key, ..)| STARTS.iter().any(|s| s.key == *key)));
-        assert!(NOTHING_AT_THE_START.iter().all(|key| STARTS.iter().any(|s| s.key == *key)));
     }
 
     /// What cannot be had here is a known few: a new value of the usual engine's is looked at before it is offered or hidden.
@@ -488,8 +500,32 @@ mod tests {
             lacking.extend(start.values.iter().filter(|(word, _)| !there(word)).map(|(word, _)| format!("+{}={word}", start.key)));
         }
         lacking.sort();
-        let known = ["resolution=3840x1080"];
-        assert_eq!(lacking, known);
+        assert_eq!(lacking, [""; 0]);
+    }
+
+    #[test]
+    fn a_wide_screen_has_a_picture_of_its_shape_where_none_is_chosen() {
+        let on = |screen| given("", "", Some(screen), Asked::default()).into_iter().find(|(k, _)| *k == "resolution").unwrap().1;
+        for (screen, picture) in [
+            ((3840, 1080), "3840x1080"),
+            ((2560, 1080), "2560x1080"),
+            ((3440, 1440), "3440x1440"),
+            ((3840, 1600), "3840x1600"),
+            ((5120, 1440), "5120x1440"),
+            ((5120, 2160), "5120x2160"),
+            // Of the same shape before a larger one of another; and the largest where none has it.
+            ((7680, 2160), "5120x1440"),
+            ((2880, 1200), "2560x1080"),
+            ((3840, 1200), "3840x1080"),
+            // As before.
+            ((3840, 2160), "3840x2160"),
+            ((2560, 1600), "2560x1440"),
+            ((1920, 1080), "1920x1080"),
+        ] {
+            assert_eq!(on(screen), picture, "{screen:?}");
+        }
+        let chosen = given("resolution = 1920x1080\n", "", Some((3840, 1080)), Asked::default());
+        assert_eq!(chosen.into_iter().find(|(k, _)| *k == "resolution").unwrap().1, "1920x1080", "what is chosen counts");
     }
 
     #[test]
@@ -500,7 +536,7 @@ mod tests {
         };
         let by_itself = of("", "");
         let want = [
-            ("upscaler", "default"), ("upscaler_mode", "performance"), ("dlss_preset", "k"), ("rr_preset", "e"), ("upscaler_sharpening", "off"), ("hud_placement", "screen edges"),
+            ("upscaler", "default"), ("upscaler_mode", "quality"), ("dlss_preset", "k"), ("rr_preset", "e"), ("upscaler_sharpening", "off"), ("hud_placement", "centered"),
             ("ray_tracing", "hardware"), ("mip_bias", "auto-soft"), ("vignette", "on"), ("cutscene_bars", "on"), ("resolution", "2560x1440"), ("water_quality", "default"),
             ("frame_generation", "off"), ("color_warmth", "0.0"), ("display_mode", "borderless"),
         ];
@@ -604,10 +640,8 @@ mod tests {
         }
         let there = |(key, values): &(&str, &[&str])| SETTINGS.iter().any(|d| d.key == *key && values.iter().all(|v| d.choices.iter().any(|c| c.text == *v)));
         assert!(native::USUAL_LACKS.iter().all(there));
-        let set = "upscaler = xess\nupscaler_mode = quality\ncolor_cine = 0.5\nneural_rendering = default\ntrainer = on\nresolution = 3840x1080\nultimate_edition = on\n";
-        let mut said = lacking(set);
-        said.sort();
-        assert_eq!(said, ["resolution = 3840x1080"]);
+        let set = "upscaler = xess\nupscaler_mode = quality\ncolor_cine = 0.5\nneural_rendering = default\ntrainer = on\nresolution = 3840x1080\nultimate_edition = on\nmemory_warning = off\n";
+        assert_eq!(lacking(set), ["memory_warning = off"]);
     }
 
     #[test]

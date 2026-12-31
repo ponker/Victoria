@@ -35,6 +35,12 @@ interface Change {
   ownSettings: Config['ownSettings']
 }
 
+/** What every option was before a reset of all of them: "Undo the reset" puts it back. */
+interface Reset {
+  before: { values: Values; launch: LaunchOptions }
+  ps5ProReplaced: Config['ps5ProReplaced']
+}
+
 /** Title settings changed within this time are written together. */
 export const SETTING_WRITE_DELAY_MS = 300
 
@@ -94,6 +100,8 @@ export class SettingsStore {
   #loadRequest = 0
   /** The newest `loadValues` read (it never rejects). */
   #lastRead: Promise<void> = Promise.resolve()
+  /** Whether what `values` says is what the file has: a read has worked, and none failed since. */
+  #hasRead = false
   #findingGame = $state(false)
   /** `setPath` calls not finished (the check, then the save): `flush` waits for them. */
   #pathChanges: readonly Promise<string | null>[] = []
@@ -105,6 +113,8 @@ export class SettingsStore {
   #mfgAgreed = false
   /** The last change made of several settings together (a profile, the memory card's advice). */
   #change = $state<Change | null>(null)
+  /** The last reset of every option (`resetAll`). */
+  #reset = $state<Reset | null>(null)
 
   /** `onGameNear`: the game was in another folder than the one chosen, and that one was taken. */
   constructor(deps: { commands: SettingsCommands; onGameNear?: (folder: string) => void }, boot: Bootstrap) {
@@ -188,15 +198,22 @@ export class SettingsStore {
         const snapshot = await this.#commands.loadSettings(dataDir)
         if (request !== this.#loadRequest || this.#valueWrites > 0) return
         this.#loaded = snapshot
+        this.#hasRead = true
         this.#readError = null
         this.#followResolution()
       } catch (error) {
-        if (request === this.#loadRequest) this.#readError = messageOf(error)
+        if (request !== this.#loadRequest) return
+        this.#hasRead = false
+        this.#readError = messageOf(error)
       }
     })()
     this.#lastRead = read
-    let waited = read
-    await waited
+    await this.#readsEnd()
+  }
+
+  /** Every read is through, those that began while an earlier one was waited for too. */
+  async #readsEnd(): Promise<void> {
+    let waited: Promise<void> | undefined
     while (this.#lastRead !== waited) {
       waited = this.#lastRead
       await waited
@@ -422,6 +439,7 @@ export class SettingsStore {
       this.#loaded = {}
       // "Undo" is about the settings of the folder before.
       this.#change = null
+      this.#reset = null
       await this.loadValues()
     }
     if (near !== null) this.#onGameNear?.(near)
@@ -571,17 +589,63 @@ export class SettingsStore {
 
   /** Puts a tab's settings and launch options back to their defaults. Paths, language and theme stay. */
   async resetTab(tab: SettingsTabId): Promise<void> {
+    await this.#resetTabs([tab])
+  }
+
+  /** Puts the settings and launch options of every tab back to their defaults, and keeps what they were. */
+  async resetAll(): Promise<void> {
+    const kept: Reset = {
+      before: { values: this.values, launch: $state.snapshot(this.#config.launch) },
+      ps5ProReplaced: $state.snapshot(this.#config.ps5ProReplaced),
+    }
+    this.#change = null
+    // (What PS5 Pro replaced goes to its default with the rest, not back to what it was.)
+    this.#config.ps5ProReplaced = null
+    await this.#resetTabs(Object.keys(SETTINGS_LAYOUT) as SettingsTabId[])
+    this.#reset = kept
+  }
+
+  /** There is a reset of every option to undo. */
+  get canUndoReset(): boolean {
+    return this.#reset !== null
+  }
+
+  /** Puts back what `resetAll` replaced, save what was changed since. */
+  async undoReset(): Promise<void> {
+    const reset = this.#reset
+    if (!reset) return
+    this.#reset = null
+    const { launch, values } = reset.before
+    const now = this.values
+    const changes: Values = {}
+    for (const [key, value] of Object.entries(values)) {
+      if (!(key in now)) changes[key] = value
+    }
+    for (const key of Object.keys(launch) as (keyof LaunchOptions)[]) {
+      if (this.#config.launch[key] !== this.#defaultLaunch[key]) continue
+      Object.assign(this.#config.launch, { [key]: launch[key] })
+    }
+    // (Of a console or a PS5 Pro picture chosen since, what goes with it stands already.)
+    if (!this.#config.ps5ProReplaced && this.#config.launch.console === launch.console) {
+      this.#config.ps5ProReplaced = reset.ps5ProReplaced
+    }
+    void this.#saveConfig()
+    if (Object.keys(changes).length > 0) this.#pending = { ...this.#pending, ...changes }
+    await this.flush()
+  }
+
+  async #resetTabs(tabs: readonly SettingsTabId[]): Promise<void> {
     const values = this.values
     const settingKeys: string[] = []
     const launchKeys: (keyof LaunchOptions)[] = []
-    for (const { rows } of SETTINGS_LAYOUT[tab]) {
+    for (const { rows } of tabs.flatMap((tab) => SETTINGS_LAYOUT[tab])) {
       for (const { source } of rows) {
         if (source.kind === 'setting') settingKeys.push(source.key)
         else if (source.kind === 'f1') settingKeys.push(MENU_PREFIX + source.key)
         else if (source.kind === 'launch') launchKeys.push(source.key)
       }
     }
-    if (tab === 'advanced') {
+    if (tabs.includes('advanced')) {
       for (const definition of unplacedDefinitions(this.definitions)) {
         if (!definition.launchOnly) settingKeys.push(definition.key)
       }
@@ -639,10 +703,20 @@ export class SettingsStore {
     })
   }
 
-  /** Once per PC: the MFG Unlocker on for an RTX 20/30, off for another card (the player's own choice then stays). */
-  applyMfgDefault(hardware: Pick<Hardware, 'gpu' | 'vendor' | 'series'> | null | undefined): void {
+  /**
+   * Once per PC: the MFG Unlocker on for an RTX 20/30, off for another card (the player's own choice then stays).
+   * On an RTX 20/30 it also writes the DLSS generator when the file names none, so that F1 goes to DLSS the first
+   * time frame generation is turned on; frame generation itself is never touched. The settings' reads are waited for,
+   * and nothing is written where the last one failed: a generator the file already names is kept.
+   */
+  async applyMfgDefault(hardware: Pick<Hardware, 'gpu' | 'vendor' | 'series'> | null | undefined): Promise<void> {
+    await this.#readsEnd()
     const want = applyMfgDefault(hardware, this.#config.launch.useMfgUnlocker)
-    if (want !== null) this.setLaunch('useMfgUnlocker', want)
+    if (want === null) return
+    this.setLaunch('useMfgUnlocker', want)
+    if (want && this.#hasRead && settingValue(this.values, 'frame_generator') === 'default') {
+      this.setValue('frame_generator', 'dlss')
+    }
   }
 
   /**

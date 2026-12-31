@@ -7,9 +7,9 @@
 Stock `victoria` only supported keyboard-as-gamepad buttons with no mouse input. Our **Enhanced Fork (v2+)** adds Raw Input (`WM_INPUT`) mouse camera look, mouse triggers, scroll-wheel cycling, PC keyboard key-cap prompts, and customizable `controls.ini` keybinds.
 
 ### Capturing & Releasing the Mouse
-- In `auto`, an active physical controller takes priority. Keyboard/mouse mapping returns after the last active pad has been idle for 300 ms, or immediately when it disconnects. `mnk` keeps the configured bindings available regardless of past controller input. `pad` (F1's `Gamepad only`) gives the game no key and no mouse at all; `F1`, `F3`, `F4`, `F7` and `Alt+Enter` still work.
+- In `auto`, a controller and the keyboard and mouse count at the same time: hold the weapon wheel with LB and go through it with the mouse, or hold it with its key and use the controller's stick. The prompts show the keys of whichever you used last. A stick of the controller that is pushed goes before the keys and the mouse. A key that goes down within 40 ms of a controller's button or of a push of its stick is taken for a remapper's copy of it and left out until it is let go; with `mnk` every key counts. `pad` (F1's `Gamepad only`) gives the game no key and no mouse at all; `F1`, `F3`, `F4`, `F7` and `Alt+Enter` still work.
 - While captured, a sampled short button/trigger press remains available to the next current pad reading for up to 100 ms. This does not change key bindings, extend mouse movement or generate repeated presses.
-- **Capture mouse:** Wait for startup shader compilation to finish, then **left-click inside the game window** (when no controller is active, or anytime when `VICKI_CONTROLS=mnk`).
+- **Capture mouse:** Wait for startup shader compilation to finish, then **left-click inside the game window** (in `auto` and `mnk`, with a controller in use or not).
 - **Release mouse:** Press **`F1`** (opens the settings overlay) or **`Alt+Tab`** out of the window.
 
 - **The mouse's motion** is read as the mouse sends it, whatever its rate, and not once a frame (`VICKI_MOUSE_THREAD`): the view turns by what the hand did up to the moment the game asks, at any frame rate, a slow frame included.
@@ -82,7 +82,20 @@ Several ports of the game keep their keys in a file named `bindings.ini`. `F1` �
 
 - **Horn / radio / headlights** (Classic PC binds `G`, `Q` and `H`). With keyboard driving enabled, these keys sound the horn, open the radio / vehicle menu, and toggle headlights.
 
-- **Pilot-seat flight keys** (Classic PC, configurable with the flight bindings in `controls.ini`). Hold `W` to accelerate or climb in a helicopter and `S` to brake or descend. `A` / `D` work the rudder. To take off in a plane, build speed with `W` and keep it held while pulling the nose up with `Num5` or `K`. `Num8` / `I` lower the nose. `Num4` / `J` and `Num6` / `L` roll left and right. `Num+` / `Num-` are alternate throttle keys and `Num7` / `Num9` are alternate rudder keys. `Space` / `Num0` fire and `G` toggles the landing gear. Turn NumLock on to use the numpad. Mouse buttons keep their trigger inputs unless a flight binding claims them. Set `flight_mouse = 1` (or `VICKI_FLIGHT_MOUSE=1`) to control pitch and roll with the mouse in the pilot seat.
+- **Flying** (Classic PC, in the pilot's seat only; the `flight_*` lines of `controls.ini`). The two engines do not have the same keys for it:
+
+  | | Stable engine | Native engine |
+  |---|---|---|
+  | Throttle; climb in a helicopter | left click, `Num+` | `W`, left click, `Num+` |
+  | Brake; descend in a helicopter | right click, `Num-` | `S`, right click, `Num-` |
+  | Nose up | `S`, `Num5` | `Num5` |
+  | Nose down | `W`, `Num8` | `Num8` |
+  | Roll left / right | `A` / `D`, `Num4` / `Num6` | `A` / `D`, `Num4` / `Num6` |
+  | Rudder left / right | `Q` / `E`, `Num7` / `Num9` | `Q` / `E` |
+  | Fire | `Space`, `Num0` | `Space`, `Num0` |
+  | Landing gear | `G` | `G` |
+
+  **To take off in a plane:** in the Stable engine hold the left mouse button until the plane is fast, then hold `S` as well to pull the nose up. In the Native engine hold `W` (or the left mouse button), then `Num5` as well. The letters are places, as everywhere in Classic PC: on an AZERTY keyboard `W` is `Z`, `A` is `Q` and `Q` is `A`, so nose down (Native: throttle) is `Z`, roll is `Q` / `D` and the rudder is `A` / `E`; `S`, `E`, `D` and `G` are the same. Turn NumLock on to use the numpad. In the Native engine `W` and `S` stay gas and brake in every seat, which is why the nose has only the numpad there; give it another key in `F1` → Keys → Aircraft, one that no other control has. In the Stable engine `flight_mouse = 1` (or `VICKI_FLIGHT_MOUSE=1`) has the mouse pitch and roll.
 
 These need build 1.0.2.1 (checked at start) and change nothing when left off.
 
@@ -189,6 +202,7 @@ Enhanced `victoria.exe` loads `.dll` and `.asi` mods natively at startup — no 
 
 1. Create a **`mods`** folder inside your `Victoria\` folder (`Victoria\mods\`).
 2. Drop your trainer `.dll` or `.asi` (e.g., `worldsmith.dll`) into `Victoria\mods\`.
+   - **VISE:** `mods\vise` is a folder of its own for [VISE](https://github.com/letilav0/VISE), which runs plugins (`vise\plugins\*.asi`) and scripts (`vise\scripts\*.luau`) and lets mods stand in for the game's textures and files (`vise\mods`). Victoria starts `vise\vise_core.dll` from there once the game is in memory, with either engine. The launcher installs it from its list, and puts such mods there when they are imported.
    - **ViceHook plugins:** a mods folder with `ViceHook.dll` in it is a ViceHook plugin folder. ViceHook loads **every** `.asi` beside it itself (its plugins, such as ViceMenu or Kerosene), from a copy in `%TEMP%` so that Insert can reload them. ViceHook hooks `GetModuleFileName` so that each copy still reports its path in the mods folder, and a plugin finds the files beside its `.asi` there. If that hook cannot be enabled, ViceHook loads the plugins in place instead. So once ViceHook has loaded, victoria leaves those `.asi` files to it instead of loading them a second time. If `ViceHook.dll` fails to load, victoria loads them itself, as without ViceHook. To have a standalone `.asi` trainer loaded by victoria alone, put it in another mods folder, such as `%LOCALAPPDATA%\Victoria\mods`.
 3. **Z-ROX Controller Hold (`VICKI_TRAINER=1`):** When `VICKI_TRAINER=1` is set, `victoria.exe` maps the shared Z-ROX memory page (`0x5A52_4F58_0000`) so navigating the Z-ROX menu on a gamepad pauses D-Pad / A / B / LB / RB inputs in-game automatically.
 4. Set `$env:VICKI_NO_MODS = '1'` if you want to temporarily boot with all mods disabled.

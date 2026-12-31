@@ -73,10 +73,15 @@ What Darner's own notice says of these (`victoria-native-*` stands for its `darn
 - **The interface of wide pictures** (native `victoria-native-pc`: `engine/wide_interface.rs`): that the title's interface goes by 16:9 at two
   places, and which, was found by outcome's VI-Ultrawide. No code was copied. The interface's picture, its size and its
   rows in F1 are LooN's patch for Darner.
+- **The HUD, menus, films and mini-games of wide pictures** (`crates/victoria-wide`, and of both engines' shader converters `emit/by_hash/moved.rs` and the
+  last rule of `emit/by_hash/code.rs`): UnknownSafe's pull request 170 of larp-more-better on GTA Hub (GPL-3.0-or-later). Written for this tree: the title's
+  code known by its length and hash, one crate for both engines, and of a shader's stretch the new words alone. It takes the place of VI-Ultrawide's fix for
+  the prompts.
 - **The filters for fog and for water's reflections** (native `victoria-native-pc`: `render/smooth.rs`, `shaders/fog_even.hlsl`, `shaders/water_gather.hlsl`):
   from **PengVIn** 0.3.3, commit `868b0c8` (`external/fog`, `external/water`; radicle.network, `rad:z2K8fticzSEZb5PF9YDFk2GHY3V3b`, GPL-3.0),
   the port for Linux. The filters, their numbers and the places in the title's programs are PengVIn's; Darner wrote them for Direct3D 12, behind
   the title's own steps instead of in the place of one.
+- **Lone dots in the fog of RX 9000 cards** (native `victoria-native-pc`: `render/smooth/fog.rs`, `shaders/fog_even.hlsl`): Darner (`9a2cf434`, GPL-3.0-or-later).
 - **The map's cursor on wide pictures** (native `victoria-native-pc`: `engine/map_cursor.rs`): follows LazyRedCat's patch for Darner, which is
   adapted from the map fix of outcome's VI-Ultrawide (MIT License, Copyright (c) 2026 PicaroDL):
   Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files
@@ -101,6 +106,10 @@ What Darner's own notice says of these (`victoria-native-*` stands for its `darn
   larp#3990 (GPL-3.0-or-later).
 - **64-bit numbers compared by their dwords on AMD's cards** (`victoria_native_shader` `emit/lower.rs`, `Lower::compare64`): as in the classic renderer; whose it is
   says `docs/credits.md`.
+- **A descriptor joined behind a branch is each lane's own on AMD's cards** (`victoria_native_shader` `emit/mod.rs`, `joins_apart`): as in the classic renderer, after
+  VGLALALA's vodka-rdna (`e48536b`, GPL-3.0-or-later), by way of Palmline (`47b8ec9`).
+- **Two equal places in the heap that stay two on AMD's cards** (`victoria_native_shader` `emit/bitcode/opt.rs`, `heap_places`): as in the classic renderer, after
+  LarpCity's `1759379` and `c17045a` (SnakeD, gamingwithhomie, GPL-3.0-or-later).
 - **Which Radeons inside a processor go with the RX 7000 cards** (`victoria-native-pc` `render/card.rs`, `goes_with_rx_7000`): Hustler AMD (`60e20d0`, `2705618`,
   GPL-3.0-or-later).
 - **A second program whose places differ between the lanes on RX 6000 cards** (`victoria_native_shader` `emit/shader.rs`, `LIGHT_AROUND`): vcrpj3v2, by way of
@@ -110,7 +119,13 @@ What Darner's own notice says of these (`victoria-native-*` stands for its `darn
 - **The engine's own pictures made while the game loads** (`victoria-native-pc` `render/targets_ahead.rs`): Hustler AMD (GPL-3.0-or-later).
 - **A texture that moves before it is filled** (`victoria-native-pc` `render/files_card.rs`): pyrodonkey's Hustler-AMD, by way of Hustler AMD (`2bc16e9`,
   GPL-3.0-or-later).
+- **No barrier on a queue that only copies, on AMD's cards** (`victoria-native-pc` `render/card.rs`, `copy_barriers`, `render/files_card.rs` and `render/carry.rs`): as in the classic
+  renderer, after mynzjerko (`cf59e51`, GPL-3.0-or-later); found also by larp-more-better and by dilih's fork after LarpCeption. Where a list ends is written here.
+- **AMD FSR Ray Regeneration on Radeon RX 9000 cards** (`victoria-native-pc` `render/fsr_regeneration.rs`, `shaders/regeneration_*.hlsl`): Coroq (`ebbf1040`, GPL-3.0-or-later).
+- **What a lost card did not compile is left to another process** (`victoria-native-pc` `render/prepare.rs`): the idea is Coroq's (v1.6.0, `e4a1d5b`, GPL-3.0-or-later).
 - **Plants thrown up in a field drawn one after the other on an RX 7000** (`victoria-native-pc` `render/programs.rs`): Coroq (`020ea0c9`, GPL-3.0-or-later).
+- **Dull surfaces without their grain in raw reflections** (`victoria-native-pc` `render/rr/energy.rs`, `shaders/rr_energy.hlsl` with `GRAIN`, and `crates/victoria-gpu/src/rr/raw`): Coroq (`energy.hlsl` with `AVERAGE`, `wider.hlsl`, GPL-3.0-or-later), copyright (C) 2026 the Coroq contributors. The distance to the eye is found another way here.
+- **A mesh pipeline and what the layer itself records count in a long list's length on Intel cards** (`victoria-native-pc` `render/recorder.rs`, `crates/victoria-gpu/src/barriers/recorder.rs`): the idea is Coroq's (GPL-3.0-or-later); the weights were measured here.
 - **Constants with an end on AMD's cards** (`victoria-native-pc` `render/pipelines.rs`, `bindings.rs`, `rootsig.rs`, `recorder.rs`): the 19 programs were found by pyrodonkey
   (Hustler-AMD `7a36721`), the view in the root address's place is Hustler AMD's (`a34a4c4`, GPL-3.0-or-later).
 - **Programs for Intel's compiler** (`victoria_native_shader` `emit/mod.rs`, `emit/lower.rs`, `emit/lower/perm.rs`: no killed lane asks its quad, bytes apart, a fence before
@@ -153,6 +168,11 @@ What Darner's own notice says of these (`victoria-native-*` stands for its `darn
   folders somebody keeps open (`launcher/src-tauri/src/moves.rs`; `dbece85e`), what XeSS frame generation is told of a frame's time (`crates/victoria-gpu/src/xefg.rs`;
   `c9494332`) and DLSS 5 that keeps lights (`crates/victoria-gpu/src/dlssnr.rs`; `7eedb024`): trustno1-coder. The rule for the lights and its numbers are Coroq's
   (`nr/shader.hlsl`, GPL-3.0-or-later). The idle camera kept away by small steps (`victoria-native-pc` `scene/`; `7d9a1480`) was measured by Baphomet's agent.
+- **Darner**, from `v2026.12.28.01`, by trustno1-coder and Darner's contributors (GPL-3.0-or-later):
+  - hair in the sun's shadow (`victoria-native-pc` `engine/hair_shadow.rs`; `986d7e62`): from LarpSandwich Native (MochaMishu), which has it from LMB 0.8.1 (larp-more-better; GPL-3.0-or-later);
+  - the exact place of a ray's numbers in pictures of more than 5.6 million points (`emit/thirds.rs`, `shaders/replace/thirds.hlsli` and the twelve programs that include it; `1dd25551`);
+  - reflections in narrow panes of glass (`emit/by_hash/code.rs`, `34992f2b65a789a5`; as left by `44476212`): brought to Darner by YourDevil54 from vodka-continued 1.1.2 by ClemEsBot1, after an
+    earlier Vodka (GPL-3.0-or-later).
 - **The lamps' shadows as the lighting reads them** (`shaders/replace/shadow_atlas_byte.hlsli` and the seven programs that include it): the usual engine's own
   (`b1a5a0389`), adapted there from a GPL-3.0-or-later port.
 - **What the driver compiles behind the game, kept aside** (`victoria-native-pc` `render/driver_aside.rs`): after `crates/victoria-gpu/src/driverthreads.rs` of this repository, whose
@@ -161,6 +181,13 @@ What Darner's own notice says of these (`victoria-native-*` stands for its `darn
   `space.rs`): LFreitag, by way of Hustler AMD (`425d431`, `8ea6a7d`, GPL-3.0-or-later).
 - **The interface kept apart at 3840x2160** (`victoria-native-pc` `engine/budget.rs`, `render/hdr.rs`, `shaders/screen.hlsl`): that the engine can be told so with room for both, and
   how it adds its interface to a picture for a screen in HDR, with the place of its white: recompdev's Tequila (`460fd4e9`, `6b501496`, `2b44d19a`, GPL-3.0-or-later).
+- **16 samples for the anisotropic samplers inside the game's programs** (`victoria-native-pc` `render/sampler_places.rs`, `samplers.rs`, `rootsig.rs`, `prepare.rs`;
+  for the usual engine `../crates/victoria-gpu/src/pipeline/samplers.rs`, `given` and `TITLE`): recompdev's
+  Tequila (`cabaf60`, GPL-3.0-or-later), which names VODKA v0.9.2 as its source and larp-more-better for the approach. Ours: compute programs left as they are, the second program for
+  Wine, the player's option told to the process that compiles, and the tests that what one run keeps reads right in the next.
+- **The same for the foam and ripples of the water** (`victoria-native-pc` `render/sampler_places.rs`, `PLAIN_TOO`; `pack.rs`; for the usual engine
+  `../crates/victoria-gpu/src/pipeline/samplers.rs`, `PLAIN_TOO`): the idea is that of the **PengVIn** contributors, commit
+  `d99fc84` (`crates/pengvin-gpu/src/d3d12x/water_detail.rs`, GPL-3.0-or-later). None of their code: theirs patches a program that this build of the game does not have.
 
 ## Under other licences
 
@@ -613,10 +640,6 @@ The lines of the first commit that named somebody, with their numbers there. The
 - 1: What glass and water mirror, each point by its own ray of this picture (src/render/rr/own.rs): from Darner.
 - 37: One point far brighter than those around it would be smeared over the picture: it gets as bright as they are, or 48 (Darner's limit).
 
-`crates/victoria-native-pc/shaders/rr_skin.hlsl`
-
-- 1: How much light the engine's scattering under skin adds to the picture, for DLSS Ray Reconstruction (src/render/rr/skin.rs): from Darner.
-
 `crates/victoria-native-pc/shaders/rr_water.hlsl`
 
 - 1: What DLSS wants to know where water stands before what the engine's surfaces say, for its Ray Reconstruction (src/render/rr/water.rs): from Darner.
@@ -908,10 +931,6 @@ The lines of the first commit that named somebody, with their numbers there. The
 `crates/victoria-native-pc/src/render/rr/own.rs`
 
 - 8: a neighbour's already. From Darner's `emit/lower/reflection_color.rs`, which changes the resolves themselves (GPL-3.0-or-later).
-
-`crates/victoria-native-pc/src/render/rr/skin.rs`
-
-- 5: was added. From Darner's `dlss/rr/color_guides.rs` (GPL-3.0-or-later).
 
 `crates/victoria-native-pc/src/render/rr/water.rs`
 
@@ -1359,6 +1378,22 @@ The lines of the first commit that named somebody, with their numbers there. The
 
 - 4: before the replacement's own source (`apps/darner/build.rs`).
 
+`shaders/replace/sound_rays.hlsli` (and, for the usual engine, `../shaders/replace/sound_rays.hlsli` and `emit_ray_sound` in
+`../crates/victoria-shader/src/emit/rayquery.rs`)
+
+- After WingVIn 0.1.17 (`246e034a`, `patches/windows/mesa.patch`, `ray_is_sound`, GPL-3.0-or-later): which rays the card is not given. There it is done in the driver.
+
+`crates/victoria-native-shader/src/emit/by_hash.rs` (`CABLES`)
+
+- After WingVIn 0.1.17 (`246e034a`, `crates/pengvin-gpu/src/d3d12x/cables.rs`, GPL-3.0-or-later): the noise that takes a thin
+  cable's pixels away. (There the width it is given goes too; here that stays.) The places in this build of the title and the rounded cables are ours.
+
+`crates/victoria-native-shader/src/emit/by_hash/code.rs` ("The light scattered under skin") and, for the usual engine,
+`../crates/victoria-shader/src/emit/by_hash/code.rs` (the same)
+
+- After PengVIn 0.3.3 (`ea4357c`, `crates/pengvin-gpu/src/d3d12x/skin_tiles.rs`, GPL-3.0-or-later): skin's tile found by the picture's size. The compute
+  programs, the words for this build and the tests are ours.
+
 `shaders/replace/trace_shadow_rays.hlsli`
 
 - 31: (8x8 blocks of dark or lit pixels). From VODKA (#1601, after hodenbaer #2460; GPL-3.0-or-later).
@@ -1411,7 +1446,9 @@ Parts of `crates/victoria-native-pc/src`, each with the commit it is after
   the panels' empty texts (`panels/paint.rs`, `02cf4ed`).
 - From vodka-continued (GPL-3.0-or-later), later than that: which program's dispatches are held, and to what (`render/runaway.rs`, `2ceec4f`, samblian);
   that a reflection without end is bright, not black (`shaders/rr_energy.hlsl`, `5f4b424`, after Bionov's for larp-more-better);
-  that a table too long for its room is refused (`render/recorder.rs`, `563f991`, Ibn_razzi after hungryshark).
+  that a table too long for its room is refused (`render/recorder.rs`, `563f991`, Ibn_razzi after hungryshark);
+  that a DLSS model not chosen goes by the usual engine's rule, not M at every quality (`render/dlss.rs`, `given`, `866b032c`, Ibn_razzi): the idea and
+  their measure of it, 37 against 34 frames a second at 4K Quality on an RTX 4070 SUPER. The rule is the one this project had (`docs/credits.md`).
 
 `crates/victoria-native-pc/src/system/aim.rs` (`Press`), `streamed.rs` (`ASKS`)
 
@@ -1435,6 +1472,11 @@ Parts of `crates/victoria-native-pc/src`, each with the commit it is after
 
 - From Yotikz (Kosko4578, `206b4a4`, `d879c11`, GPL-3.0-or-later).
 
+`../crates/victoria-sooner/src/stages.rs`, `marks.rs`, `seen/emit.rs`, `seen/grids.rs`
+
+- Adapted from WingVIn and the PengVIn contributors (WingVIn `246e034a`, `crates/pengvin-title-jobs/src/native_jobs`: `waiters.rs`, `body/marks.rs`, `visible`,
+  GPL-3.0-or-later). The comparison with the engine's own code and the measure in the game are ours.
+
 `../crates/victoria-sooner/src/hidden.rs`, `waits.rs`
 
 - That these two of the engine's functions are worth another in their place, triangles by eight and jobs by 32 bytes, is after larp-more-better v0.8.1
@@ -1442,6 +1484,11 @@ Parts of `crates/victoria-native-pc/src`, each with the commit it is after
 `crates/victoria-native-pc/src/render/reflex.rs` (`Way::Listener`, `follows_limit`), and `latency.rs` and `pcl.rs` of `victoria-core`, which both engines share
 
 - After larp-more-better (its `crates/larp-gpu/src/reflex.rs` of 26 December 2026, GPL-3.0-or-later), and the format in NVIDIA's `pclstats.h`.
+
+`crates/victoria-native-pc/shaders/guides.hlsl` (`kind`)
+
+- From recompdev/tequila (`d3048c85`, `native/crates/tequila-pc/shaders/guides.hlsl`, after NEAT `0b50429`, GPL-3.0-or-later): where the engine keeps something else
+  than a colour for what a surface mirrors head on, by what it is made of. COROQ reads it the same way.
 
 `crates/victoria-native-pc/src/render/files_card.rs` (`room_in_heaps`)
 
@@ -1506,3 +1553,150 @@ Parts of `crates/victoria-native-pc/src`, each with the commit it is after
 
 - From Yotikz (Kosko4578, `1f1711e2c`, `emit/bitcode/weave.rs`, GPL-3.0-or-later): several of a mesh group's lanes in one thread. Which programs it is
   for, the file beside the pack and the tests are ours.
+
+`../apps/victoria/src/light_cache.rs`, `../apps/victoria/src/world_clear.rs`
+
+- After WingVIn (`89fc708`, `light_cache.rs` and `world_clear_sync.rs`, GPL-3.0-or-later).
+
+`../crates/victoria-loader/src/title_faults.rs` (`slot`, `names`)
+
+- After KittenSX 0.0.12 (`500e8fb`, `known_faults.rs`, GPL-3.0-or-later).
+
+`crates/victoria-native-loader/src/crash.rs` (`SLOW_FRAMES`), `crates/victoria-native-pc/src/render/card.rs` (`no_stock`)
+and, for the usual engine, `../crates/victoria-gpu/src/driverthreads.rs` (`one_by_one`), `../shaders/replace/gather_classified.hlsli` (the shadow of the
+clouds), `../shaders/replace/117143a278e9a631.compute.hlsl` (the sign)
+
+- After Tequila 0.8.2 (`dc9231d5`, GPL-3.0-or-later).
+
+`../apps/victoria/src/trees.rs`
+
+- After KittenSX 0.0.12 by way of WingVIn (`246e034a`, `tree_handoff.rs`: the four factors), GPL-3.0-or-later.
+
+`../crates/victoria-hle/src/modules/dstorage/paint.rs`
+
+- After WingVIn (`246e034a`, `dstorage/paint.rs`, GPL-3.0-or-later).
+
+`crates/victoria-native-sound/src/quiet.rs`
+
+- After Darner (`f71cb430`, GPL-3.0-or-later).
+
+`crates/victoria-native-pc/src/engine/small.rs` (`sun_layers`)
+
+- After Darner (`d3d39780`, GPL-3.0-or-later).
+
+`crates/victoria-native-usual/src/mods.rs` (`Header`) and, for both engines, `../apps/victoria/src/host_name.rs` (`apply_path`), `mod_files.rs`
+(`start_the_menu_host`)
+
+- After Tequila 0.8.2 (`dc9231d5`, its `mods.rs`, GPL-3.0-or-later): that mods look for the program by its size, its beginning and its path. The code is ours.
+
+`crates/victoria-native-pc/src/render/clock.rs` (`Answers`), `views.rs` (`unwritten`) and
+`crates/victoria-native-pc/shaders/stretch.hlsl` (`clean`), `screen.hlsl` (`lifted` in HDR)
+
+- After Tequila 0.8.2 (`6d9d9136`, `0bb9b166`, `7d757965`, `b2ede9d7`, GPL-3.0-or-later); the second is after VK 0.9.2 #1272 (GPL-3.0-or-later) there.
+
+`crates/victoria-native-pc/src/render/crawl.rs` (`WELL`, `Run`)
+
+- From Darner (`0904cb4e`, trustno1-coder, GPL-3.0-or-later): a card that goes well first and crawls later is full, and no copies for NVIDIA's cards under
+  Wine. That only looks at the world count, how many are enough, and that older notes do not count any more, is ours.
+
+`crates/victoria-native-pc/src/engine/order.rs` (`raise`)
+
+- From Darner (`878edf25`, GPL-3.0-or-later; found, made and measured by Baphomet's agent): whoever records a short job goes first too. The switch is ours.
+
+`crates/victoria-native-pc/src/render/files_card.rs` (`new_heap`, `comes`, `Making`)
+
+- From Darner (`529881de`, GPL-3.0-or-later; found, made and measured by Baphomet's agent): heaps for textures get their memory in the background. That the
+  files' thread waits for it and not the card's queue, the counts and the switch are ours.
+
+`crates/victoria-native-pc/src/render/files_card.rs` (`Heap::goes`, `Moves`)
+
+- From Darner (`738fa445`, trustno1-coder, GPL-3.0-or-later): one empty heap stays for five seconds on a full card, and what moves together does not go into
+  it. That what goes beside the card does not either, and the switch, are ours.
+
+`crates/victoria-native-pc/src/render/layouts.rs` (`Layout::Open`, `Tracker::open`, `lay_open`), `textures.rs` (`Tex::near`), `start.rs` (`rest_near`),
+`barriers_cost.rs` (the graphics queue's own home)
+
+- From Darner (`ef80b712` by Avngr001, `e2862ff6` by trustno1-coder, GPL-3.0-or-later): targets and depth rest in the graphics queue's own layout, by
+  itself with AMD's cards alone. The tests' follower of barriers is ours.
+
+`crates/victoria-native-pc/src/render/finished.rs` (`Mark`, `Watch`), `prepare.rs` (`compiled_for`) and `pipelines.rs` (`worked`)
+
+- After Tequila (`3de2fbab`, recompdev, GPL-3.0-or-later): finished pipelines the driver's cache lost are counted in play and made again once, at the next
+  start. That the file's length says it too, that the game's side takes the names back, and AMD's archives are ours.
+
+`crates/victoria-native-pc/src/render/transfer.rs` (`list_near`), `space.rs` (`left_of_buffer`) and their test
+
+- From a request to Suspect (Exxxy, `6a4897ac7`, GPL-3.0): lists that a vertex program reads itself come to the card before the draw.
+
+`../crates/victoria-sooner/src/loads.rs`
+
+- After PengVIn (`2a07e65b`, `pengvin-game/src/loading.rs`) by way of KittenSX 0.0.13 (`552a0a7`), GPL-3.0-or-later: the first of its four parts, at the one
+  call of the loading screen's own update.
+
+`../crates/victoria-sooner/src/trees.rs`
+
+- After larp-more-better (request 1128 by brunofgmag) by way of Tequila (`75599a758`), GPL-3.0-or-later, whose hook is VODKA's (`8cfadee4`, 0xcreate0).
+
+`crates/victoria-native-pc/src/settings/mod.rs` (`flares`) and `../crates/victoria-hle/src/settings.rs` (`flares`)
+
+- After Tequila (`34b3c5cc`, GPL-3.0-or-later), adapted there from larp-more-better and neon-flamingo.
+
+`crates/victoria-native-pc/src/render/rays.rs` (`of_nothing`)
+
+- That what stands in for a structure must be of its kind is after Suspect 3.1.1 (`5796cca1`, GPL-3.0-or-later).
+
+`crates/victoria-native-pc/src/system/trim.rs` (`files`), `crates/victoria-native-pc/src/engine/effects.rs` (`focus`)
+
+- After requests to Tequila (`bb0c3b428`: the driver's files lie anywhere; `bf3231b27`, from Darner's `6c8a855a`: a blur somebody else turned off stays off),
+  GPL-3.0-or-later.
+
+`crates/victoria-native-pc/src/render/reflex.rs` and `../crates/victoria-gpu/src/reflex.rs` (`WITHIN`)
+
+- After larp-more-better (`e5404eb4`, request 882 by Erfan-XRay, GPL-3.0-or-later).
+
+`pack/crates/victoria-native-shader/src/emit/by_hash/code.rs` and `../crates/victoria-shader/src/emit/by_hash/code.rs` (the culling of far trees)
+
+- After larp-more-better (`53f70cb`, request 571 by manupa14, GPL-3.0-or-later).
+
+`crates/victoria-native-pc/src/engine/small.rs` and `../apps/victoria/src/hooks.rs` (`coarser`)
+
+- That fewer levels mean the engine's choice for twice the distance is after Ravana (`1c8f71ee`, GPL-3.0-or-later).
+
+`crates/victoria-native-pc/src/engine/small.rs` (`cells`), `src/render/estimate.rs` (what reflections gather), `src/render/structures.rs` (the order of what is unpacked) and `../apps/victoria/src/cutscene_question.rs`
+
+- After Darner (`171b59a8`, `ee044498`, `19d01ee0`, `602a3fa7`, GPL-3.0-or-later); the cells' width was found by larp-more-better and Tequila.
+
+`crates/victoria-native-pc/src/render/recorder.rs` (`rows_end`) and `../apps/victoria/src/tree_reflections.rs`
+
+- After Tequila (requests 375 and 382, GPL-3.0-or-later).
+
+`../apps/victoria/src/many_doors.rs`, `no_model.rs`, `sound_effects.rs` and `lists_of_returns.rs`
+
+- After Coroq (v1.6.0, GPL-3.0-or-later).
+
+`../apps/victoria/src/vehicle_search.rs`, `crates/victoria-native-input/src/create_tap.rs` and `src/sdl.rs` (`steams`)
+
+- After Tequila (its request 288, GPL-3.0-or-later): `d85c28a1` by BadmanMassive, `8c3b142d` by dliedke, `98b63de7` by schema-naps.
+
+`crates/victoria-native-formats/src/xma.rs` (the quantisation step in `subframe`)
+
+- From vodka-continued (`0288403d`, Sinkleberg, GPL-3.0-or-later): a last piece of the step's extension that ends with the frame is read, and none is
+  counted twice. Written as the usual engine has it (`../crates/victoria-formats/src/xma.rs`), with its tests.
+
+`crates/victoria-native-pc/src/render/rays_far.rs` (after `../crates/victoria-gpu/src/rt/nothing.rs` and `gathers.rs`)
+
+- The empty structure's one instance: after `trinityforever15/larp-amd-rdna2` (`8d0b95e2`, TrinityForever15, GPL-3.0) by way of `DismalWraps/Palmline`
+  (`3877a16`, GPL-3.0-or-later).
+- The barriers around the two gathers: after `fablinoo/kelvaroq` (GPL-3.0-or-later) by way of `DismalWraps/Palmline` (`5518716`), with `ka1qux/clancy-larp`
+  (`de8f57a`) and `iamsandakelum/ravana` (`b16b825`, Sandakelum Senevirathna, GPL-3.0-or-later).
+- The structures' memory that stays: after the usual engine's `../crates/victoria-gpu/src/sparse.rs` (`VICKI_RT_STAYS_MAPPED`).
+
+`crates/victoria-native-pc/src/engine/small.rs` (`nearest`) and, for the other engine, `../crates/victoria-game/src/hooks.rs` (`stream_band_near`)
+
+- From hustler-amd (`e7889f9`, its `engine/small.rs`, GPL-3.0-or-later): the way out that gives the nearest textures the finest level at once goes on to where
+  the level is asked for.
+
+`crates/victoria-native-pc/src/engine/textures.rs` (`release_with`)
+
+- After smasimar (`37b2b2ae`) by way of vodka-continued (`2eb0fbc9`, Ibn_razzi, GPL-3.0-or-later): the release of a script's picture goes on behind the
+  title's breakpoint.

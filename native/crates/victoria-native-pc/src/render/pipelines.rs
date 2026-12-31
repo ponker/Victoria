@@ -108,6 +108,8 @@ pub struct Made {
     last: AtomicU32,
     /// Since when a thread makes it, by [`clock`]. 0: none does.
     since: AtomicU64,
+    /// What the card notes when a list goes on with it ([`super::stood`]).
+    marked: OnceLock<u32>,
 }
 
 /// A pipeline state, and whether some list had it set before ([`Made::set`]).
@@ -225,6 +227,12 @@ impl Made {
         true
     }
 
+    /// The number the card notes when a list goes on with it; `open` is about to.
+    #[inline]
+    pub(super) fn marked(&self, open: &super::recorder::Open) -> u32 {
+        *self.marked.get_or_init(|| super::stood::number(open, || self.recipe.as_ref().map(|r| r.programs.to_string()).unwrap_or_default()))
+    }
+
     /// The programs, and what became of the state so far.
     pub(super) fn past(&self) -> String {
         let programs = self.recipe.as_ref().map(|r| r.programs.to_string()).unwrap_or_default();
@@ -328,6 +336,7 @@ impl Made {
             name,
             last: AtomicU32::new(0),
             since: AtomicU64::new(0),
+            marked: OnceLock::new(),
         }
     }
 }
@@ -613,7 +622,7 @@ impl Pipelines {
             Some(library) => {
                 let called = windows::core::HSTRING::from(format!("{name:032x}"));
                 // SAFETY: a description that is whole while this is asked.
-                recipe.described(&first, pixel.as_deref(), None, |desc| unsafe { library.LoadPipeline(&called, desc) })?
+                recipe.described(&first, pixel.as_deref(), None, |desc| unsafe { library.LoadPipeline(&called, desc) }.inspect(super::ours::pipeline))?
             }
         };
         Ok(Trial { name, programs: recipe.programs.to_string(), took: began.elapsed(), given, state: Some(state) })
@@ -621,6 +630,12 @@ impl Pipelines {
 
     pub(super) fn device(&self) -> &ID3D12Device2 {
         &self.shared.device
+    }
+
+    /// Whether the card is gone: then nothing can be made any more, and what fails for that says nothing of the pipeline.
+    pub(super) fn is_card_gone(&self) -> bool {
+        // SAFETY: a plain query.
+        unsafe { self.shared.device.GetDeviceRemovedReason() }.is_err()
     }
 
     /// How much of what was to be kept could not be written.
@@ -933,6 +948,8 @@ impl Shared {
             };
             tracing::info!("PC renderer: {}: a draw waited {:.0} ms for it ({from}); its thread was at work for {:.0} % of that", recipe.programs, micros as f64 / 1000.0, at_work.share());
         }
+        // (Only what a draw waits for: where many threads are at the driver at once, all of them are slower.)
+        let work = (now && matches!(result, Ok((_, true)))).then(|| worked(micros, at_work.share()));
         match &result {
             Ok((_, false)) => slow::spent(On::Compiled, began.elapsed()),
             Ok(_) if began.elapsed() >= LONG && at_work.share() < 50.0 => slow::spent(On::Stood, began.elapsed()),
@@ -953,7 +970,14 @@ impl Shared {
         if there {
             lock(&self.there).push(made.clone());
         }
+        // (The draw has it by now: this may write a file.)
+        work.into_iter().for_each(super::finished::loaded);
     }
+}
+
+/// How long a thread worked that took so many microseconds, `share` of a hundred of them running ([`AtWork::share`]).
+fn worked(micros: u64, share: f64) -> Duration {
+    Duration::from_micros((micros as f64 * share.clamp(0.0, 100.0) / 100.0) as u64)
 }
 
 /// How much of a time a thread has been running, by the processor's own count.
@@ -999,12 +1023,13 @@ pub(super) struct Trial {
     pub state: Option<ID3D12PipelineState>,
 }
 
-/// What the driver has to keep of a pipeline, as it is now.
+/// What the driver has to keep of a pipeline, as it is now. None if it hands out nothing: a blob may come without a place or without a size.
 pub(super) fn blob(state: &ID3D12PipelineState) -> Option<Vec<u8>> {
-    // SAFETY: a plain question; the bytes are copied while the blob lives.
+    // SAFETY: plain questions; the bytes are copied while the blob lives.
     unsafe {
         let blob = state.GetCachedBlob().ok()?;
-        Some(std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize()).to_vec())
+        let (at, len) = (blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize());
+        (!at.is_null() && len > 0).then(|| std::slice::from_raw_parts(at, len).to_vec())
     }
 }
 
@@ -1358,10 +1383,14 @@ impl Recipe {
                 tracing::warn!("PC renderer: the card was there when the driver began with {} and is gone {} ms later", self.programs, began.elapsed().as_millis());
             }
         })?;
-        if let Some(blob) = blob(&state) {
-            compiled.put(name, blob);
-        }
+        Self::keep_made(compiled, name, &state);
         Ok(state)
+    }
+
+    /// Has what the driver made of a pipeline kept. One it hands out nothing of counts as not kept: a preparation that can keep nothing ends by that count,
+    /// and would else compile the whole list at every start.
+    fn keep_made(compiled: &Compiled, name: Name, state: &ID3D12PipelineState) {
+        compiled.put(name, blob(state).unwrap_or_default());
     }
 
     fn name_with(&self, first: &[u8], pixel: Option<&[u8]>) -> Name {
@@ -1375,9 +1404,13 @@ impl Recipe {
     /// The pipeline state with these two codes for the programs, and what the driver made of it before, if that is known.
     fn make_of(&self, device: &ID3D12Device2, first: &[u8], pixel: Option<&[u8]>, before: Option<&[u8]>) -> Result<ID3D12PipelineState, String> {
         #[cfg(test)]
-        super::broken::tests::crash_on_purpose(&self.programs);
+        {
+            super::broken::tests::crash_on_purpose(&self.programs);
+            super::broken::tests::lose_the_card_on_purpose(device, &self.programs);
+            super::broken::tests::refuse_on_purpose(&self.programs)?;
+        }
         // SAFETY: a description that is whole while this is asked.
-        self.described(first, pixel, before, |desc| unsafe { device.CreatePipelineState(desc) })
+        self.described(first, pixel, before, |desc| unsafe { device.CreatePipelineState(desc) }.inspect(super::ours::pipeline))
     }
 
     /// Has `make` make it by its description.
@@ -1634,10 +1667,14 @@ pub(crate) mod tests {
     use super::super::created::{self, plain as state};
     use super::super::pack::tests::{pack, real};
     use super::super::plan::WordsAt;
+    use super::super::queues::Queue;
     use super::*;
     use crate::d3d::tests::{complaints, device};
     use crate::d3d::tests::{buffer, mapped, transition};
+    use std::ffi::c_void;
+    use windows::Win32::Graphics::Direct3D::{ID3DBlob, ID3DBlob_Impl};
     use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, IDXGIAdapter1, IDXGIFactory4};
+    use windows::core::{GUID, IUnknown, PCWSTR, Ref};
 
     // -------------------------------------------------------------------
     // Without a card.
@@ -1651,6 +1688,83 @@ pub(crate) mod tests {
         let mut a = D3D12_RT_FORMAT_ARRAY { NumRenderTargets: formats.len() as u32, ..Default::default() };
         a.RTFormats[..formats.len()].copy_from_slice(formats);
         a
+    }
+
+    /// A pipeline whose blob says of itself what a test wants: its place and its size.
+    #[windows::core::implement(ID3D12PipelineState)]
+    struct HandsOut(*const u8, usize);
+
+    #[windows::core::implement(ID3DBlob)]
+    struct Blob(*const u8, usize);
+
+    impl ID3DBlob_Impl for Blob_Impl {
+        fn GetBufferPointer(&self) -> *mut c_void {
+            self.0.cast_mut().cast()
+        }
+
+        fn GetBufferSize(&self) -> usize {
+            self.1
+        }
+    }
+
+    impl ID3D12PipelineState_Impl for HandsOut_Impl {
+        fn GetCachedBlob(&self) -> windows::core::Result<ID3DBlob> {
+            Ok(Blob(self.0, self.1).into())
+        }
+    }
+
+    impl ID3D12Pageable_Impl for HandsOut_Impl {}
+
+    impl ID3D12DeviceChild_Impl for HandsOut_Impl {
+        fn GetDevice(&self, _: *const GUID, _: *mut *mut c_void) -> windows::core::Result<()> {
+            unreachable!()
+        }
+    }
+
+    impl ID3D12Object_Impl for HandsOut_Impl {
+        fn GetPrivateData(&self, _: *const GUID, _: *mut u32, _: *mut c_void) -> windows::core::Result<()> {
+            unreachable!()
+        }
+
+        fn SetPrivateData(&self, _: *const GUID, _: u32, _: *const c_void) -> windows::core::Result<()> {
+            unreachable!()
+        }
+
+        fn SetPrivateDataInterface(&self, _: *const GUID, _: Ref<IUnknown>) -> windows::core::Result<()> {
+            unreachable!()
+        }
+
+        fn SetName(&self, _: &PCWSTR) -> windows::core::Result<()> {
+            unreachable!()
+        }
+    }
+
+    const MADE: &[u8] = b"what the driver made of it";
+
+    /// The driver may say that it hands out what it made, and the blob has a null pointer or no size: reported of D3DMetal on a Mac.
+    #[test]
+    fn a_blob_without_a_place_or_without_a_size_is_none() {
+        let of = |at, len| blob(&HandsOut(at, len).into());
+        assert_eq!(of(MADE.as_ptr(), MADE.len()).as_deref(), Some(MADE));
+        assert_eq!(of(std::ptr::null(), 0), None, "neither");
+        assert_eq!(of(std::ptr::null(), MADE.len()), None, "no place, whatever size it claims");
+        assert_eq!(of(MADE.as_ptr(), 0), None, "no size");
+    }
+
+    /// A preparation that can keep nothing ends by that count (`prepare`'s `LOST`). Without it, it would compile the whole list at every start.
+    #[test]
+    fn a_pipeline_without_a_blob_counts_as_not_kept() {
+        let at = compiled::tests::folder("handed-out");
+        let kept = Compiled::open(&at, [7; compiled::HEAD]).expect("the files");
+        Recipe::keep_made(&kept, 1, &HandsOut(MADE.as_ptr(), MADE.len()).into());
+        assert_eq!(kept.not_written(), 0);
+        for (n, (at, len)) in [(std::ptr::null(), 0), (std::ptr::null(), MADE.len()), (MADE.as_ptr(), 0)].into_iter().enumerate() {
+            Recipe::keep_made(&kept, 2 + n as Name, &HandsOut(at, len).into());
+            assert_eq!((kept.not_written(), kept.has(2 + n as Name)), (1 + n as u64, false));
+        }
+        drop(kept);
+        let kept = Compiled::open(&at, [7; compiled::HEAD]).expect("the files");
+        assert_eq!((kept.len(), kept.get(1).as_deref()), (1, Some(MADE)));
     }
 
     #[test]
@@ -2026,6 +2140,13 @@ pub(crate) mod tests {
             std::hint::spin_loop();
         }
         assert!((20.0..120.0).contains(&at_work.share()), "{}", at_work.share());
+    }
+
+    /// 193 ms at Windows' lock are no work of the driver's.
+    #[test]
+    fn only_what_a_thread_worked_counts() {
+        let all = [(100_000, 99.0), (193_000, 5.0), (80_000, 104.0), (80_000, -1.0)];
+        assert_eq!(all.map(|(micros, share)| worked(micros, share).as_millis()), [99, 9, 80, 0]);
     }
 
     /// Somebody who draws finds a thread, however much is made ahead.
@@ -2449,7 +2570,7 @@ pub(crate) mod tests {
     /// A depth target of four by four pixels and a queue to draw to it.
     struct Card {
         device: ID3D12Device,
-        queue: ID3D12CommandQueue,
+        queue: Queue,
         allocator: ID3D12CommandAllocator,
         list: ID3D12GraphicsCommandList6,
         fence: ID3D12Fence,
@@ -2465,7 +2586,7 @@ pub(crate) mod tests {
         fn new(device: ID3D12Device) -> Self {
             // SAFETY: plain creations on a live device; the descriptions live through their calls.
             unsafe {
-                let queue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() }).unwrap();
+                let queue = Queue::of_kind(&device, D3D12_COMMAND_LIST_TYPE_DIRECT).unwrap();
                 let allocator: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).unwrap();
                 let list: ID3D12GraphicsCommandList6 = device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None).unwrap();
                 list.Close().unwrap();

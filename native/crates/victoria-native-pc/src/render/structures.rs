@@ -1,5 +1,5 @@
 //! The recorder's part of [`super::super::rays`]: structures are built, brought up to date, made smaller, and bound.
-use super::super::rays::{self, ALLOW_COMPACTION, ALLOW_UPDATE, Built, Geometry, Inputs, NOWHERE, PACKED_HEAD, Program as Step, SMALL_HEAD, TOP};
+use super::super::rays::{self, ALLOW_COMPACTION, ALLOW_UPDATE, BOTTOM, Built, Geometry, Inputs, NOWHERE, PACKED_HEAD, Program as Step, SMALL_HEAD, TOP};
 use super::super::records;
 use super::*;
 use crate::system::pieces;
@@ -129,7 +129,7 @@ impl Recorder {
             }
             self.barriers();
             let r = self.shared();
-            let list = self.list();
+            let mut list = self.list();
             self.mark(clock::STRUCTURES, || "structures for rays".into());
             self.tracker.memory();
             self.tracker.emit(&list);
@@ -148,13 +148,16 @@ impl Recorder {
                 list.CopyRaytracingAccelerationStructure(to, from, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT);
                 r.rays.made_small(from, to);
                 r.rays.counts.made_small.fetch_add(1, Relaxed);
+                if let Err(why) = self.grows(&mut list, BUILD) {
+                    return r.why(&why);
+                }
             }
             rays::barrier(&list);
             self.tracker.memory();
             self.worked = true;
             // (Behind all of the above: work of its own may end this list for the next, where long ones are cut.)
             for to in empty {
-                self.structures(&[Job { of: Inputs::of_nothing(), to, again: false, size_to: 0, of_file: false }]);
+                self.structures(&[Job { of: Inputs::of_nothing(BOTTOM), to, again: false, size_to: 0, of_file: false }]);
             }
         }
     }
@@ -244,7 +247,7 @@ impl Recorder {
                         && room >= r.rays.least
                         && job.of.count != 0
                     {
-                        let _ = self.prepare(&mut batch, &Job { of: Inputs::of_nothing(), to: job.to, again: false, size_to: 0, of_file: false });
+                        let _ = self.prepare(&mut batch, &Job { of: Inputs::of_nothing(job.of.kind), to: job.to, again: false, size_to: 0, of_file: false });
                     }
                 }
             }
@@ -503,9 +506,41 @@ impl Recorder {
         Ok(())
     }
 
+    /// Programs of our own that make ready what builds read.
+    ///
+    /// # Safety
+    /// See [`Self::begin`]; what the steps name lives as long as the list runs.
+    unsafe fn run_steps(&mut self, list: &mut Borrowed, steps: &[Run]) -> Result<(), String> {
+        let (r, mut last) = (self.shared(), None);
+        for step in steps {
+            // SAFETY: the caller's list; programs of ours, whose root signature has these parameters.
+            unsafe {
+                if last.is_none() {
+                    list.SetComputeRootSignature(&r.rays.signature);
+                    self.state = 0;
+                    self.sets[1] = Set::default();
+                }
+                if last != Some(step.step) {
+                    last = Some(step.step);
+                    list.SetPipelineState(r.rays.program(step.step));
+                }
+                list.SetComputeRoot32BitConstants(0, step.words.len() as u32, step.words.as_ptr().cast(), 0);
+                list.SetComputeRootShaderResourceView(1, step.from[0]);
+                list.SetComputeRootShaderResourceView(2, step.from[1]);
+                list.SetComputeRootUnorderedAccessView(3, step.to);
+                list.SetComputeRootUnorderedAccessView(4, if step.beside != 0 { step.beside } else { step.to });
+                list.Dispatch(step.groups, 1, 1);
+                if self.grows(list, DRAW)? {
+                    last = None;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Records everything of a batch.
     unsafe fn finish(&mut self, batch: &mut Batch) {
-        let batch = std::mem::take(batch);
+        let mut batch = std::mem::take(batch);
         if let Some(b) = &mut self.bench {
             b.used = 0;
         }
@@ -513,38 +548,24 @@ impl Recorder {
             return;
         }
         let r = self.shared();
-        let list = self.list();
+        let mut list = self.list();
         self.mark(clock::STRUCTURES, || "structures for rays".into());
         self.tracker.memory();
         self.tracker.emit(&list);
         // SAFETY: the caller's list; buffers that live as long as it runs; programs of ours, whose root signature has these parameters.
         unsafe {
-            let run = |runs: &[Run]| {
-                let mut last = None;
-                for step in runs {
-                    if last != Some(step.step) {
-                        last = Some(step.step);
-                        list.SetPipelineState(r.rays.program(step.step));
-                    }
-                    list.SetComputeRoot32BitConstants(0, step.words.len() as u32, step.words.as_ptr().cast(), 0);
-                    list.SetComputeRootShaderResourceView(1, step.from[0]);
-                    list.SetComputeRootShaderResourceView(2, step.from[1]);
-                    list.SetComputeRootUnorderedAccessView(3, step.to);
-                    list.SetComputeRootUnorderedAccessView(4, if step.beside != 0 { step.beside } else { step.to });
-                    list.Dispatch(step.groups, 1, 1);
-                }
-            };
-            if !batch.unpacking.is_empty() || !batch.beside.is_empty() {
-                list.SetComputeRootSignature(&r.rays.signature);
-                self.state = 0;
-                self.sets[1] = Set::default();
-            }
             if !batch.unpacking.is_empty() {
-                run(&batch.unpacking);
+                // (One program after the other: none of them waits for another, and each writes a place of its own.)
+                batch.unpacking.sort_by_key(|r| r.step as u8);
+                if let Err(why) = self.run_steps(&mut list, &batch.unpacking) {
+                    return r.why(&why);
+                }
                 rays::barrier(&list);
                 r.rays.counts.unpacked.fetch_add(batch.unpacking.iter().filter(|r| r.step != Step::Instances).count() as u64, Relaxed);
             }
-            run(&batch.beside);
+            if let Err(why) = self.run_steps(&mut list, &batch.beside) {
+                return r.why(&why);
+            }
             let at_once = r.rays.at_once();
             if at_once.is_some() && !batch.beside.is_empty() {
                 rays::barrier(&list);
@@ -567,6 +588,9 @@ impl Recorder {
                     InfoType: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE,
                 });
                 list.BuildRaytracingAccelerationStructure(&desc, size.as_ref().map(std::slice::from_ref));
+                if let Err(why) = self.grows(&mut list, BUILD) {
+                    return r.why(&why);
+                }
             }
             rays::barrier(&list);
             for b in batch.builds.iter().filter(|b| b.of.kind == TOP) {
@@ -589,6 +613,9 @@ impl Recorder {
                 };
                 list.CopyBufferRegion(buffer, to, &bench.buffer, at - bench.va, 8);
                 copied = true;
+                if let Err(why) = self.grows(&mut list, COPY) {
+                    return r.why(&why);
+                }
             }
             if copied {
                 rays::barrier(&list);

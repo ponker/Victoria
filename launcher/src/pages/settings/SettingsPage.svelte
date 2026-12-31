@@ -10,6 +10,7 @@
     advancedSections,
     definitionRow,
     hasPlace,
+    nativeLack,
     matches,
     rowHint,
     rowLabel,
@@ -27,6 +28,7 @@
   import HelpCard from './HelpCard.svelte'
   import Profiles from './Profiles.svelte'
   import LinuxSection from './LinuxSection.svelte'
+  import ResetAll from './ResetAll.svelte'
   import { provideTouch } from './saveContext'
   import SettingRow from './SettingRow.svelte'
   import SettingsNav from './SettingsNav.svelte'
@@ -78,7 +80,16 @@
     (row.id !== 'countPlays' || stores.liveCount) &&
     (row.id !== 'engine' || stores.engine.offered) &&
     (row.id !== 'clearNative' || stores.engine.made > 0) &&
-    hasPlace(row, ctx)
+    hasPlace(row, ctx) &&
+    // (What the chosen engine has nothing for.)
+    !(
+      stores.engine.native &&
+      nativeLack(
+        row,
+        'default',
+        settings.definitions.find((d) => d.key === row.id),
+      ) === 'native.row.none'
+    )
 
   // The definitions no row places: on Advanced, each under its heading, the untested ones in the fold.
   const unplaced = $derived(unplacedDefinitions(settings.definitions))
@@ -241,6 +252,7 @@
         {t('settings.reset_tab')}
       </button>
     {/if}
+    <ResetAll changed={Object.values(counts).some((n) => n > 0)} />
     <ControlsHint />
   </div>
 

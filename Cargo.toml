@@ -4,7 +4,7 @@ members = ["crates/*", "apps/*"]
 exclude = ["launcher/victoria-glass", "launcher/rust-glass"]
 
 [workspace.package]
-version = "2.2.4"
+version = "2.2.5"
 edition = "2024"
 rust-version = "1.88"
 license = "GPL-3.0-or-later"
@@ -25,6 +25,7 @@ victoria-sooner = { path = "crates/victoria-sooner" }
 victoria-time-left = { path = "crates/victoria-time-left" }
 victoria-tracy = { path = "crates/victoria-tracy" }
 victoria-ultrawide = { path = "crates/victoria-ultrawide" }
+victoria-wide = { path = "crates/victoria-wide" }
 victoria-menu = { path = "crates/victoria-menu" }
 victoria-lua = { path = "crates/victoria-lua" }
 victoria-mp = { path = "crates/victoria-mp" }

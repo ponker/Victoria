@@ -40,6 +40,9 @@ pub(super) mod tables;
 pub(super) mod reflection_color;
 #[path = "lower/glass_smudge.rs"]
 mod glass_smudge;
+/// The waits for stores that stand alone, a child module likewise.
+#[path = "lower/store_waits.rs"]
+pub(super) mod store_waits;
 /// The raw forms of the programs that begin and leave out rays, a child module likewise.
 #[path = "lower/raw_rays.rs"]
 pub(super) mod raw_rays;
@@ -486,6 +489,7 @@ struct Fixed<'a> {
     /// The parameters of 16-bit pairs that travel as the console packs them ([`super::packed`]): the signature with them, and where each is.
     packed: Option<(Vec<SigElement>, super::packed::Places)>,
     writes_uavs: bool,
+    store_waits: HashMap<(usize, usize), u32>,
     /// With `VICKI_NATIVE_FAST_FP`: the program tests a float's class (`v_cmp_class_*`), so its
     /// legacy multiplies keep their rule ([`Lower::legacy_mul`]).
     has_class_check: bool,
@@ -554,6 +558,7 @@ impl<'a> Fixed<'a> {
             half_outputs: half_outputs(&x.native.io, &x.outputs),
             packed: super::packed::signature(&x.native.io, if x.native.stage == HwStage::Ps { &x.inputs } else { &x.outputs }),
             writes_uavs: writes_uavs(p),
+            store_waits: store_waits::kept(x),
             has_class_check: super::fast_fp()
                 && p.blocks.iter().flat_map(|b| &b.insts).any(|i| {
                     matches!(
@@ -775,6 +780,10 @@ struct Lower<'a> {
     mesh_counts: Option<(V, V)>,
     /// Mesh: IR blocks whose `s_barrier` is left out.
     no_barrier: HashSet<usize>,
+    /// The waits for stores that stay, by the instruction each stands ahead of ([`store_waits`]).
+    store_waits: &'a HashMap<(usize, usize), u32>,
+    /// What the program's rules say of its halves (`by_hash::HALVES_MEET`).
+    halves_meet: &'static [usize],
     /// A group barrier before every LDS access (a console wave run as two host waves), but where
     /// `lds_left` leaves it out.
     split_lds: bool,
@@ -2243,7 +2252,7 @@ pub(super) fn wave_local(p: &Program, st: &Structured) -> Result<(), (usize, &'s
 /// The mode of a group barrier the translation adds (host waves meeting):
 /// a wait for the group with a shared-memory fence.
 const MEETING_MODE: u32 = 1 | 8;
-/// That of a fence of the group's memory with no wait ([`super::lds_fence`]).
+/// That of a fence of the group's memory with no wait ([`super::lds_fence`], [`super::by_hash::fences_its_group`]).
 const GROUP_FENCE_MODE: u32 = 8;
 
 /// LDS accesses of a console wave run as two host waves, where some sit in blocks that only
@@ -2896,6 +2905,8 @@ thread_local! {
     static AGREED_BRANCHES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// See [`with_first_bits_of_nothing`].
     static FIRST_BITS_OF_NOTHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// See [`with_exact_thirds`].
+    static EXACT_THIRDS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     /// See [`with_idle_lds_reads`].
     static IDLE_LDS_READS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// See [`with_local_waves_any`].
@@ -3005,6 +3016,15 @@ pub fn with_first_bits_of_nothing<R>(on: bool, f: impl FnOnce() -> R) -> R {
     FIRST_BITS_OF_NOTHING.set(on || was);
     let r = f();
     FIRST_BITS_OF_NOTHING.set(was);
+    r
+}
+
+/// Runs `f` with the whole number made at `place` of a program (its `v_cvt_u32_f32`) taken for three times another, which a float held no more
+/// from 2^24 on: the multiple of three next to it (`thirds.rs`).
+pub(super) fn with_exact_thirds<R>(place: Option<usize>, f: impl FnOnce() -> R) -> R {
+    let was = EXACT_THIRDS.replace(place);
+    let r = f();
+    EXACT_THIRDS.set(was);
     r
 }
 
@@ -3762,6 +3782,8 @@ impl<'a> Lower<'a> {
             rpo: vec![usize::MAX; p.blocks.len()],
             tail: vec![None; p.blocks.len()],
             writes_uavs: fixed.writes_uavs,
+            store_waits: &fixed.store_waits,
+            halves_meet: super::by_hash::current_lowering().halves_meet,
             has_class_check: fixed.has_class_check,
             src0: None,
             console_lanes,
@@ -4543,6 +4565,7 @@ impl<'a> Lower<'a> {
             let mut i = 0;
             self.mode16 = self.round16[b];
             while i < p.blocks[b].insts.len() {
+                self.store_wait(b, i);
                 self.light_before(b, i)?;
                 self.inst(b, i)?;
                 self.light_after(b, i)?;
@@ -4550,6 +4573,7 @@ impl<'a> Lower<'a> {
                 if let Some(end) = self.sections.get(&b).and_then(|s| s.get(&i)).map(|s| s.end) {
                     self.close_span();
                     for j in i + 1..end {
+                        self.store_wait(b, j);
                         self.section_inst(b, j, i);
                         self.mode16 = round16_after(&p.blocks[b].insts[j], self.mode16);
                     }
@@ -4559,6 +4583,7 @@ impl<'a> Lower<'a> {
                 i += 1;
             }
             self.close_span();
+            self.store_wait(b, i);
             if let Some(plan) = self.mesh_plan.filter(|plan| plan.block == b) {
                 self.mesh_counts_at(plan).map_err(|w| unsupported(0, w))?;
             }
@@ -8746,7 +8771,7 @@ impl<'a> Lower<'a> {
             && self.s.lds_dwords > 0
             && matches!(inst.fields, Fields::Ds { .. })
             && !(name.starts_with("ds_swizzle") || name.contains("permute"))
-            && super::lds_fence()
+            && (super::lds_fence() || super::by_hash::current_lowering().group_fence)
         {
             self.close_span();
             let mode = self.s.m.i32(GROUP_FENCE_MODE);
@@ -10811,7 +10836,8 @@ impl<'a> Lower<'a> {
             && !LANE_PAIRS.get()
             && !LOCAL_WAVES.get()
             && whole.is_some();
-        if !widenable || SPLIT_JOINS.get() {
+        // (on an AMD card each lane's own from the start: [`super::joins_apart`])
+        if !widenable || SPLIT_JOINS.get() || super::joins_apart() {
             return Ok(true);
         }
         let mut preds = Vec::new();
@@ -12484,7 +12510,15 @@ impl<'a> Lower<'a> {
                 } else {
                     Cast::FpToSi
                 };
-                let r = self.s.m.cast(c, op, a, self.s.t.i32);
+                let mut r = self.s.m.cast(c, op, a, self.s.t.i32);
+                if op == Cast::FpToUi && EXACT_THIRDS.get() == Some(inst.machine.offset) {
+                    let [k1, k3, last] = [1, 3, 1 << 24].map(|x| self.s.m.i32(x));
+                    let next = self.s.m.bin(c, Bin::Add, r, k1);
+                    let third = self.s.m.bin(c, Bin::UDiv, next, k3);
+                    let right = self.s.m.bin(c, Bin::Mul, third, k3);
+                    let rounded = self.s.m.cmp(c, pred::IUGE, r, last);
+                    r = self.s.m.select(c, rounded, right, r);
+                }
                 int(self, r)
             }
             "v_permlane16_b32" | "v_permlanex16_b32" => {

@@ -789,6 +789,8 @@ pub struct Settings {
     pub capture: bool,
     pub log: bool,
     pub series_s: bool,
+    /// PS5 Pro: the Series X console with Victoria's PS5 Pro picture preset (`picture_preset`).
+    pub ps5_pro: bool,
     pub dlss_mode: String,
     pub frame_gen: i32,
     pub no_frame_gen: bool,
@@ -831,6 +833,7 @@ impl Default for Settings {
             capture: false,
             log: false,
             series_s: false,
+            ps5_pro: false,
             dlss_mode: String::new(),
             frame_gen: 0,
             no_frame_gen: false,
@@ -858,6 +861,9 @@ impl Settings {
     pub fn normalise(&mut self) {
         if self.series_s {
             self.series_x = false;
+            self.ps5_pro = false;
+        } else if self.ps5_pro {
+            self.series_x = true;
         }
         if !self.precompile {
             self.precompile_all = false;
@@ -941,6 +947,7 @@ impl Settings {
             capture: flag("capture", false),
             log: flag("log", false),
             series_s: flag("series_s", false),
+            ps5_pro: flag("ps5_pro", false),
             dlss_mode: text("dlss_mode").unwrap_or_default(),
             frame_gen: object
                 .get("frame_gen")
@@ -1247,6 +1254,20 @@ mod tests {
         assert!(settings.adapter.is_empty());
         assert_eq!(settings.present_scale, "fit");
         assert!(settings.fg_limit.is_empty());
+    }
+
+    #[test]
+    fn ps5_pro_is_the_series_x_with_its_picture_preset() {
+        let mut pro = Settings { ps5_pro: true, series_s: false, series_x: false, ..Settings::default() };
+        pro.normalise();
+        assert!(pro.ps5_pro && pro.series_x && !pro.series_s);
+        let mut small = Settings { ps5_pro: true, series_s: true, ..Settings::default() };
+        small.normalise();
+        assert!(small.series_s && !small.ps5_pro && !small.series_x);
+        let mut parsed = Settings::settings_from_json(r#"{"ps5_pro": true}"#).unwrap();
+        assert!(parsed.ps5_pro && parsed.series_x && !parsed.series_s);
+        parsed = Settings::settings_from_json(r#"{"ps5_pro": true, "series_s": true}"#).unwrap();
+        assert!(parsed.series_s && !parsed.ps5_pro);
     }
 
     #[test]

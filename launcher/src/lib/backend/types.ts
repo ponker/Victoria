@@ -6,6 +6,7 @@ export type CrashReason =
   | 'fail_fast'
   | 'internal_error'
   | 'no_memory'
+  | 'damaged_memory'
   | 'unsupported_gpu'
   | 'old_processor'
   | 'not_responding'
@@ -33,8 +34,11 @@ export interface BenchmarkRequest {
 
 export interface BenchmarkSummary {
   fps_mean: number
-  frametime_p95_ms: number
-  frametime_p99_ms: number
+  /** Null where a run left no frame times behind. */
+  frametime_p95_ms: number | null
+  frametime_p99_ms: number | null
+  /** The seconds measured; null in a report of VIrage 0.x. */
+  duration_s: number | null
 }
 
 export interface BenchmarkRun {
@@ -55,6 +59,8 @@ export interface BenchmarkRun {
   mandy: string
   virage: string
   adapter: string | null
+  /** The whole run's 95th and 99th percentiles, worked out from its frame times; null where it kept none. */
+  percentiles: [number, number] | null
   summary: BenchmarkSummary | null
   passes: { name: string; summary: BenchmarkSummary | null }[]
 }
@@ -93,6 +99,8 @@ export interface LaunchOptions {
   gameDisplay: string
   /** That display's own name, to show while it is not connected. */
   gameDisplayName: string
+  /** The most frames shown a second, generated ones too: `default` (nothing passed), `auto` (just under the screen's rate) or a number. */
+  totalFrameRate: string
   /** Mandy's advanced options: LEONIDA_* variables, NAME=value separated by ; or new lines. */
   advanced: string
   /** Linux compatibility runner (`auto`, `umu`, `proton`, `wine`). */

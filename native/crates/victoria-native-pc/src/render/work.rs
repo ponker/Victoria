@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::*;
 
+use super::queues::Queue;
 use super::recorder::Open;
 use crate::d3d::err;
 
@@ -100,7 +101,7 @@ impl Work {
         let desc = super::space::buffer_desc(u64::from(count) * 8, D3D12_RESOURCE_FLAG_NONE);
         // SAFETY: plain creations; the descriptions live for the calls. The buffer stays mapped as long as it lives.
         unsafe {
-            let queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC::default()).map_err(err("a queue to ask"))?;
+            let queue = Queue::of_kind(device, D3D12_COMMAND_LIST_TYPE_DIRECT).map_err(err("a queue to ask"))?;
             let rate = queue.GetTimestampFrequency().map_err(err("the card's clock"))? as f64 / 1000.0;
             let (mut heap, mut answers): (Option<ID3D12QueryHeap>, Option<ID3D12Resource>) = (None, None);
             device.CreateQueryHeap(&of, &mut heap).map_err(err("timestamps"))?;
@@ -108,6 +109,7 @@ impl Work {
                 .CreateCommittedResource(&there, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, None, &mut answers)
                 .map_err(err("room for timestamps"))?;
             let (heap, answers) = (heap.ok_or("no timestamps")?, answers.ok_or("no room for timestamps")?);
+            super::ours::buffer(D3D12_HEAP_TYPE_READBACK, &answers, desc.Width);
             let mut seen = std::ptr::null_mut();
             answers.Map(0, None, Some(&mut seen)).map_err(err("timestamps for the processor"))?;
             Ok(Work { heap, answers, seen: seen as usize, lists: [const { AtomicU8::new(NONE) }; LISTS], sums: Mutex::new(Sums { rate, ..Sums::default() }) })
@@ -262,12 +264,14 @@ mod tests {
     #[test]
     fn a_list_is_timed_from_its_beginning_to_its_end() {
         let Some(gpu) = Gpu::get() else { return };
+        let books = crate::render::ours::tests::own_books();
         let work = Work::new(&gpu.device).expect("timestamps");
+        assert_eq!(books.of(crate::render::ours::Kind::ReadBack)[0], 1, "the card writes them, the processor reads them");
         let bytes = 32 << 20;
         let [from, to] = [(); 2].map(|()| committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, bytes, D3D12_RESOURCE_FLAG_NONE));
         let run = |number, asked| {
             gpu.run(|list| {
-                let open = Open { list: list.cast().unwrap(), number, name: 0, marks: Vec::new(), crumbs: Vec::new() };
+                let open = Open { list: list.cast().unwrap(), number, name: 0, marks: Vec::new(), crumbs: Vec::new(), stood: Default::default() };
                 work.begins(&open, asked);
                 // SAFETY: buffers of this size; nobody else uses them.
                 unsafe { open.list.CopyBufferRegion(&to, 0, &from, 0, bytes) };

@@ -196,6 +196,10 @@ pub fn base_env(s: &Settings, repo: &Path, diagnostic: bool) -> Vec<(String, Str
         env.push((NATIVE_SWITCH.to_string(), "1".to_string()));
         env.push(("VICKI_LAUNCHER".to_string(), "1".to_string()));
     }
+    // PS5 Pro: the Series X console with Victoria's PS5 Pro picture preset.
+    if s.ps5_pro {
+        env.push(("VICKI_PICTURE_PRESET".to_string(), "ps5-pro".to_string()));
+    }
     for (name, value) in extra_variables(s, &[]) {
         let value = if name == "VICKI_CACHE_DIR" {
             cache_dir(s, repo).to_string_lossy().into_owned()
@@ -438,6 +442,9 @@ mod tests {
         let fresh = play_command(&Settings { skip_intro: false, ..settings.clone() }, &repo, false).unwrap();
         assert_eq!(fresh.last().map(String::as_str), Some("--"));
         assert!(!fresh.iter().any(|a| a == "--first-start-tried" || a == "-skipToIIS"));
+        let pro = Settings { series_s: false, ps5_pro: true, ..settings.clone() };
+        let args = play_command(&pro, &repo, true).unwrap();
+        assert_eq!(&args[5..], &["series-x", "--first-start-tried", "--", "-skipToIIS"]);
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -461,6 +468,13 @@ mod tests {
         assert_eq!(get("VICKI_D3D12_DRED"), Some("1"));
         assert_eq!(get("VICKI_DLSS_PRESET"), Some("quality"));
         assert_eq!(get("NO_COLOR"), Some("1"));
+        assert!(!env.iter().any(|(k, _)| k == "VICKI_PICTURE_PRESET"));
+        let pro = Settings { ps5_pro: true, ..settings.clone() };
+        let env = base_env(&pro, &repo, false);
+        assert!(env.iter().any(|(k, v)| k == "VICKI_PICTURE_PRESET" && v == "ps5-pro"));
+        let pro_adv = Settings { ps5_pro: true, advanced: "VICKI_PICTURE_PRESET=off".into(), ..settings.clone() };
+        let env = base_env(&pro_adv, &repo, false);
+        assert!(env.iter().any(|(k, v)| k == "VICKI_PICTURE_PRESET" && v == "off"));
         let preload = preload_env(&settings, &repo, false);
         assert!(preload.iter().any(|(k, v)| k == "VICKI_LAUNCHER" && v == "1"));
         assert!(cache_dir(&settings, &repo).ends_with(Path::new("Victoria").join("cache")));

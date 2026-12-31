@@ -23,6 +23,7 @@ use windows::core::{BOOL, Interface};
 
 use super::canvas::{self, Canvas};
 use super::laid::Wanted;
+use super::queues::Queue;
 use super::slow::{self, On};
 use super::submit::lock;
 use super::textures::{Tex, Textures};
@@ -88,7 +89,7 @@ pub(crate) struct Screen(Arc<Mutex<State>>);
 
 struct State {
     device: ID3D12Device,
-    queue: ID3D12CommandQueue,
+    queue: Queue,
     textures: Arc<Textures>,
     shots: Box<dyn Shots>,
     /// The window for pictures of a size, once there is one.
@@ -129,7 +130,7 @@ impl Screen {
     /// `queue`: the one the engine's graphics lists run on.
     pub(crate) fn new(
         device: &ID3D12Device,
-        queue: ID3D12CommandQueue,
+        queue: Queue,
         textures: Arc<Textures>,
         shots: Box<dyn Shots>,
         window: fn([u32; 2]) -> Option<usize>,
@@ -371,9 +372,14 @@ impl State {
         let read = unsafe {
             let bright = planes[under].colours == BRIGHT;
             let (texture, format_of_it) = (&picture.resource, format);
+            // (Frame Warp takes it in `COMMON` alone. The window's own passes read it at home. Asked once: the player may turn it on or off meanwhile.)
+            let opened = warp::wanted();
+            if opened {
+                super::layouts::lay_open(&list, &picture, true);
+            }
             let turned = if gathers {
                 let of = warp::Picture { texture, size: picture_is, format: format_of_it };
-                let turned = self.warp.before_streamline(&self.device, &list, of, inputs.as_ref(), canvas.is_filled().then_some(size), &mut flight.keeps);
+                let turned = self.warp.before_streamline(opened, &self.device, &list, of, inputs.as_ref(), canvas.is_filled().then_some(size), &mut flight.keeps);
                 turned.map(|(texture, said)| {
                     field = Some(said);
                     texture
@@ -384,8 +390,11 @@ impl State {
                 self.warp.aside();
                 None
             } else {
-                self.warp.shows(&self.device, &list, warp::Picture { texture, size: picture_is, format: format_of_it }, &mut flight.keeps)
+                self.warp.shows(opened, &self.device, &list, warp::Picture { texture, size: picture_is, format: format_of_it }, &mut flight.keeps)
             };
+            if opened {
+                super::layouts::lay_open(&list, &picture, false);
+            }
             let under = || Part { texture: turned.as_ref().unwrap_or(texture), format: format_of_it, bright };
             if let Some((plain, view)) = &plain {
                 let laid = Laid { under: under(), over: None, white: chain.white };
@@ -536,6 +545,7 @@ impl State {
             // SAFETY: a plain creation, and a view of a live texture in a heap with room for it.
             let views: ID3D12DescriptorHeap = unsafe {
                 let views: ID3D12DescriptorHeap = self.device.CreateDescriptorHeap(&desc).map_err(err("a view of a picture of ours"))?;
+                super::ours::views(&self.device, &views);
                 self.device.CreateRenderTargetView(&texture, None, views.GetCPUDescriptorHandleForHeapStart());
                 views
             };
@@ -650,6 +660,7 @@ unsafe fn read_back(
             .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, None, &mut to)
             .map_err(err("memory for a picture of the window"))?;
         let to = to.as_ref().ok_or("no memory for a picture of the window")?;
+        super::ours::buffer(D3D12_HEAP_TYPE_READBACK, to, bytes);
         let place = |r: &ID3D12Resource, kind, what| D3D12_TEXTURE_COPY_LOCATION {
             pResource: std::mem::transmute_copy(r),
             Type: kind,
@@ -752,6 +763,7 @@ impl Sheet {
                 .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ, None, &mut buffer)
                 .map_err(err("memory for a panel"))?;
             let buffer = buffer.ok_or("no memory for a panel")?;
+            super::ours::buffer(D3D12_HEAP_TYPE_UPLOAD, &buffer, desc.Width);
             buffer.Map(0, Some(&D3D12_RANGE::default()), Some(&mut at)).map_err(err("memory for a panel"))?;
             Ok(Sheet { buffer, at: at.cast(), texels, has, until: 0 })
         }
@@ -774,7 +786,7 @@ struct Flight {
 /// The window's own queue, and its lists. On the engine's a picture whose time has come would wait for all the engine has drawn since: with a card that has
 /// all it can do that is a frame or two, and the pictures between two frames would come out right behind one another. This one goes first.
 struct Front {
-    queue: ID3D12CommandQueue,
+    queue: Queue,
     air: Air,
 }
 
@@ -785,8 +797,7 @@ impl Front {
 
     fn of(device: &ID3D12Device, kind: D3D12_COMMAND_LIST_TYPE, priority: D3D12_COMMAND_QUEUE_PRIORITY, what: &'static str) -> Result<Front, String> {
         let desc = D3D12_COMMAND_QUEUE_DESC { Type: kind, Priority: priority.0, ..Default::default() };
-        // SAFETY: a plain creation.
-        let queue = unsafe { device.CreateCommandQueue(&desc) }.map_err(err(what))?;
+        let queue = Queue::new(device, &desc).map_err(err(what))?;
         Ok(Front { queue, air: Air { kind, ..Air::new(device)? } })
     }
 }
@@ -854,6 +865,7 @@ impl Air {
                         device.CreateCommandAllocator(self.kind).map_err(err("memory for the present's list"))?;
                     let list: ID3D12GraphicsCommandList =
                         device.CreateCommandList(0, self.kind, &allocator, None).map_err(err("the present's list"))?;
+                    super::ours::recording(&allocator, &list);
                     list.Close().map_err(err("the present's list"))?;
                     (allocator, list.cast::<ID3D12GraphicsCommandList7>().map_err(err("a list that knows barriers"))?)
                 };
@@ -1012,6 +1024,7 @@ impl Chain {
             }
             let desc = D3D12_DESCRIPTOR_HEAP_DESC { Type: D3D12_DESCRIPTOR_HEAP_TYPE_RTV, NumDescriptors: buffers, ..Default::default() };
             let views = device.CreateDescriptorHeap(&desc).map_err(err("views of a window's buffers"))?;
+            super::ours::views(device, &views);
             let swap = swap.cast::<IDXGISwapChain3>().map_err(err("a window's buffers"))?;
             Chain { swap, window, size, format, tears, views, targets: Vec::new(), white: 0.0, buffers, through: false, intels: false, _lies: lies, told: Arc::new(Told { presents: AtomicU64::new(0), answered: AtomicI32::new(0), brought: AtomicI32::new(-1) }) }
         };
@@ -1035,6 +1048,7 @@ impl Chain {
             let step = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV) as usize;
             for i in 0..self.buffers {
                 let buffer: ID3D12Resource = self.swap.GetBuffer(i).map_err(err("a window's buffer"))?;
+                super::ours::texture(super::ours::Kind::Window, &buffer);
                 let view = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: first + step * i as usize };
                 let desc = D3D12_RENDER_TARGET_VIEW_DESC { Format: self.format, ViewDimension: D3D12_RTV_DIMENSION_TEXTURE2D, ..Default::default() };
                 device.CreateRenderTargetView(&buffer, Some(&desc), view);
@@ -1221,7 +1235,7 @@ pub(super) fn draws_nothing(device: &ID3D12Device) -> Result<ID3D12PipelineState
     let made = unsafe { device.CreateGraphicsPipelineState::<ID3D12PipelineState>(&desc) };
     // SAFETY: the reference it took above, once.
     unsafe { ManuallyDrop::drop(&mut desc.pRootSignature) };
-    made.map_err(err("a plain pipeline"))
+    made.inspect(super::ours::pipeline).map_err(err("a plain pipeline"))
 }
 
 fn signature(device: &ID3D12Device, filters: bool) -> Result<ID3D12RootSignature, String> {
@@ -1287,7 +1301,7 @@ impl Pass {
             filters: None,
             no_filters: None,
             // SAFETY: a plain creation.
-            views: unsafe { device.CreateDescriptorHeap(&heap) }.map_err(err("views for the present"))?,
+            views: unsafe { device.CreateDescriptorHeap(&heap) }.inspect(|heap| super::ours::views(device, heap)).map_err(err("views for the present"))?,
             made: Vec::new(),
             wanted: Wanted::now,
             as_light: hdr::laid_as_light,
@@ -1339,7 +1353,7 @@ impl Pass {
         let made = unsafe { device.CreateGraphicsPipelineState::<ID3D12PipelineState>(&desc) };
         // SAFETY: the reference it took above, once.
         unsafe { ManuallyDrop::drop(&mut desc.pRootSignature) };
-        let made = made.map_err(err("the present's pipeline"))?;
+        let made = made.inspect(super::ours::pipeline).map_err(err("the present's pipeline"))?;
         self.made.push(((format, draws), made.clone()));
         Ok(made)
     }

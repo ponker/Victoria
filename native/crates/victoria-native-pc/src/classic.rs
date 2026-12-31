@@ -11,6 +11,7 @@
 //! * `wakes`: the recording threads are woken once a frame's jobs are all queued ([`crate::engine::order`]).
 //! * `xefg`: Intel's frame generation, which is a window's buffers of its own ([`crate::render::screen`]).
 //! * `mfg`: more than 2x of DLSS's frame generation on an RTX 40, and whether the player's own MFG Unlocker is in ([`crate::render::unlocker`]).
+//! * `by_mode`: the model DLSS works with where none is chosen, by the quality and the card ([`crate::render::dlss`]).
 //! * `xess`: Intel's upscaler, as far as its library is concerned ([`crate::render::xess`]).
 //!
 //! The rest of this file is what they ask of the rest of that engine.
@@ -176,7 +177,8 @@ pub mod host {
             // SAFETY: plain creations.
             unsafe {
                 let own: ID3D12CommandAllocator = self.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
-                let list = self.device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &own, None)?;
+                let list: ID3D12GraphicsCommandList = self.device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &own, None)?;
+                crate::render::ours::recording(&own, &list);
                 Ok(HostList { list, own: Some(own) })
             }
         }
@@ -186,7 +188,7 @@ pub mod host {
             use windows::core::Interface;
             // SAFETY: closed lists of ours, on a queue that goes when they have run.
             let done = (|| unsafe {
-                let queue: ID3D12CommandQueue = self.device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() })?;
+                let queue = crate::render::queues::Queue::of_kind(&self.device, D3D12_COMMAND_LIST_TYPE_DIRECT)?;
                 let all = lists.iter().map(|l| l.list.cast().map(Some)).collect::<windows::core::Result<Vec<_>>>()?;
                 queue.ExecuteCommandLists(&all);
                 let fence: ID3D12Fence = self.device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;

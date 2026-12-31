@@ -32,6 +32,7 @@ use super::kept::Kept;
 use super::card::{self, Intel};
 use super::clock;
 use super::crash;
+use super::stood;
 use super::layouts::{Bound, Range, Tracker};
 use super::listing;
 use super::many;
@@ -49,6 +50,7 @@ use super::targets::Targets;
 use super::textures::{Shape, Tex, Textures};
 use super::work;
 use super::decode::BufferView;
+use super::desc::Stage;
 use super::views::{BLOCK, Blocks, Mapped, NULL, RawView, SYSTEM, TITLE, Views, WORDS, short_word};
 use crate::d3d::err;
 use crate::title::get;
@@ -77,6 +79,8 @@ pub(crate) struct Open {
     pub(crate) marks: Vec<u64>,
     /// What its markers stand for, while the runtime keeps its commands ([`crash`]).
     pub(crate) crumbs: Vec<crash::Crumb>,
+    /// What the card notes of how far it is in it ([`stood`]).
+    pub(crate) stood: stood::Stood,
 }
 
 /// The list a call records into, while it does so: a draw asks for it twice, and need not count that it has it. The list itself stays with the lists' keeper,
@@ -286,6 +290,9 @@ counts! {
     own_views,
     own_copied,
 }
+
+/// Said once, and counted from there on ([`Renderer::why`]).
+const ANOTHER_QUEUE: &str = "a list for a compute queue, though async compute is off";
 
 impl Renderer {
     #[expect(clippy::too_many_arguments, reason = "the parts it is made of")]
@@ -786,8 +793,6 @@ pub(crate) struct Recorder {
     ring: (u64, u32),
     /// What builds of structures work in.
     bench: Option<structures::Bench>,
-    /// The picture the engine lays the light under skin over right now ([`rr`]).
-    pub(super) skin: Option<Arc<Tex>>,
     /// A draw's own buffer view decoded by [`Self::look_up`], for [`Self::slot_of`] to write without decoding the record again.
     last_view: Option<(u64, BufferView)>,
     /// Words gathered for a table before they are copied into the tables' buffer.
@@ -800,6 +805,8 @@ pub(crate) struct Recorder {
     /// How long the open list is, and how long one gets ([`list_cut`]).
     units: u32,
     cut: u32,
+    /// The same where our own loops over many structures or copies add to it ([`work_cut`]).
+    work_cut: u32,
     /// Switches ([`counts_lists`], [`keeps_constants`]).
     counts_lists: bool,
     keeps_constants: bool,
@@ -807,14 +814,38 @@ pub(crate) struct Recorder {
 }
 
 /// How long a list gets before what comes goes on in the next one, which runs right behind it: a draw or a dispatch counts [`DRAW`], a mesh draw
-/// [`mesh_length`], a barrier and whatever else the engine asks for one. `0`: as long as the engine's own. That is so on every card but Intel's, and on
+/// that puts its pipeline in place [`mesh_length`], a copy or a clear [`COPY`], a ray structure's build [`BUILD`], a barrier and whatever else the
+/// engine asks for one. `0`: as long as the engine's own. That is so on every card but Intel's, and on
 /// the first kind of those, which ran without and loses time by it. The driver of an Arc B580 went wrong behind the first 64 KiB of a list's memory;
-/// each of our lists has memory of its own ([`super::submit`]), so one of this length stays within. (`VICKI_LIST_CUT` and `VICKI_LIST_CUT_MESH`, the
+/// each of our lists has memory of its own ([`super::submit`]), so one of this length stays within: a unit stands for 256 bytes, and Intel's driver
+/// was asked how much of each kind of work goes into the first 64 KiB (`mesh_rest.rs`, a measurement on the graphics of a Core Ultra 100). Of a mesh
+/// draw with the plain pipeline behind it 76, of dispatches 264 and more, of copies and clears 40 to 44, of builds 148, and of a clear with a mesh
+/// draw behind it 17, for what follows a copy or a clear says everything anew. (With 8 for a mesh draw and one for a copy 28 of those pairs went into
+/// a list, or 256 copies, and B580s went on being lost in lists of mesh draws.) (`VICKI_LIST_CUT` and `VICKI_LIST_CUT_MESH`, the
 /// classic renderer's switches.)
 fn list_cut() -> u32 {
+    list_cut_for(asked_cut(), card::intel())
+}
+
+fn asked_cut() -> Option<u32> {
     static ASKED: OnceLock<Option<u32>> = OnceLock::new();
-    let asked = *ASKED.get_or_init(|| std::env::var("VICKI_LIST_CUT").ok()?.trim().parse().ok());
-    list_cut_for(asked, card::intel())
+    *ASKED.get_or_init(|| std::env::var("VICKI_LIST_CUT").ok()?.trim().parse().ok())
+}
+
+/// How long a list gets in our own loops over many ray structures or copies ([`Recorder::grows`]). There the first kind of Intel's cards is not left
+/// out: at the entry to the world all structures are built at once, thousands of commands in one list, and two A750s were lost at the end of it as the
+/// B580s were. Their draws go on in lists as long as the engine's own.
+fn work_cut() -> u32 {
+    let (of_all, of_work) = (list_cut(), work_cut_for(asked_cut(), card::intel()));
+    if of_work != 0 {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| tracing::info!("PC renderer: a list ends for the next after {of_all} units (0: never), one of structures or copies after {of_work} (VICKI_LIST_CUT); {:?}", card::intel()));
+    }
+    of_work
+}
+
+fn work_cut_for(asked: Option<u32>, card: Option<Intel>) -> u32 {
+    asked.unwrap_or(if card.is_some() { 256 } else { 0 })
 }
 
 fn list_cut_for(asked: Option<u32>, card: Option<Intel>) -> u32 {
@@ -822,10 +853,14 @@ fn list_cut_for(asked: Option<u32>, card: Option<Intel>) -> u32 {
 }
 
 const DRAW: u32 = 4;
+/// A copy, a clear, and what the work behind it says anew.
+pub(super) const COPY: u32 = 10;
+/// A ray structure that is built, brought up to date or made smaller.
+pub(super) const BUILD: u32 = 4;
 
 fn mesh_length() -> u32 {
     static UNITS: OnceLock<u32> = OnceLock::new();
-    *UNITS.get_or_init(|| std::env::var("VICKI_LIST_CUT_MESH").ok().and_then(|v| v.trim().parse().ok()).filter(|&n| n > 0).unwrap_or(8))
+    *UNITS.get_or_init(|| std::env::var("VICKI_LIST_CUT_MESH").ok().and_then(|v| v.trim().parse().ok()).filter(|&n| n > DRAW).unwrap_or(16))
 }
 
 /// `VICKI_NATIVE_RENDER_LIST_COUNTED=1`: whoever records into a list counts that it has it, as before ([`Borrowed`]).
@@ -839,6 +874,19 @@ fn keeps_constants() -> bool {
     const SWITCH: &str = "VICKI_NATIVE_RENDER_CONSTANTS_KEPT";
     static KEPT: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| unless_off(SWITCH));
     *KEPT
+}
+
+/// Whether a view of `len` bytes that a dispatch reads has to be a view, and not a short address.
+///
+/// Such an address says where bytes begin and not where they end. Behind the end of a view the console reads noughts, and there it is whatever lies
+/// next in memory. The programs that shade what a ray hit read there all the time: the engine gives them one row of what it keeps for its instances,
+/// where a draw has one for each, and they ask for that of the instance that was hit. What they found made props in windows and mirrors black for
+/// single frames. `VICKI_NATIVE_RENDER_ROWS_END=0`: by the short address, with whatever lies behind.
+fn ends(len: u64) -> bool {
+    /// One such row.
+    const ROW: u64 = 64;
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| unless_off("VICKI_NATIVE_RENDER_ROWS_END"));
+    (1..=ROW).contains(&len) && *ON
 }
 
 /// `VICKI_NATIVE_RENDER_VIEWS_APART=0`: a view made for one draw is written where runs are copied from at once, and not when it is copied.
@@ -875,6 +923,7 @@ fn peek<T: Copy>(place: usize) -> T {
 
 #[path = "transfer.rs"]
 mod transfer;
+pub(super) use transfer::near;
 use transfer::{Asking, Queries, Uploads};
 #[path = "structures.rs"]
 mod structures;
@@ -922,7 +971,6 @@ impl Recorder {
             piece: (0, PIECE),
             ring: (0, BLOCK),
             bench: None,
-            skin: None,
             last_view: None,
             word_scratch: Vec::new(),
             too_long: false,
@@ -930,6 +978,7 @@ impl Recorder {
             near: Near::new(),
             units: 0,
             cut: list_cut(),
+            work_cut: work_cut(),
             counts_lists: counts_lists(),
             keeps_constants: keeps_constants(),
             apart: *APART,
@@ -952,6 +1001,9 @@ impl Recorder {
     #[inline]
     pub(super) fn mark(&mut self, kind: u64, name: impl Fn() -> String) {
         self.crumb(&name);
+        if let Some(open) = &mut self.open {
+            stood::goes_on_with_ours(open, kind);
+        }
         if let Some(clock) = clock::running()
             && let Some(open) = &mut self.open
         {
@@ -1028,7 +1080,7 @@ impl Recorder {
                 }
                 if token == self.token || self.loose {
                     self.units += 1;
-                    if !self.is_long() {
+                    if !self.is_long(self.cut) {
                         return true;
                     }
                 } else {
@@ -1046,12 +1098,17 @@ impl Recorder {
             r.why("no list of the engine's to run ours in front of");
             return false;
         }
+        if self.compute_queue && crate::engine::threads::one_queue() {
+            // (Targets and depth may rest in a layout such a queue does not take: [`super::textures::Tex::near`].)
+            r.why(ANOTHER_QUEUE);
+        }
         match r.lists.open(self.compute_queue) {
             Ok(mut open) => {
                 self.number = listing::number();
                 open.name = self.number;
                 // SAFETY: a fresh list of ours; heaps that live as long as we do.
                 unsafe { open.list.SetDescriptorHeaps(&r.views.heaps()) };
+                stood::begins(&mut open);
                 work::begins(&open);
                 self.open = Some(open);
             }
@@ -1084,10 +1141,33 @@ impl Recorder {
         true
     }
 
-    /// Whether the open list ends before what comes next ([`list_cut`]): not with a query open, which ends in the list it began in, and not while the
+    /// Whether the open list ends before what comes next, if one gets as long as `cut`: not with a query open, which ends in the list it began in, and not while the
     /// engine has no list the next one could run in front of.
-    fn is_long(&self) -> bool {
-        self.cut != 0 && self.units + self.tracker.counts.emitted as u32 + mesh_length() > self.cut && self.worked && !self.loose && self.asking.is_empty()
+    fn is_long(&self, cut: u32) -> bool {
+        let c = &self.tracker.counts;
+        cut != 0 && self.units + c.emitted as u32 + COPY * c.handed as u32 + mesh_length() > cut && self.worked && !self.loose && self.asking.is_empty()
+    }
+
+    /// The open list got work of so many units, and more of the same is to come: that goes on in the next list where this one is long enough.
+    /// `Ok(true)`: `list` is another one now, in which nothing is set. An error: there is none to be had, and nothing more may be recorded.
+    ///
+    /// # Safety
+    /// See [`Self::begin`].
+    pub(super) unsafe fn grows(&mut self, list: &mut Borrowed, units: u32) -> Result<bool, String> {
+        self.units += units;
+        self.worked = true;
+        if !self.is_long(self.work_cut) {
+            return Ok(false);
+        }
+        // (By itself `begin` goes on with a list that is not too long for draws.)
+        self.end();
+        // SAFETY: the caller's.
+        if !unsafe { self.begin() } {
+            return Err("no list for the rest of long work".to_owned());
+        }
+        *list = self.list();
+        self.tracker.emit(list);
+        Ok(true)
     }
 
     /// The engine does something with its own list that ours need not end for; `closes`: it begins another one in the same segment. (The lists of a
@@ -1122,6 +1202,7 @@ impl Recorder {
             }
             clock::closes(&mut open);
             work::ends(&open);
+            stood::ends(&open);
             // SAFETY: a list of ours, recorded on this thread.
             if let Err(e) = unsafe { open.list.Close() } {
                 r.why(&format!("a list that does not close: {e}"));
@@ -1130,6 +1211,7 @@ impl Recorder {
             }
             self.tally.lists += 1;
             crash::sent(&mut open);
+            stood::sent(&mut open);
             r.lists.send(open, self.token);
         } else {
             self.tracker.forget();
@@ -1141,7 +1223,7 @@ impl Recorder {
         self.tell();
     }
 
-    /// Records something of our own in a list by itself, with textures of ours at home for it. `false`: there is no list to be had.
+    /// Records something of our own in a list by itself, with textures of ours in `COMMON` for it. `false`: there is no list to be had.
     ///
     /// # Safety
     /// See [`Self::begin`].
@@ -1154,16 +1236,13 @@ impl Recorder {
         if let Some(open) = &mut self.open {
             self.r.lists.plain(open);
         }
-        textures.iter().for_each(|t| self.tracker.visit(t, Range::whole(t)));
         self.mark(clock::ASIDE, || "lists of our own".into());
         let list = self.list();
-        self.tracker.emit(&list);
-        match &mut self.open {
+        let open = &mut self.open;
+        self.tracker.aside(&list, textures, || match open {
             Some(open) => clock::parts(clock::running(), open, || f(&list)),
             None => f(&list),
-        }
-        textures.iter().for_each(|t| self.tracker.after_visit(t, Range::whole(t)));
-        self.tracker.memory();
+        });
         self.worked = true;
         self.end();
         true
@@ -1180,7 +1259,6 @@ impl Recorder {
         self.tracker.segment();
         // (Between two segments a recorder keeps no texture alive.)
         self.bound.clear();
-        self.skin = None;
         self.program = None;
         self.program_cache = std::array::from_fn(|_| None);
         self.object = 0;
@@ -1321,17 +1399,7 @@ impl Recorder {
                 self.write_down(Pipe::Graphics, "LEFT OUT (targets)", None, None, None);
                 return;
             }
-            let (mut made, mut quad) = made;
-            if (self.skin.is_some() || rr::makes()) && self.skin_turns() {
-                // (Ours went between: this draw begins a list of its own, which knows nothing yet.)
-                let again = if self.begin() { self.graphics_program(bits) } else { None };
-                let bound = again.is_some() && self.bind_targets(&self.list()).is_ok();
-                let Some(again) = again.filter(|_| bound) else {
-                    r.counts.left_out.fetch_add(1, Relaxed);
-                    return;
-                };
-                (made, quad) = again;
-            }
+            let (made, quad) = made;
             let list = self.list();
             self.mark_draw();
             let role = self.role();
@@ -1385,10 +1453,14 @@ impl Recorder {
                 self.tell_of_writes(Pipe::Graphics, made, &format!("{work:?}"));
             }
             self.worked = true;
-            self.units += if matches!(work, Work::Groups { .. } | Work::Indirect { kind: 3, .. }) { mesh_length() } else { DRAW } - 1;
+            // (A mesh pipeline that is put in place behind the barriers has counted there.)
+            let whole = matches!(work, Work::Groups { .. } | Work::Indirect { kind: 3, .. }) && !self.sets_later(made);
+            self.units += if whole { mesh_length() } else { DRAW } - 1;
             self.tally.draws += 1;
             if rr::makes() {
                 self.tell_of_rays(Pipe::Graphics);
+            } else if super::fsr::regeneration::on() {
+                self.tell_of_the_camera(Pipe::Graphics);
             }
             if role == Some(Role::MirrorColours) {
                 self.note_mirror(&made.plan);
@@ -1439,19 +1511,6 @@ impl Recorder {
         self.program.as_ref().map_or([None; 3], |(_, p)| p.hashes())
     }
 
-    /// The first target that is bound for colours.
-    pub(super) fn bound_colour(&self) -> Option<Arc<Tex>> {
-        self.bound.iter().map(|b| &b.tex).find(|t| !t.depth()).cloned()
-    }
-
-    /// Before a draw whose program and targets are known: does the light under skin begin or end with it? Whether ours was recorded for that.
-    unsafe fn skin_turns(&mut self) -> bool {
-        // SAFETY: the caller's.
-        unsafe {
-            if self.skin.is_some() && !rr::scatters(self.hashes()[2]) { self.skin_is_over() } else { self.skin_begins() }
-        }
-    }
-
     /// The depth texture that is bound.
     pub(super) fn bound_depth(&self) -> Option<Arc<Tex>> {
         self.bound.iter().map(|b| &b.tex).find(|t| t.depth()).cloned()
@@ -1469,9 +1528,6 @@ impl Recorder {
     pub(crate) unsafe fn dispatch(&mut self, groups: [u32; 3], indirect: Option<u64>) {
         // SAFETY: the caller's, all the way down.
         unsafe {
-            if self.skin.is_some() {
-                self.skin_is_over();
-            }
             if !self.begin() {
                 return;
             }
@@ -1528,8 +1584,15 @@ impl Recorder {
             match indirect {
                 None => list.Dispatch(groups[0], groups[1], groups[2]),
                 Some(address) => {
+                    let alone = self.program.as_ref().is_some_and(|(_, program)| program.alone);
+                    if alone {
+                        super::rays::barrier(&list);
+                    }
                     if !self.indirect(&list, 2, address) {
                         return;
+                    }
+                    if alone {
+                        super::rays::barrier(&list);
                     }
                 }
             }
@@ -1550,6 +1613,8 @@ impl Recorder {
             self.tally.dispatches += 1;
             if rr::makes() {
                 self.tell_of_rays(pipe);
+            } else if super::fsr::regeneration::on() {
+                self.tell_of_the_camera(pipe);
             }
             if let Some(role) = role {
                 self.follow(&list, pipe, &made.plan, role);
@@ -1912,7 +1977,7 @@ impl Recorder {
                 list.OMSetRenderTargets(colours, (colours != 0).then_some(handles.as_ptr()), false, depth.as_ref().map(std::ptr::from_ref));
             }
             self.targets_of = Some((views, colours));
-            if rr::makes() {
+            if rr::makes() || super::fsr::regeneration::on() {
                 rr::targets(&formats[..colours as usize], &self.bound, r.space.frames());
             }
         }
@@ -2055,6 +2120,9 @@ impl Recorder {
         if self.r.rays.waits() && unsafe { self.traces_unbuilt(n, &roots, &made.plan) } {
             return false;
         }
+        if let Some(open) = &mut self.open {
+            stood::goes_on(open, made.marked(open));
+        }
         // SAFETY: objects that live as long as the pipelines do; a list of ours.
         unsafe {
             if self.state != state.as_raw() as usize && !self.sets_later(made) {
@@ -2187,13 +2255,14 @@ impl Recorder {
             return c;
         }
         // SAFETY: the caller's: a record the engine wrote.
-        let c = unsafe { self.look_up(c.record) };
+        let c = unsafe { self.look_up(c.record, n == 1) };
         self.tables[n][i].cells[entry as usize] = c;
         c
     }
 
     /// What a record says that was made for a draw. (Persistent ones are told from those as their table is put together: [`Self::table`].)
-    unsafe fn look_up(&mut self, record: u64) -> Cell {
+    /// `dispatch`: a dispatch reads it ([`ends`]).
+    unsafe fn look_up(&mut self, record: u64, dispatch: bool) -> Cell {
         if record == 0 {
             return EMPTY;
         }
@@ -2236,6 +2305,7 @@ impl Recorder {
                     }
                     r.why_of("constants of a draw the programs cannot name", || format!("{len} bytes at {address:#x}"));
                 }
+                let short = if dispatch && constants.is_none() && ends(len) { 0 } else { short };
                 Cell { record, slot: NONE, short, va, ..EMPTY }
             }
             None => Cell { record, slot: NONE, ..EMPTY },
@@ -2670,7 +2740,8 @@ impl Recorder {
                     let mut va = 0;
                     if i < count {
                         let address = r.space.title_address(ctx!(self, values + 8 * usize::from(i)));
-                        va = self.reached("a root address", address, 4);
+                        let near = if stage.stage == Stage::Vertex && matches!(kind, Kind::Shader) { self.list_near(list, address) } else { None };
+                        va = near.unwrap_or_else(|| self.reached("a root address", address, 4));
                     }
                     self.set(list, n, v.at.into(), kind, if va == 0 { nothing } else { va });
                 }
@@ -2759,7 +2830,7 @@ impl Recorder {
         let r = self.shared();
         for v in &stage.structures {
             // SAFETY: the caller's.
-            let at = roots.table_at(v.slot).map_or(0, |i| unsafe { self.structure_of(n, i, v.entry) });
+            let at = roots.table_at(v.slot).map_or(r.rays.nothing, |i| unsafe { self.structure_of(n, i, v.entry) });
             self.set(list, n, v.param, Kind::Shader, at);
             if let Some(param) = v.places {
                 let places = r.rays.beside(at).map_or(r.nothing.va, |place| r.rays.pool() + place);

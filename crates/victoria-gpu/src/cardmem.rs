@@ -23,8 +23,8 @@
 //! by the budget before the margin (the account's line over the budget,
 //! how long copies of windows in the card's memory are kept, the alias
 //! pool's sharing) then goes by that lower budget, where a real small card
-//! goes by the system's, and the title's automatic stream budget goes by
-//! the card's own memory, so a large card gets none.
+//! goes by the system's. The title's automatic stream budget is the one of
+//! a card of the size named ([`limit`], `crate::pager`).
 //!
 //! **A small card's margin.** On a card with under [`LARGE_CARD_MEMORY`]
 //! of its own memory (8 GB cards and smaller, [`small_card`]), the budget
@@ -111,14 +111,18 @@ pub(crate) fn class(pool: Pool) -> Class {
     }
 }
 
-/// The budget the launch asked for, in bytes; 0: the system's.
+/// The budget asked for, of the whole card, in bytes; 0: the system's.
 static ASKED: AtomicU64 = AtomicU64::new(0);
+/// The one the launch asked for, whatever the menu says since: what is chosen once for the run goes by it.
+static LAUNCHED: AtomicU64 = AtomicU64::new(0);
 
 /// The launch names a budget of the card's memory (`victoria run
 /// --card-budget`), in bytes: it takes the place of the system's (less a
-/// small card's margin, [`planned`]) where it is lower. Call before the
-/// title runs.
+/// small card's margin, [`planned`]) where it is lower. It is of the whole
+/// card: what other programs hold there comes off it ([`whole`]). Call
+/// before the title runs.
 pub fn ask(budget: Option<u64>) {
+    LAUNCHED.store(budget.unwrap_or(0), Relaxed);
     ASKED.store(budget.unwrap_or(0), Relaxed);
     if let Some(b) = budget {
         tracing::info!(
@@ -129,22 +133,31 @@ pub fn ask(budget: Option<u64>) {
     }
 }
 
-/// The budget asked for, by the launch or by the menu since ([`change`]), in bytes; 0: none.
+/// What is the title's of the budget asked for, by the launch or by the menu since ([`change`]), in bytes; 0: none.
 pub(crate) fn asked() -> u64 {
-    ASKED.load(Relaxed)
+    whole::of(ASKED.load(Relaxed))
+}
+
+/// The budget asked for, by the launch or by the menu since ([`change`]), in bytes: as it was named, of the whole card,
+/// and what of it is the title's ([`whole`]); 0 of both: none. The first says what size of card is to be behaved as, the
+/// second how much there is.
+pub(crate) fn limit() -> [u64; 2] {
+    let limit = ASKED.load(Relaxed);
+    [limit, whole::of(limit)]
 }
 
 /// The menu's budget of the card while the title runs, in bytes (none: the system's): the next frame's figures go by
-/// it, and with them all that places memory or gives it back, and a small card's own streaming budget.
+/// it, and with them all that places memory or gives it back, and the streaming budget the card has by itself.
 pub fn change(budget: Option<u64>) {
-    ask(budget);
+    ASKED.store(budget.unwrap_or(0), Relaxed);
     crate::pager::card_budget_changed();
 }
 
 /// Whether [`change`] is all there is to it in this run. On a card of 10 GB or more the budget of the start also
-/// chooses how the title's pool of targets is laid out ([`share_pool`]), which is for good: a change waits there.
+/// chooses how the title's pool of targets is laid out ([`share_pool`]), which is for good: a change waits there, but
+/// where the launch's limit had it shared, which suits every other one.
 pub fn change_follows() -> bool {
-    tight_budget()
+    tight_budget() || LAUNCHED.load(Relaxed) != 0 && share_pool()
 }
 
 /// The card's memory as the layer goes by it, in bytes.
@@ -288,7 +301,13 @@ fn small_card(physical: u64) -> bool {
     physical != 0 && physical < LARGE_CARD_MEMORY
 }
 
-/// Whether the host's card is small ([`small_card`]), asked of it once; false
+/// The lower of a card's own memory and the budget the launch asked for (0: none), in bytes: a card held to 8 GB is a
+/// card of 8 GB to what is cut into small pieces for those.
+fn held_to(physical: u64, launched: u64) -> u64 {
+    if launched == 0 { physical } else { physical.min(launched) }
+}
+
+/// Whether the host's card is small ([`small_card`]), by itself or by the launch's budget, asked of it once; false
 /// while there is no host.
 pub(crate) fn small_host_card() -> bool {
     static SMALL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -296,7 +315,7 @@ pub(crate) fn small_host_card() -> bool {
         return small;
     }
     let Some(host) = crate::host::host_if_initialized() else { return false };
-    *SMALL.get_or_init(|| small_card(host.adapter_memory()))
+    *SMALL.get_or_init(|| small_card(held_to(host.adapter_memory(), LAUNCHED.load(Relaxed))))
 }
 
 /// Whether the card's budget is under [`SHARE_UNDER`] (8 GB cards), by the
@@ -456,11 +475,15 @@ fn look_seen() -> (Option<Figures>, u64, Option<(u64, Instant)>) {
         return (None, 0, None);
     };
     let frame = crate::frame::current();
+    if ASKED.load(Relaxed) != 0 {
+        // (Once a frame has begun nobody waits for it.)
+        whole::begin(frame == 0);
+    }
     let mut l = LOOK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if still_held(l.frame, l.at, frame, Instant::now()) {
         return (l.figures, l.heaps, l.at.map(|at| (l.frame, at)));
     }
-    let asked = ASKED.load(Relaxed);
+    let asked = asked();
     l.figures = host.video_memory().map(|[system, used, ..]| {
         figures_of(
             system,
@@ -488,6 +511,21 @@ fn look_seen() -> (Option<Figures>, u64, Option<(u64, Instant)>) {
 
 pub(crate) mod placeline;
 mod reserve;
+mod whole;
+
+/// Tests: what `f` gives with the menu's `limit` for the whole card, of which others hold `others` bytes. (One at a time;
+/// the launch's stays none, which other tests go by.)
+#[cfg(test)]
+pub(crate) fn with_limit<R>(limit: Option<u64>, others: u64, f: impl FnOnce() -> R) -> R {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    whole::others_hold(others);
+    change(limit);
+    let got = f();
+    change(None);
+    whole::others_hold(0);
+    got
+}
 
 /// Whether a look made in frame `looked` at `at` still holds in `frame` at
 /// `now`: the same frame, and less than [`HELD`] since.
@@ -806,7 +844,7 @@ pub(crate) fn share_pool() -> bool {
 /// the line (an integrated one can be) keeps a host copy for each
 /// resource.
 fn shares(f: &Figures) -> bool {
-    let line = share_line(std::env::var("VICKI_ALIAS_SHARE_UNDER_GB").ok().as_deref());
+    let line = share_line(std::env::var("VICKI_ALIAS_SHARE_UNDER_GB").ok().as_deref(), LAUNCHED.load(Relaxed));
     let share = shares_under(f.unplanned, line, crate::poolheap::tiles_expected);
     if line != SHARE_UNDER {
         tracing::info!(
@@ -821,9 +859,12 @@ fn shares(f: &Figures) -> bool {
 }
 
 /// The line `VICKI_ALIAS_SHARE_UNDER_GB` says, a whole number of GiB from 10 to
-/// 24, else [`SHARE_UNDER`].
-fn share_line(value: Option<&str>) -> u64 {
-    let Some(said) = value.map(str::trim).filter(|v| !v.is_empty()) else { return SHARE_UNDER };
+/// 24, else [`SHARE_UNDER`]; under a `limit` of the launch for the whole card (in
+/// bytes, 0: none) of [`SHARE_LIMIT`] or less, over all that such a limit leaves the title.
+fn share_line(value: Option<&str>, limit: u64) -> u64 {
+    let Some(said) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return if (1..=SHARE_LIMIT).contains(&limit) { SHARE_LIMIT + 1 } else { SHARE_UNDER };
+    };
     match said.parse::<u64>().ok().filter(|gb| (10..=24).contains(gb)) {
         Some(gb) => gb << 30,
         None => {
@@ -861,6 +902,10 @@ fn shares_under(budget: u64, line: u64, in_tiles: impl FnOnce() -> bool) -> bool
 /// 9.4 to 9.7 GB on the card. (The system's budget is under the card's
 /// size: a card of 10 GB has about 9.)
 const SHARE_UNDER: u64 = 10 << 30;
+/// Up to a limit of this for the whole card the pool is shared in tiles though the
+/// title's part of it is over [`SHARE_UNDER`]: a limit of 12 GB leaves some 10,750 MB
+/// where other programs hold as much as comes off, and at 4K a copy each took 2,649 of them more.
+const SHARE_LIMIT: u64 = 12 << 30;
 
 /// The bytes [`may_place`] allowed since the last look at the system.
 static PLACED_SINCE: AtomicU64 = AtomicU64::new(0);
@@ -1035,10 +1080,15 @@ pub(crate) struct CardMemory {
 }
 
 /// Whether the card is small for the heaps' defaults: a discrete card of
-/// [`SMALL_DEFAULTS_MIN_MB`] to [`SMALL_DEFAULTS_MAX_MB`]; not known (`None`)
-/// or UMA, not.
-fn small_for_heaps(card: Option<CardMemory>) -> bool {
-    card.is_some_and(|c| !c.uma && (SMALL_DEFAULTS_MIN_MB..=SMALL_DEFAULTS_MAX_MB).contains(&c.mb))
+/// [`SMALL_DEFAULTS_MIN_MB`] to [`SMALL_DEFAULTS_MAX_MB`], or a larger one the
+/// launch holds to no more than that; not known (`None`) or UMA, not.
+pub(crate) fn small_for_heaps(card: Option<CardMemory>) -> bool {
+    small_for_heaps_at(card, LAUNCHED.load(Relaxed))
+}
+
+/// [`small_for_heaps`] with `launched` bytes asked for by the launch (0: none).
+fn small_for_heaps_at(card: Option<CardMemory>, launched: u64) -> bool {
+    card.is_some_and(|c| !c.uma && c.mb >= SMALL_DEFAULTS_MIN_MB && held_to(c.mb << 20, launched) >> 20 <= SMALL_DEFAULTS_MAX_MB)
 }
 
 /// A setting's value: `explicit` wins; otherwise a small card
@@ -1330,6 +1380,19 @@ mod margin_tests {
     const GB8: u64 = 8 << 30;
     const GB10: u64 = 10_040 * MB;
     const GB16: u64 = 16 << 30;
+
+    #[test]
+    fn a_large_card_held_to_eight_gigabytes_is_a_small_one_to_the_heaps() {
+        use super::{CardMemory, held_to, small_for_heaps_at};
+        let card = |mb, uma| Some(CardMemory { mb, uma });
+        let small = |card, launched: u64| small_for_heaps_at(card, launched * MB);
+        assert_eq!([0, 8192, 10_240].map(|b| small(card(12_282, false), b)), [false, true, false]);
+        assert!(small(card(12_282, false), 1024), "the least is of the card's own memory");
+        assert!(small(card(8188, false), 0) && small(card(8188, false), 12_288));
+        assert!(!small(card(1024, false), 1024) && !small(card(12_282, true), 8192) && !small(None, 8192));
+        assert_eq!([0, 8192 * MB, 16 << 30].map(|b| small_card(held_to(12_282 * MB, b))), [false, true, false]);
+        assert!(!small_card(held_to(0, 0)), "not known");
+    }
 
     #[test]
     fn the_planners_go_by_the_planned_budget_and_the_launchs_lower_one() {
@@ -1635,8 +1698,27 @@ mod share_tests {
         assert!(shares_under(7 * GB, 12 * GB, || unreachable!("shared whichever the layout")));
         assert!(!shares_under(12 * GB, 12 * GB, || true));
         for (said, gb) in [(None, 10), (Some(""), 10), (Some(" 12 "), 12), (Some("24"), 24), (Some("9"), 10), (Some("25"), 10), (Some("on"), 10)] {
-            assert_eq!(share_line(said), gb * GB, "{said:?}");
+            assert_eq!(share_line(said, 0), gb * GB, "{said:?}");
         }
+    }
+
+    /// A limit of 12 GB leaves the title 10,752 MB with other programs beside it, over the line: with a copy each its
+    /// pool of targets takes 2,649 MB more at 4K. Under such a limit it is shared where it is laid out in tiles; without
+    /// one, and where the variable says a line, every card has what it had.
+    #[test]
+    fn under_a_limit_of_12_gb_the_alias_pool_is_shared_in_tiles() {
+        const MB: u64 = 1 << 20;
+        let shared = |title: u64, limit: u64, tiles: bool| shares_under(title * MB, share_line(None, limit * MB), || tiles);
+        for (limit, title) in [(12_288, 10_752), (12_288, 11_264), (12_288, 12_288), (11_776, 10_304)] {
+            assert!(shared(title, limit, true), "{title} of {limit}");
+            assert!(!shared(title, limit, false), "{title} of {limit}: laid out in another way, as it was");
+        }
+        assert!(shared(8_960, 10_240, false) && shared(7_168, 8_192, false), "under 10 GB in any layout");
+        for title in [10_240, 10_752, 11_226, 14_336, 23_554] {
+            assert!(!shared(title, 0, true), "{title} without a limit");
+        }
+        assert!(!shared(14_336, 16_384, true) && !shared(12_288, 12_289, true), "a larger limit is as none");
+        assert_eq!([Some("10"), Some("24")].map(|said| share_line(said, 12_288 * MB)), [10 << 30, 24 << 30]);
     }
 }
 

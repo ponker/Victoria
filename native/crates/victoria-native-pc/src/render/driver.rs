@@ -179,7 +179,7 @@ fn compile(device: &ID3D12Device, number: u32) -> Result<Duration, String> {
         let made = device.CreateComputePipelineState::<ID3D12PipelineState>(&desc);
         let took = began.elapsed();
         std::mem::ManuallyDrop::drop(&mut desc.pRootSignature);
-        made.map(|_| took).map_err(err("a pipeline to wake the driver with"))
+        made.inspect(super::ours::pipeline).map(|_| took).map_err(err("a pipeline to wake the driver with"))
     }
 }
 
@@ -380,6 +380,11 @@ impl Place {
         let file = local().and_then(|local| Self::file(&local, &self.name)).ok_or(std::io::ErrorKind::NotFound)?.0;
         let free = Memory::now().map_or(0, |m| m.free());
         read_through(&file, free.saturating_sub(FOR_THE_GAME))
+    }
+
+    /// Windows' file as it is now, whatever is left of it. (AMD's archives have their sizes: [`Place::can_resume`].)
+    pub(super) fn today(&self) -> Option<Place> {
+        local().filter(|_| number(&self.name)).and_then(|local| Self::now(&local, &self.name))
     }
 
     /// It is there still, with all that was in it.

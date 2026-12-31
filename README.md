@@ -11,7 +11,7 @@
 
 <h4 align="center">Any GDK title running on Windows, from your own copy.</h4>
 
-> **Victoria Mandy Bench fork:** based on Mandy v2.2.4 with Victoria’s tuning defaults, Victoria’s glass
+> **Victoria Mandy Bench fork:** based on Mandy v2.2.5 with Victoria’s tuning defaults, Victoria’s glass
 > launcher ported to replace the broken source launcher, Victoria’s Menyoo DX12 reskin as the default F4
 > debug menu, Victoria’s release palette and wordmark on Mandy’s in-game F1/F3/F4 menus, and VISE 0.9.5 beside
 > `victoria.exe` with its own tab in the launcher’s Mods page. VISE plugins and scripts go in `plugins\` and
@@ -43,7 +43,7 @@ The debug menu is a re-skinned **Menyoo** by joeplenty (press **F4**). Frame gen
 **OptiScaler** and **MFG Unlocker**: DLSS, FSR and DittoSR, XeSS frame generation on the cards that support it, and
 NVIDIA Reflex.
 
-This page describes **Victoria v2.2.4**, based on **Mandy 2.0.0+**: the Victoria launcher and the runtime it ships with.
+This page describes **Victoria v2.2.5**, based on **Mandy 2.0.0+**: the Victoria launcher and the runtime it ships with.
 
 > [!IMPORTANT]
 > **This repository contains no game files, code or assets**, no keys and no executable of the game, and it does not
@@ -108,8 +108,8 @@ source and let each player supply their own copy.
 
 ### Installing with the Victoria launcher
 
-Victoria v2.2.4 comes as one package, `Victoria-v2.2.4-win64.zip`, with a `SHA256SUMS.txt` that lists the SHA-256
-of every file. In PowerShell, for example: `Get-FileHash .\Victoria-v2.2.4-win64.zip -Algorithm SHA256`. The
+Victoria v2.2.5 comes as one package, `Victoria-v2.2.5-win64.zip`, with a `SHA256SUMS.txt` that lists the SHA-256
+of every file. In PowerShell, for example: `Get-FileHash .\Victoria-v2.2.5-win64.zip -Algorithm SHA256`. The
 launcher is not signed: if Windows SmartScreen stops it, choose **More info**, then **Run anyway**.
 
 **Extract the whole archive** into a folder of its own (not into the game's folder): `Victoria Launcher.exe`,
@@ -213,7 +213,7 @@ place yourself ([docs/environment-variables.md](docs/environment-variables.md) n
 
 #### Already built: the release archive
 
-1. Get **`Victoria-v2.2.4-win64.zip`** and extract it into a folder of its own. It holds `Victoria Launcher.exe`
+1. Get **`Victoria-v2.2.5-win64.zip`** and extract it into a folder of its own. It holds `Victoria Launcher.exe`
    (not needed without the launcher), `victoria.exe`, the runtime packages (DLSS, Streamline, MFG Unlocker, FSR,
    DLSS neural-rendering compatibility, SDL3), `shader-replace\`, `pipeline-recipes.bin` (the shipped pipeline
    list) and the Agility SDK DLLs (`d3d12\D3D12Core.dll`, `d3d12\d3d12SDKLayers.dll`), which must stay beside
@@ -335,7 +335,7 @@ players who tested it and sent us their reports, and to the projects listed belo
 - [VIctory](https://github.com/Marvisak/VIctory) by Marvisak and contributors, and its forks.
 - [Darner](https://git.gtahub.st/TrustNo1/Darner) by TrustNo1 (GPL-3.0-or-later).
 - **[Vodka Continued](https://git.gtahub.st/ClemEsBot1/vodka-continued)** (GPL-3.0-or-later), by ClemEsBot1 and contributors.
-- [Tequila](https://github.com/recompdev/tequila) by recompdev, [larp-more-better](https://github.com/larp-more-better/larp-more-better), [Coroq](https://git.gtahub.st/InternalEXE/coroq), [Ravana](https://github.com/iamsandakelum/ravana), [yotikz](https://github.com/Kosko4578/yotikz), PengVIn and Hustler (GPL-3.0-or-later).
+- [Tequila](https://github.com/recompdev/tequila) by recompdev, [larp-more-better](https://github.com/larp-more-better/larp-more-better), [Coroq](https://git.gtahub.st/InternalEXE/coroq), [Ravana](https://github.com/iamsandakelum/ravana), [yotikz](https://github.com/Kosko4578/yotikz), PengVIn, WingVIn, KittenSX and Hustler (GPL-3.0-or-later).
 - [Menyoo DX12](https://github.com/joeplenty/menyoo-dx12) (MIT), by joeplenty: the base of the debug menu.
 - [Mesa](https://gitlab.freedesktop.org/mesa/mesa) (MIT) and AMD's [D3D12 Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator) (MIT).
 - The files the launcher downloads (Agility SDK, DLSS, Streamline, FidelityFX, XeSS, SDL3…) come from their publishers' own releases, under their own licences.

@@ -42,10 +42,40 @@ pub(crate) fn somebody_waits() -> bool {
     unsafe { GetPriorityClass(GetCurrentProcess()) != IDLE_PRIORITY_CLASS && never(PROCESS_POWER_THROTTLING_EXECUTION_SPEED) }
 }
 
+/// The console's logical processors: from so many the process asks Windows to run it above normal while the game runs.
+const CONSOLE_LOGICAL_CPUS: usize = 14;
+
+/// Whether the process asks Windows for `ABOVE_NORMAL_PRIORITY_CLASS` (`raw`: `VICKI_PC_PROCESS_PRIORITY`; unset, empty or `auto`: from 14 logical
+/// processors; `above`/`1`/`on`/`true`/`yes`: always; `0`/`off`/`false`/`no`/`normal`: never). From Tequila v1.0.0's
+/// `native/crates/tequila-pc/src/system/threads.rs` (`want_above_normal_process`, `LARP_PC_PROCESS_PRIORITY`).
+fn want_above_normal_process(raw: Option<&str>, logical_cpus: usize) -> bool {
+    let Some(v) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
+        return logical_cpus >= CONSOLE_LOGICAL_CPUS;
+    };
+    if v.eq_ignore_ascii_case("auto") {
+        return logical_cpus >= CONSOLE_LOGICAL_CPUS;
+    }
+    if matches!(v.to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no" | "normal") {
+        return false;
+    }
+    if matches!(v.to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes" | "above" | "above_normal") {
+        return true;
+    }
+    logical_cpus >= CONSOLE_LOGICAL_CPUS
+}
+
 /// What the process asks of Windows for as long as the game runs. On its first thread, before there is a window.
 pub(super) fn process() {
+    let logical_cpus = std::thread::available_parallelism().map_or(0, std::num::NonZero::get);
     // SAFETY: plain settings of this process and this thread.
     unsafe {
+        // Above normal makes the game's threads win against background work of other programs. Not when the launcher started it behind everything
+        // (idle priority, a test run).
+        if GetPriorityClass(GetCurrentProcess()) != IDLE_PRIORITY_CLASS
+            && want_above_normal_process(std::env::var("VICKI_PC_PROCESS_PRIORITY").ok().as_deref(), logical_cpus)
+        {
+            SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
+        }
         // It counts in the screen's own pixels.
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         // The engine paces itself with waits of a few milliseconds, which take up to sixteen unless one asks. And it is not slowed down when its
@@ -191,6 +221,28 @@ extern "system" fn place(thread: HANDLE, _wish: *const GROUP_AFFINITY, before: *
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn process_priority_gates_auto_to_14_plus_threads_and_honors_overrides() {
+        for small in [4, 8, 12, 13] {
+            assert!(!want_above_normal_process(None, small));
+            assert!(!want_above_normal_process(Some(""), small));
+            assert!(!want_above_normal_process(Some("auto"), small));
+            assert!(want_above_normal_process(Some("above"), small));
+            assert!(want_above_normal_process(Some("1"), small));
+            assert!(want_above_normal_process(Some("above_normal"), small));
+            assert!(want_above_normal_process(Some("huh"), small) == (small >= CONSOLE_LOGICAL_CPUS));
+        }
+        for roomy in [14, 16, 24, 32] {
+            assert!(want_above_normal_process(None, roomy));
+            assert!(want_above_normal_process(Some(" AUTO "), roomy));
+            assert!(want_above_normal_process(Some("on"), roomy));
+            assert!(want_above_normal_process(Some("huh"), roomy));
+            for normal in ["0", "off", "FALSE", "no", "normal", " NORMAL "] {
+                assert!(!want_above_normal_process(Some(normal), roomy));
+            }
+        }
+    }
 
     fn control() -> u32 {
         let mut control = 0u32;

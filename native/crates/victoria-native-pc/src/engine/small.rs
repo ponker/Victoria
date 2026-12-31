@@ -1,12 +1,13 @@
 //! The small changes: one function, one jump, one number each.
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::*};
 
-use victoria_native_game::hooks::{Function, Hooks};
+use victoria_native_game::hooks::{Function, Hooks, Load};
 
 /// So many levels coarser than the engine asks for are the textures of the files.
 static COARSER: AtomicU32 = AtomicU32::new(0);
 
-/// The finest `levels` levels of every texture stay in the files, near and far.
+/// Every texture is loaded as the engine loads one 2^`levels` times as far away: what is right before the camera stays as it is, and nothing is more
+/// than `levels` levels coarser than by itself. (Origin: NOTICE.md.)
 pub fn leave_out_levels(levels: u32) {
     COARSER.store(levels.min(3), Relaxed);
 }
@@ -14,16 +15,32 @@ pub fn leave_out_levels(levels: u32) {
 /// In place of the engine's choice of how fine a texture is wanted: 3 (the finest) to 0, one less with every threshold that its distance (squared)
 /// reaches. Each is one level.
 extern "system" fn level(distance: f32, thresholds: *const f32, count: u32, scale: f32) -> u32 {
-    let distance = distance * scale;
     let thresholds = if count == 0 {
         &[]
     } else {
         // SAFETY: the engine's own `count` numbers.
         unsafe { std::slice::from_raw_parts(thresholds, count as usize) }
     };
+    coarser(distance * scale, thresholds, COARSER.load(Relaxed))
+}
+
+fn coarser(distance: f32, thresholds: &[f32], levels: u32) -> u32 {
     // (What cannot be compared counts as reached, as in the engine's.)
-    let passed = thresholds.iter().position(|&t| t > distance).unwrap_or(thresholds.len());
-    3u32.saturating_sub(passed as u32).saturating_sub(COARSER.load(Relaxed))
+    let level = |far: f32| 3u32.saturating_sub(thresholds.iter().position(|&t| t > far).unwrap_or(thresholds.len()) as u32);
+    let own = level(distance);
+    if levels == 0 { own } else { level(distance * (1u32 << (2 * levels.min(3))) as f32).max(own.saturating_sub(levels)).min(own) }
+}
+
+/// An object with some part nearer than the first threshold gets the finest level at once, without [`level`], so what the player leaves out never
+/// reached what is closest. That way out goes on now to where the others ask for the level, with the distance where they have it. (origin: NOTICE.md)
+mod nearest {
+    pub(super) const AT: usize = 0x04F5_0211;
+    // mov al, 3; add rsp, 0x1c8
+    pub(super) const HAS: [u8; 9] = [0xB0, 0x03, 0x48, 0x81, 0xC4, 0xC8, 0x01, 0x00, 0x00];
+    // vmovaps xmm0, xmm1; jmp ASKS
+    pub(super) const GETS: [u8; 9] = [0xC5, 0xF8, 0x28, 0xC1, 0xE9, 0xD3, 0x00, 0x00, 0x00];
+    #[cfg(test)]
+    pub(super) const ASKS: usize = 0x04F5_02ED;
 }
 
 /// How far each of three kinds of reflected light reaches, for each quality of it: four numbers a kind, of which the engine divides by the difference
@@ -63,6 +80,27 @@ unsafe fn reflections(base: usize) -> Result<(), String> {
         unsafe { super::change(base, FINEST + kind, &bytes(HAS), &bytes(GETS), "how far reflected light reaches") }?;
     }
     Ok(())
+}
+
+/// The light that bounces about is kept in cells, each a small picture of what comes from every side. How many points wide one is, is a number of the
+/// quality's: 16 for all but the finest, which has 32 and which neither console has. With 32 the mirrors of rooms the sun shines into were pink and
+/// blue, by the way a surface faces. It gets 16. (origin: NOTICE.md)
+mod cells {
+    pub(super) const FINEST: usize = super::reflections::FINEST + 0xF0;
+    pub(super) const HAS: u32 = 32;
+    pub(super) const GETS: u32 = 16;
+}
+
+/// # Safety
+/// See [`super::install`].
+unsafe fn cells(base: usize) -> Result<(), String> {
+    use cells::*;
+    // SAFETY: the engine's own table, which nobody reads yet.
+    if unsafe { ((base + FINEST) as *const u32).read_unaligned() } == GETS {
+        return Ok(());
+    }
+    // SAFETY: by contract.
+    unsafe { super::mend(base, FINEST, &HAS.to_le_bytes(), &GETS.to_le_bytes(), "how wide the cells of bounced light are") }
 }
 
 /// The probes that light is gathered with have two grids: rays go out from one, and the filters behind them work on another that may be finer. How
@@ -138,19 +176,38 @@ mod probes {
     }
 }
 
+/// The sun's shadows are drawn in four layers around the camera, which end some 3, 11, 40 and 160 metres from it. The hour and the weather ask for all
+/// four, but the consoles' profiles (both) allow three. Buildings were not drawn into the last one then, and whatever was more than 40 metres away
+/// stood in the sun: the shadow of a tall building ended in a line across the road. Without rays there are all four. (With rays, which can trace the
+/// sun's shadows instead, the profile's number stays.) Where a mod has changed the place, its change stays. (origin: NOTICE.md)
+///
+/// # Safety
+/// See [`super::install`].
+unsafe fn sun_layers(base: usize, profiles: &Load, rays: bool) -> Result<(), String> {
+    if rays {
+        return Ok(());
+    }
+    // SAFETY: by contract.
+    unsafe { super::mend(base, profiles.rva, profiles.old, profiles.new, "how far the sun's shadows reach") }
+}
+
 /// # Safety
 /// See [`super::install`].
 pub(super) unsafe fn install(base: usize, hooks: &'static Hooks) -> Result<(), String> {
     let band = super::known(hooks.stream_band, "the textures' levels")?;
     let turn = super::known(hooks.turn_limit, "the camera's turn")?;
+    let layers = super::known(hooks.sun_shadow_layers.as_ref(), "how far the sun's shadows reach")?;
     // SAFETY: by contract.
     unsafe {
         victoria_native_loader::replace(base + band.rva, band.entry, level as *const () as usize)
             .map_err(|e| format!("the engine: the textures' levels at +{:#x}: {e}", band.rva))?;
+        super::change(base, nearest::AT, &nearest::HAS, &nearest::GETS, "the nearest textures' levels")?;
         // It holds the camera's turn between two frames down to a few degrees, so what it says of where things moved is far too little in a fast
         // turn. (origin: NOTICE.md)
         super::change(base, turn.rva, turn.old, turn.new, "the camera's turn")?;
+        sun_layers(base, layers, crate::render::finds_with_rays())?;
         reflections(base)?;
+        cells(base)?;
         probes::install(base)?;
     }
     Ok(())
@@ -161,6 +218,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_suns_shadows_have_all_their_layers_without_rays() {
+        // (A stand-in for the program, with the jump a little way in.)
+        let jump = Load { rva: 0x20, old: &[0x75, 0x1E], new: &[0xEB, 0x1E] };
+        let mut image = vec![0x90u8; 0x100];
+        image[0x20..0x22].copy_from_slice(jump.old);
+        let (before, base) = (image.clone(), image.as_mut_ptr() as usize);
+        // SAFETY: this test's own memory, here and below.
+        unsafe { sun_layers(base, &jump, true) }.unwrap();
+        assert!(image == before, "with rays the profile's number stays");
+        // SAFETY: as above.
+        unsafe { sun_layers(base, &jump, false) }.unwrap();
+        assert_eq!(image[0x20..0x22], *jump.new);
+        image[0x20..0x22].copy_from_slice(jump.old);
+        assert!(image == before, "nothing else changes");
+        // What a mod has put there stays, and the game starts.
+        image[0x21] ^= 1;
+        let changed = image.clone();
+        // SAFETY: as above.
+        unsafe { sun_layers(base, &jump, false) }.unwrap();
+        assert!(image == changed, "a mod's change stays");
+    }
+
+    #[test]
     fn textures_are_as_fine_as_the_engine_asks_less_what_the_player_leaves_out() {
         let t = [100.0, 400.0, 1600.0];
         let levels = |scale| [0.0, 99.0, 100.0, 400.0, 1e9, f32::NAN].map(|d| level(d, t.as_ptr(), 3, scale));
@@ -168,8 +248,34 @@ mod tests {
         assert_eq!(levels(4.0), [3, 2, 1, 0, 0, 0]);
         assert_eq!(level(5.0, std::ptr::null(), 0, 1.0), 3);
         leave_out_levels(1);
-        assert_eq!(levels(1.0), [2, 2, 1, 0, 0, 0]);
+        // (Right before the camera nothing is left out.)
+        assert_eq!(levels(1.0), [3, 2, 1, 0, 0, 0]);
         leave_out_levels(0);
+    }
+
+    #[test]
+    fn the_finest_cells_of_light_are_as_wide_as_the_others() {
+        let mut image = vec![0u8; reflections::TABLE + 0x400];
+        let base = image.as_mut_ptr() as usize;
+        let at = |quality: usize| reflections::TABLE + quality * 0x100 + 0xF0;
+        (0..4).for_each(|q| image[at(q)..][..4].copy_from_slice(&[16u32, 16, 16, 32][q].to_le_bytes()));
+        let mut wanted = image.clone();
+        wanted[at(3)] = 16;
+        // SAFETY: this test's own memory. (Twice: the second time there is nothing left to do.)
+        unsafe { cells(base).and_then(|()| cells(base)) }.unwrap();
+        assert!(image == wanted, "that number and nothing else");
+        // What a mod has put there stays, and the game starts.
+        image[at(3)] = 24;
+        // SAFETY: as above.
+        unsafe { cells(base) }.unwrap();
+        assert_eq!(image[at(3)], 24);
+    }
+
+    #[test]
+    fn the_nearest_textures_ask_for_their_level_too() {
+        let jump = i32::from_le_bytes(nearest::GETS[5..].try_into().unwrap()) as isize;
+        assert_eq!((nearest::AT + nearest::GETS.len()).wrapping_add_signed(jump), nearest::ASKS);
+        assert_eq!(nearest::GETS[4], 0xE9);
     }
 
     #[test]

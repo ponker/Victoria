@@ -283,6 +283,7 @@ const IDLE_READS: [u64; 26] = [
 ];
 
 /// The program with a group's wait in a loop its lanes leave one after the other (`emit::with_own_turns`): the projected decals' tiles.
+#[cfg(test)]
 const TURNS: u64 = 0x1f1f_bd86_759b_3da2;
 
 /// Programs that count in a table's buffer of 32-bit integers which they also read by its format (`emit::with_typed_counts`): the renderer's view
@@ -308,30 +309,94 @@ const AGREED: [u64; 5] =
 /// and it goes 4,294,967,295 rounds. No card gets through with that. (`emit::with_first_bits_of_nothing`: none then, and there is nothing to do.)
 const ROUNDS: [u64; 2] = [0x8bb2_72e7_63f7_6148, 0x91ca_f91c_fd11_d512];
 
-/// The programs that write and read the lists of lighting tiles, whose word has room for wider pictures now (the converter's own rules:
-/// `by_hash/code.rs`, "Lighting tiles"). All or none: a list of the one kind means nothing to a program of the other.
-const TILES: [u64; 34] = [
-    0x1250_dc06_56b3_c091, 0x1782_9ac7_1aab_4e8d, 0x191e_caed_66ee_a3b1, 0x1d44_a723_bdeb_bf27, 0x20b7_8ee1_2ecd_b57d, 0x2219_25bf_9ed4_e06e,
-    0x22f3_f0f7_4693_bff9, 0x240c_b516_c1af_0bc3, 0x31d7_0320_7b51_549a, 0x466e_c41d_3f9d_24c0, 0x4e9b_58cc_637d_9272, 0x534b_3645_dd34_4ab2,
-    0x56f3_bf2d_9388_e5a7, 0x65de_113e_23fa_4fdd, 0x693d_1d78_7d4a_22eb, 0x7ec1_22fc_9eed_f367, 0x804b_342c_b4b9_d1e9, 0x8137_8347_8ebb_80e6,
-    0x922e_1d0e_e1e1_9a85, 0xa1b2_0bc4_7e3c_9597, 0xa41f_0b55_3a07_e79d, 0xab54_55fc_6abb_804f, 0xabd7_a221_0689_8c66, 0xafee_a48b_bb99_13ad,
-    0xb4b0_4272_3270_7598, 0xb8f3_f797_9d6b_bc50, 0xbe6c_e5d8_49d5_1127, 0xce79_e9eb_a7ae_0348, 0xd7db_5773_1ada_919b, 0xe8c9_6235_8d86_2e3f,
-    0xf133_e35e_fed2_a48a, 0xfa0b_d10a_35bf_ef3c, 0xfb51_5ca9_5d69_4c18, 0xffd9_788b_a9fe_c033,
+/// The programs of the water with a wait for stores alone that the translation left out before number 4 of the pack (`emit/lower/store_waits.rs`
+/// finds them by their code; this is what it found in the title's).
+const WAITS: [u64; 5] =
+    [0x66da_3d56_8c61_9708, 0x6d3b_a582_b26a_ca9e, 0x9809_b8d9_65b0_4935, 0xa2f1_004f_8d6d_7aad, 0xbdf4_38d5_731d_36cc];
+
+/// The programs that scatter the light under skin, which find their tile by the picture's size now (the converter's own rules: `by_hash/code.rs`, "The
+/// light scattered under skin").
+const SKIN: [u64; 5] = [0x0606_143b_82b9_8517, 0x3fda_1840_1a28_1695, 0x7146_7c35_bb72_1a24, 0xe070_816c_3b88_9df0, 0xeb05_09de_8210_a2ee];
+
+/// The first look back of the reflections in glass, where a group with little glass is read whole (the converter's own rules: `by_hash/code.rs`).
+const PANES: u64 = 0x3499_2f2b_65a7_89a5;
+
+/// The programs that run as whole console waves since number 5 of the pack, as the usual engine has had them (the converter's own rules:
+/// `by_hash/whole.rs`).
+const WHOLE_WAVES: [u64; 20] = [
+    0xf133_e35e_fed2_a48a,
+    0x20b7_8ee1_2ecd_b57d,
+    0xce79_e9eb_a7ae_0348,
+    0xfa0b_d10a_35bf_ef3c,
+    0x0e90_505e_ff27_4aa4,
+    0x41aa_4d3d_5109_4531,
+    0x0c02_8454_b585_43f0,
+    0x2809_db6c_31de_483d,
+    0x369c_be90_6ea7_2764,
+    0x5567_9a05_4764_9d0b,
+    0x5dc3_b259_8662_2949,
+    0x89d0_8e56_1897_d4e5,
+    0x9d1d_228b_02e5_6a96,
+    0xa64f_464c_720e_baed,
+    0xa929_1095_52ce_1e84,
+    0xbad0_1f53_f532_48e5,
+    0xe75a_b410_050a_e3e0,
+    0xfd46_5200_3220_8bed,
+    0xc9da_71da_40af_2e28,
+    0xdf3c_f10a_274e_26ca,
 ];
 
-/// The program that writes the light grid, by the view's true size now (the converter's own rules: `by_hash/code.rs`, "Light grid").
-const GRID: u64 = 0x5ad3_a82b_1c3c_c63a;
+/// The programs that keep the shape of what they show on a picture wider than 16:9 (the pictures of a lens, the blur around it and the "PAUSE" of the
+/// phone's camera), and the last, which leaves the interface's alpha alone in the opening credits (the converter's own rules: `by_hash/moved.rs`, and `by_hash/code.rs` for the last).
+const WIDE: [u64; 14] = [
+    0x4feb_144b_5ca8_0b1f, 0xc5ed_13ea_331f_b787, 0x768b_3b09_838c_cf17, 0xd775_4b8e_1866_57c7, 0x9932_994f_a054_f8b4, 0x67f5_88b1_9deb_97a1,
+    0xd70e_c263_638e_7cc4, 0x640b_1ce3_f47f_acfe, 0x4875_3c13_d394_68a0, 0x0fe2_a2b5_0c7f_cd19, 0xa8c1_5d25_bd53_72b5, 0x467e_87cc_8691_a377,
+    0x46cb_8297_277a_177f, 0x4763_1473_3171_7b20,
+];
 
-/// Whether the converter makes program `hash` otherwise than for the pack of the version before.
-fn anew(hash: u64) -> bool {
-    COUNTS.contains(&hash) || TILES.contains(&hash) || AGREED.contains(&hash) || ROUNDS.contains(&hash) || hash == GRID
+/// The programs the converter makes otherwise with each number of the pack, the oldest first (`PACK_IS` of `apps/game/src/play.rs`, where each number says
+/// why). A pack of an earlier number has all others as they are now, and the next one takes them from it ([`Before`]): so a number may stand here only if
+/// a whole pack was held against the one before it, and nothing else had changed. `|_| true` for one that changes them all, or where nobody looked.
+const CHANGED: &[(u32, fn(u64) -> bool)] = &[
+    (4, |h| emit::fences_its_group(h) || emit::halves_meet(h) || emit::draws_cables(h) || WAITS.contains(&h) || SKIN.contains(&h)),
+    (5, |h| emit::has_thirds(h) || emit::halves_meet(h) || h == PANES || WHOLE_WAVES.contains(&h) || WIDE.contains(&h)),
+];
+
+/// Whether what changed since number `since` is known: every number behind it is in [`CHANGED`], and it is none of a later version.
+fn is_known(since: u32) -> bool {
+    CHANGED.first().is_some_and(|c| c.0 <= since.saturating_add(1)) && CHANGED.last().is_some_and(|c| since <= c.0)
+}
+
+/// Whether program `hash` is made otherwise now than for a pack of number `since`.
+fn anew(hash: u64, since: u32) -> bool {
+    CHANGED.iter().any(|(number, of)| *number > since && of(hash))
+}
+
+/// Programs of the lit fog that the pack `amd-64-later` has without the fast floats (`emit::fog_exact`), which suppose that no number is infinite or
+/// none: the one of its tiles of class 4, which is the translation on these cards alone (`ours::TRANSLATED_LATER`). Ours has no such flag there, so
+/// neither has the translation that takes its place.
+///
+/// On an RX 9070 XT the fog in the rain has blue points, one place in each group of 8 x 4, where the distance jumps. That the fast floats make them
+/// is not shown: no card here has the points.
+const FOG: [u64; 1] = [0x7c14_19b5_888b_6d38];
+
+/// Whether program `hash` is translated without the fast floats on a card whose fog is (`fog`: [`emit::fog_exact`]).
+fn is_exact(hash: u64, fog: bool) -> bool {
+    fog && FOG.contains(&hash)
 }
 
 /// Runs `f` with the rules for program `hash` alone.
 fn by_program<R>(hash: u64, f: impl FnOnce() -> R) -> R {
+    by_program_on(hash, emit::fog_exact(), f)
+}
+
+/// [`by_program`] on a card with exact floats in its fog (`fog`), or any other.
+fn by_program_on<R>(hash: u64, fog: bool, f: impl FnOnce() -> R) -> R {
     emit::with_idle_lds_reads(IDLE_READS.contains(&hash), || {
         emit::with_typed_counts(COUNTS.contains(&hash), || {
-            emit::with_agreed_branches(AGREED.contains(&hash), || emit::with_first_bits_of_nothing(ROUNDS.contains(&hash), f))
+            emit::with_agreed_branches(AGREED.contains(&hash), || {
+                emit::with_first_bits_of_nothing(ROUNDS.contains(&hash), || emit::with_exact_floats(is_exact(hash, fog), f))
+            })
         })
     })
 }
@@ -575,6 +640,21 @@ fn behind_meshes_that(containers: &[(u64, &[u8])], threads: usize, wanted: &(dyn
     Ok(takes.into_iter().filter(|(_, values)| values.as_ref().is_none_or(|v| handed_on.contains(v))).map(|(hash, _)| hash).collect())
 }
 
+/// Those of `containers` that ask once, on this card, whether a lane is a helper ([`emit::asks_once_now`]).
+fn asked_once_now(containers: &[(u64, &[u8])], threads: usize) -> std::io::Result<HashSet<u64>> {
+    let found = Mutex::new(HashSet::new());
+    if emit::helper_at_entry() {
+        let look = |n: usize| {
+            let (hash, container) = containers[n];
+            if guarded(|| Ok::<_, String>(emit::asks_once_now(container))).unwrap_or(true) {
+                found.lock().unwrap_or_else(|e| e.into_inner()).insert(hash);
+            }
+        };
+        each(containers.len(), threads, &look, &|_| ())?;
+    }
+    Ok(found.into_inner().unwrap_or_else(|e| e.into_inner()))
+}
+
 /// Where a program lies in the pack.
 #[derive(Clone, Copy)]
 struct Entry {
@@ -713,14 +793,19 @@ fn whole_of(of: impl Fn(Stage) -> Option<Entry>) -> Option<Vec<(Stage, Entry)>> 
     }
 }
 
-/// The pack of the version before, made for the same game and card: what comes out of the converter as it stands there is taken from it.
+/// The pack of an earlier version, made for the same game and card: what comes out of the converter as it stands there is taken from it.
 struct Before {
     file: Mutex<File>,
+    /// Its number.
+    since: u32,
     list: HashMap<(u64, Stage), Entry>,
 }
 
 impl Before {
-    fn open(path: &Path) -> std::io::Result<Self> {
+    fn open(path: &Path, since: u32) -> std::io::Result<Self> {
+        if !is_known(since) {
+            return Err(std::io::ErrorKind::Unsupported.into());
+        }
         let mut file = File::open(path)?;
         let len = file.metadata()?.len();
         let mut head = [0; HEAD as usize];
@@ -734,13 +819,13 @@ impl Before {
         let rows = rows.as_chunks::<{ ENTRY as usize }>().0.iter().filter_map(Entry::read);
         let fits = |e: &Entry| e.at.checked_add(u64::from(e.bindings) + u64::from(e.code)).is_some_and(|end| end <= len);
         let list = rows.filter(|(key, e)| key.2 == USUAL && fits(e)).map(|((hash, stage, _), e)| ((hash, stage), e)).collect();
-        Ok(Self { file: Mutex::new(file), list })
+        Ok(Self { file: Mutex::new(file), since, list })
     }
 
     /// Program `hash` as it stands there, if it is whole and would come out the same.
     fn has(&self, hash: u64) -> Option<Vec<Made>> {
         // (Ours are only copied: always as this version has them.)
-        let there = whole_of(|stage| self.list.get(&(hash, stage)).copied()).filter(|_| !ours::has(hash) && !anew(hash))?;
+        let there = whole_of(|stage| self.list.get(&(hash, stage)).copied()).filter(|_| !ours::has(hash) && !anew(hash, self.since))?;
         there.into_iter().map(|(stage, entry)| self.one(hash, stage, entry)).collect()
     }
 
@@ -840,19 +925,19 @@ fn each(count: usize, threads: usize, one: &(dyn Fn(usize) + Sync), tell: &dyn F
 /// same disk as `out`), where another start goes on from it. `tell` hears how much of how much is done, from this thread. The file is
 /// there whole or not at all; an error is one of the disk, never of a program.
 ///
-/// `before`: the pack the version before made of the same game for the same card. The programs that have not changed since ([`anew`]) come
-/// from it; where it cannot be read, all are made.
+/// `before`: the pack an earlier version made of the same game for the same card, and its number. The programs that have not changed since
+/// ([`CHANGED`]) come from it; where it cannot be read, or is older than that is known for, all are made.
 pub fn make<C: AsRef<[u8]> + Sync>(
     containers: &[(u64, C)],
     card: Card,
-    before: Option<&Path>,
+    before: Option<(&Path, u32)>,
     work: &Path,
     out: &Path,
     threads: usize,
     check: Check<'_>,
     tell: &dyn Fn(u64, u64),
 ) -> Result<Went, String> {
-    let before = before.and_then(|path| Before::open(path).ok());
+    let before = before.and_then(|(path, since)| Before::open(path, since).ok());
     // (The others' programs do not depend on it.)
     let behind = if card.nvidia {
         let containers: Vec<(u64, &[u8])> = containers.iter().map(|c| (c.0, c.1.as_ref())).collect();
@@ -860,7 +945,18 @@ pub fn make<C: AsRef<[u8]> + Sync>(
     } else {
         HashSet::new()
     };
-    let taken = |hash| before.as_ref().and_then(|before| before.has(hash));
+    // (What a kind of Radeon has otherwise since packs of number 4 is told from the program, not its hash alone.)
+    let anew_here = match &before {
+        Some(before) if before.since < 4 => {
+            set_card(card);
+            let containers: Vec<(u64, &[u8])> = containers.iter().map(|c| (c.0, c.1.as_ref())).collect();
+            asked_once_now(&containers, threads).map_err(|e| format!("{}: {e}", out.display()))?
+        }
+        _ => HashSet::new(),
+    };
+    // (A Radeon's are all made anew behind a pack before number 5: 691 of its 2,682 compute programs are others, `emit::joins_apart`, and of every stage
+    // those that ask for a buffer's size, `emit::heap_indices_apart`.)
+    let taken = |hash| before.as_ref().filter(|before| !anew_here.contains(&hash) && !(card.amd && before.since < 5)).and_then(|before| before.has(hash));
     let refused: &[u64] = if card.nvidia { &REFUSED } else { &[] };
     make_of(containers, card, &taken, refused, work, out, threads, check, tell, &|hash, container| program(hash, container, behind.contains(&hash)))
 }
@@ -1207,6 +1303,10 @@ mod tests {
         bindings::written(&host, &native, &[]).unwrap()
     }
 
+    /// One that changed with number 4, and the last number.
+    const FENCED: u64 = 0x208e_39fa_fbdf_639d;
+    const NOW: u32 = CHANGED.last().expect("some").0;
+
     #[test]
     fn what_comes_out_the_same_is_taken_from_the_pack_before() {
         let at = Folder::new("before");
@@ -1225,7 +1325,7 @@ mod tests {
             bound(6, Stage::Vertex, false, b"damaged"),
             Made { bindings: b"another form".to_vec(), ..one(7, Stage::Mesh, b"unreadable") },
             bound(0x002e_93a6_cc2a_a355, Stage::Compute, false, b"ours, as it was"),
-            bound(COUNTS[1], Stage::Compute, false, b"counting raw"),
+            bound(FENCED, Stage::Compute, false, b"without its fences"),
             bound(TURNS, Stage::Compute, false, b"as the version before made it already"),
         ];
         all.iter().for_each(|m| pack.put(m.hash, m).unwrap());
@@ -1234,20 +1334,36 @@ mod tests {
         let damaged = bytes.windows(7).position(|w| w == b"damaged").unwrap();
         bytes[damaged] ^= 1;
         std::fs::write(&old, bytes).unwrap();
-        let before = Before::open(&old).unwrap();
-        let taken = [1, 2, 3, 4, 5, 6, 7, 0x002e_93a6_cc2a_a355, COUNTS[1], TURNS].map(|hash| before.has(hash).map_or(0, |made| made.len()));
+        let before = Before::open(&old, 3).unwrap();
+        let taken = [1, 2, 3, 4, 5, 6, 7, 0x002e_93a6_cc2a_a355, FENCED, TURNS].map(|hash| before.has(hash).map_or(0, |made| made.len()));
         assert_eq!(taken, [1, 2, 2, 0, 1, 0, 1, 0, 0, 1]);
         // Into the new pack, as they stood there; what is not there is made (here: of no container).
         let (next, out) = (at.0.join("next"), at.0.join("new.pack"));
         std::fs::create_dir_all(&next).unwrap();
         let containers = [1, 3, 4, 5].map(|hash| (hash, b"no container"));
-        let went = make(&containers, CARD, Some(&old), &next, &out, 2, &|_| Ok(()), &|_, _| ()).unwrap();
+        let went = make(&containers, CARD, Some((&old, 3)), &next, &out, 2, &|_| Ok(()), &|_, _| ()).unwrap();
         assert_eq!((went.taken, went.missing.iter().map(|m| m.hash).collect::<Vec<_>>()), (4, vec![4]));
-        let new = Before::open(&out).unwrap();
+        let new = Before::open(&out, 4).unwrap();
         assert_eq!(new.has(3).unwrap().into_iter().map(|m| m.code).collect::<Vec<_>>(), [&b"not rooted"[..], b"not rooted, masked"]);
-        // No pack at all, or something else: everything is made.
+        // One of a number whose changes nobody wrote down, or of a later version: everything is made.
+        for since in [0, 1, 2, NOW + 1, u32::MAX] {
+            assert!(Before::open(&old, since).is_err(), "{since}");
+        }
+        std::fs::remove_dir_all(&next).unwrap();
+        std::fs::create_dir_all(&next).unwrap();
+        assert_eq!(make(&containers, CARD, Some((&old, 2)), &next, &out, 2, &|_| Ok(()), &|_, _| ()).unwrap().taken, 0);
+        // No pack at all, or something else: the same.
         std::fs::write(&old, b"something else").unwrap();
-        assert!(Before::open(&old).is_err() && Before::open(&at.0.join("none")).is_err());
+        assert!(Before::open(&old, 3).is_err() && Before::open(&at.0.join("none"), 3).is_err());
+    }
+
+    /// The numbers go up by one, so that none between two is forgotten.
+    #[test]
+    fn every_number_since_the_first_says_what_it_changed() {
+        assert!(CHANGED.windows(2).all(|two| two[0].0 + 1 == two[1].0));
+        assert!(anew(FENCED, 3) && !anew(FENCED, 4) && !anew(1, 3));
+        assert!(WAITS.into_iter().chain(SKIN).all(|h| anew(h, 3) && !anew(h, 4)));
+        assert!(WIDE.into_iter().all(|h| anew(h, 4) && !anew(h, 5)));
     }
 
     #[test]
@@ -1256,7 +1372,7 @@ mod tests {
         // The four that are translated, and the one of ours, with other code in each of its forms.
         let all = [0xfd83_93c7_f4e0_e3da, 0x0494_59e0_c78e_0d50, 0x1127_6d0c_8bbe_180a, 0x03e3_e267_83a5_799b, 0xf0c9_1b4d_2578_f5bf];
         assert!(all.into_iter().all(has_raw) && !has_raw(1));
-        assert!(ours::raw_differs(all[4]));
+        assert!(ours::raw_differs(all[4]) && ours::raw_stays_raw(all[4]));
         let light = [
             0x1171_43a2_78e9_a631, 0x1990_de5f_0da4_0d2e, 0x20b2_9129_b7ef_19a1, 0x280c_a1bc_1c66_1b09, 0x2dc3_64df_5d32_78b8,
             0x39f0_e9ae_b156_a61c, 0x4ffb_e3ba_14ce_55f2, 0x50d8_d611_c254_e5ed, 0x6a6b_a6d6_4dfa_b671, 0x6edb_bef1_8c70_bf09,
@@ -1271,6 +1387,39 @@ mod tests {
     #[test]
     fn our_own_programs_are_whole() {
         assert!(ours::all(), "one of ours cannot be read");
+    }
+
+    /// The pack `amd-64-later` has the translation of the fog's tiles of class 4; the packs of all other cards are as they were.
+    #[test]
+    fn a_later_radeon_alone_has_that_fog_translated() {
+        for hash in ours::TRANSLATED_LATER {
+            assert!(!ours::has_for(hash, false, true), "{hash:016x}: ours stands in the RX 9000's pack");
+            assert!(ours::has_for(hash, false, false) && !ours::has_for(hash, true, false), "{hash:016x}: another card's program is not the one it was");
+            assert!(emit::without_lean(|| ours::has(hash)), "{hash:016x}: no Radeon, and ours is not taken");
+        }
+    }
+
+    /// The program of the fog that is the translation on these cards alone has exact floats there, and no other program has.
+    #[test]
+    fn that_fog_alone_has_exact_floats() {
+        assert_eq!(FOG, ours::TRANSLATED_LATER);
+        assert!(is_exact(FOG[0], true) && !is_exact(FOG[0], false), "on another card");
+        // (Another class of the same pass, one of the lamps', and two that have nothing to do with the fog.)
+        for hash in [0xc7fe_ccae_4e01_e454, REFUSED[0], FENCED, TURNS] {
+            assert!(!is_exact(hash, true), "{hash:016x}");
+        }
+        // What it asks for reaches the translation, and nothing behind it.
+        let fast = |hash| by_program_on(hash, true, emit::fast_fp);
+        assert!(!fast(FOG[0]) && fast(FENCED) && by_program_on(FOG[0], false, emit::fast_fp));
+    }
+
+    /// Only a Radeon takes the forms without the `fast` flag, and they are the same programs to all that is around them.
+    #[test]
+    fn a_radeon_alone_has_exact_forms() {
+        let (others, fits, bytes) = ours::exact();
+        assert!(others, "another card's program is not the one it was");
+        assert!(fits, "an exact form binds or traces something else");
+        println!("{bytes} bytes for Radeons alone");
     }
 
     /// A card without rays refuses a program that traces, whatever else that does: each of ours has a form whose rays all miss.

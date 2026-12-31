@@ -133,9 +133,12 @@ fn what_was_told_becomes_the_guides_of_the_picture_it_fits() {
     assert!(found.view == view && found.textures().count() == 5);
 
     // Up (0, 0, 1 is the middle of both numbers; red: how smooth), a sky in the first row, one ray that hit something.
-    fill(&gpu, &colour, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |_, y| if y == 0 { 0 } else { 0xff00_00ff });
+    // (Skin, the kind with a scaled number and any other one, with a colour in place of how much they mirror.)
+    const KINDS: [u32; 3] = [21, 6, 20];
+    let kind = |y: u32| y.checked_sub(6).and_then(|n| KINDS.get(n as usize));
+    fill(&gpu, &colour, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |_, y| if y == 0 { 0 } else { kind(y).unwrap_or(&0xff) << 24 | 0xff });
     fill(&gpu, &facing, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |_, y| if y == 0 { 0 } else { (0x800 << 12 | if y == 12 { 0xfff } else { 0x800 }) << 8 | 0x40 });
-    fill(&gpu, &head_on, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |_, y| if y == 0 { 0 } else { 0xff80_8080 });
+    fill(&gpu, &head_on, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |_, y| if y == 0 { 0 } else if kind(y).is_some() { 0xffff_0080 } else { 0xff80_8080 });
     fill(&gpu, &far, DXGI_FORMAT_R16G16_FLOAT, 4, |x, y| if (x, y) == (20, 10) { 0x4900 } else { 0 });
     fill(&gpu, &whose, DXGI_FORMAT_R32_UINT, 4, |x, _| if x < 8 { 0x2000_0000 } else { 0 });
     fill(&gpu, &depth, DXGI_FORMAT_R32_TYPELESS, 4, |_, _| 0.01f32.to_bits());
@@ -167,6 +170,11 @@ fn what_was_told_becomes_the_guides_of_the_picture_it_fits() {
     assert!(near(&faces(5, 12), &[1.0, 0.0, 0.0, 1.0 - 64.0 / 255.0]), "{:?}", faces(5, 12));
     let m = mirrors(5, 5);
     assert!(m[0] > 0.0 && m[0] < 1.0 && m[0] == m[1] && m[1] == m[2], "{m:?}");
+    // Of skin only red says how much; the scaled number is that of what mirrors little; any other kind has its colour.
+    let [skin, scaled, other] = [6, 7, 8].map(|y| mirrors(5, y));
+    assert!(near(&skin, &m), "{skin:?}");
+    assert!(scaled[0] > 0.0 && scaled[0] < 0.1 && scaled[0] == scaled[1] && scaled[1] == scaled[2], "{scaled:?}");
+    assert!(other[2] > other[0] && other[0] > other[1], "{other:?}");
     // The hit itself, what lies beside it, and what nobody traced.
     assert_eq!([hits(20, 10)[0], hits(21, 10)[0], hits(26, 10)[0], hits(3, 10)[0]], [10.0, 10.0, 0.0, 0.0]);
 
@@ -219,7 +227,7 @@ fn mirrored_light_is_as_bright_as_the_engine_makes_it() {
         fill(&gpu, &lit, DXGI_FORMAT_R32_UINT, 4, |_, _| 7);
         let own = if scales == 0 { [2f32.to_bits(), 0.5f32.to_bits(), 1] } else { [0; 3] };
         let words = [1f32.to_bits(), 1f32.to_bits(), 4f32.to_bits(), 0x1688, own[0], own[1], own[2], endless.get().to_bits()];
-        let l = energy::Lit { samples: &samples, rays: &rays, material: (&material, 28), exposure: &exposure, lit: &lit, scales, words };
+        let l = energy::Lit { samples: &samples, rays: &rays, material: (&material, 28), exposure: &exposure, lit: &lit, scales, words, grain: None };
         gpu.run(|list| energy::record(&gpu.device, list, &l).unwrap());
         let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, (PITCH * SIZE[1]).into(), D3D12_RESOURCE_FLAG_NONE);
         gpu.copy_rows(&lit.resource, &buffer, DXGI_FORMAT_R32_UINT, SIZE, PITCH, false);
@@ -263,6 +271,141 @@ fn mirrored_light_is_as_bright_as_the_engine_makes_it() {
     let none = run(&|_, _| grey(2), at);
     assert!((0..SIZE[1]).all(|y| (0..SIZE[0]).all(|x| none(x, y) == 7)));
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
+}
+
+const FLOOR: [u32; 2] = [96, 80];
+
+/// A floor of 3 metres from the eye in a picture a right angle wide, as the resolve leaves it: with its grain, and without.
+struct Floor {
+    /// The light of each point's ray, by a power of two.
+    light: fn(u32, u32) -> u32,
+    /// Its surface: how rough in the highest byte, the way it faces below.
+    surface: Box<dyn Fn(u32) -> u32>,
+    ray: f32,
+    /// The camera's numbers are in memory of the card's.
+    on_the_card: bool,
+}
+
+const UP: u32 = 0x800 << 12 | 0x800;
+
+/// Three rays in ten find a lamp.
+fn lamps(x: u32, y: u32) -> u32 {
+    let mut n = (y * FLOOR[0] + x + 1).wrapping_mul(0x9e37_79b9);
+    n = (n ^ (n >> 16)).wrapping_mul(0x7feb_352d);
+    n = (n ^ (n >> 15)).wrapping_mul(0x846c_a68b);
+    if (n ^ (n >> 16)) % 10 < 3 { 4 } else { 0 }
+}
+
+impl Floor {
+    fn rough(roughness: f32) -> Floor {
+        let rough = ((roughness * 255.0) as u32) << 24;
+        Floor { light: lamps, surface: Box::new(move |_| rough | UP), ray: 5.0, on_the_card: false }
+    }
+
+    fn shown(&self, gpu: &Gpu, grain: bool) -> Vec<u32> {
+        const PITCH: u32 = 512;
+        // (The texture between the two averages is one for all who record them.)
+        static ALONE: Mutex<()> = Mutex::new(());
+        let _alone = held(&ALONE);
+        let all = Textures::new(&gpu.device).unwrap();
+        let bytes = (PITCH * FLOOR[1]) as usize;
+        let filled = |object: usize, kind: u32, flags: u32, format: DXGI_FORMAT, texel: &dyn Fn(u32, u32) -> u32| {
+            let tex = made(&all, object, FLOOR, kind, flags);
+            let mut rows = vec![0u8; bytes];
+            for (x, y) in (0..FLOOR[1]).flat_map(|y| (0..FLOOR[0]).map(move |x| (x, y))) {
+                rows[(y * PITCH + 4 * x) as usize..][..4].copy_from_slice(&texel(x, y).to_le_bytes());
+            }
+            let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, bytes as u64, D3D12_RESOURCE_FLAG_NONE);
+            gpu.write_buffer(&buffer, 0, &rows);
+            gpu.copy_rows(&tex.resource, &buffer, format, FLOOR, PITCH, true);
+            tex
+        };
+        let samples = filled(0x100, 26, 5, DXGI_FORMAT_R11G11B10_FLOAT, &|x, y| grey((self.light)(x, y)));
+        let exposure = filled(0x200, 41, 5, DXGI_FORMAT_R32_FLOAT, &|_, _| 1f32.to_bits());
+        // (No ray in the first column: it keeps the engine's.)
+        let rays = filled(0x300, 42, 5, DXGI_FORMAT_R32_UINT, &|x, _| if x == 0 { u32::MAX } else { 0x8000_0001 });
+        let lit = filled(0x400, 42, 5, DXGI_FORMAT_R32_UINT, &|_, _| 7);
+        let material = filled(0x500, 28, 5, DXGI_FORMAT_R8G8B8A8_UNORM, &|x, _| (self.surface)(x));
+        let depth = filled(0x600, 41, 5, DXGI_FORMAT_R32_FLOAT, &|_, _| 0);
+        // (The sign says nothing.)
+        let went = filled(0x700, 41, 5, DXGI_FORMAT_R32_FLOAT, &|x, _| if x % 2 == 0 { self.ray } else { -self.ray }.to_bits());
+        let words = [0.7f32.to_bits(), 0.2f32.to_bits(), 8f32.to_bits(), 0x1688, 1f32.to_bits(), 1f32.to_bits(), 1, energy::BRIGHTEST.to_bits()];
+        let numbers = [3.0f32, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let there = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_FLAG_NONE);
+        gpu.write_buffer(&there, 16, &numbers.map(f32::to_le_bytes).concat());
+        // SAFETY: a plain question.
+        let at = unsafe { there.GetGPUVirtualAddress() } + 16;
+        let camera = if self.on_the_card { energy::Camera::At(at) } else { energy::Camera::Here(numbers) };
+        let grain = grain.then_some(energy::Grain { depth: &depth, went: &went, camera });
+        let l = energy::Lit { samples: &samples, rays: &rays, material: (&material, 28), exposure: &exposure, lit: &lit, scales: 0, words, grain };
+        gpu.run(|list| energy::record(&gpu.device, list, &l).unwrap());
+        let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, bytes as u64, D3D12_RESOURCE_FLAG_NONE);
+        gpu.copy_rows(&lit.resource, &buffer, DXGI_FORMAT_R32_UINT, FLOOR, PITCH, false);
+        let rows = gpu.read_buffer(&buffer, 0, bytes as u64);
+        let word = |x: u32, y: u32| u32::from_le_bytes(rows[(y * PITCH + 4 * x) as usize..][..4].try_into().unwrap());
+        assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
+        (0..FLOOR[1]).flat_map(|y| (0..FLOOR[0]).map(move |x| (x, y))).map(|(x, y)| word(x, y)).collect()
+    }
+}
+
+/// The mean of the light away from the edges, and how far points are from it.
+fn mean_and_grain(shown: &[u32]) -> [f32; 2] {
+    let inside = |i: usize| (12..84).contains(&(i % FLOOR[0] as usize)) && (12..68).contains(&(i / FLOOR[0] as usize));
+    let light: Vec<f32> = shown.iter().enumerate().filter(|(i, _)| inside(*i)).map(|(_, w)| bright(*w)).collect();
+    let mean = light.iter().sum::<f32>() / light.len() as f32;
+    [mean, (light.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / light.len() as f32).sqrt()]
+}
+
+/// The software adapter, and the card where tests may use it.
+fn both() -> impl Iterator<Item = Gpu> {
+    std::iter::once(Gpu::software()).chain(Gpu::get())
+}
+
+#[test]
+fn a_dull_floor_loses_its_grain_and_keeps_its_light() {
+    // (By one average, and by both.)
+    for gpu in both() {
+        for (roughness, left) in [(0.3, 0.4), (0.6, 0.2)] {
+            let floor = Floor::rough(roughness);
+            let (raw, shown) = (floor.shown(&gpu, false), floor.shown(&gpu, true));
+            let [[light, grain], [light_after, grain_after]] = [&raw, &shown].map(|s| mean_and_grain(s));
+            println!("roughness {roughness}: light {light} {light_after}, grain {grain} {grain_after}");
+            assert!((light_after / light - 1.0).abs() < 0.015, "{light} of light became {light_after}");
+            assert!(grain_after < left * grain, "{grain} of grain became {grain_after}");
+            assert!(shown == Floor { on_the_card: true, ..floor }.shown(&gpu, true), "wherever the camera's numbers are");
+            assert!((0..FLOOR[1]).all(|y| shown[(y * FLOOR[0]) as usize] == 7), "a point without a ray has the engine's");
+        }
+    }
+}
+
+/// A mirror, and what a dull thing mirrors where it touches it.
+#[test]
+fn what_mirrors_sharply_is_as_its_rays_gave_it_to_the_bit() {
+    for gpu in both() {
+        for floor in [Floor::rough(0.05), Floor { ray: 0.0625, ..Floor::rough(0.6) }] {
+            assert!(floor.shown(&gpu, false) == floor.shown(&gpu, true));
+        }
+    }
+}
+
+#[test]
+fn no_surfaces_light_goes_over_the_edge_to_another() {
+    for gpu in both() {
+        for rough in [76u32, 153] {
+            for other in [rough << 24 | 0x800 << 12 | 0xc80, (rough + 40) << 24 | UP] {
+                let surface = Box::new(move |x: u32| if x < 40 { rough << 24 | UP } else { other });
+                let floor = Floor { light: |x, _| if x < 40 { 4 } else { 0 }, surface, ray: 5.0, on_the_card: true };
+                for (i, word) in floor.shown(&gpu, true).into_iter().enumerate() {
+                    let own = match i % FLOOR[0] as usize {
+                        0 => continue,
+                        1..40 => 16.0,
+                        _ => 1.0,
+                    };
+                    assert!((bright(word) / own - 1.0).abs() < 0.01, "{other:#x}, point {i}: {}, not {own}", bright(word));
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -609,38 +752,5 @@ fn water_has_guides_of_its_own() {
     assert!(m > 0.005 && m < 0.1 && colours(9, 5) == [1.0; 4], "{m}");
     assert_eq!([hits(9, 5)[0], hits(13, 5)[0], hits(16, 5)[0]], [10.0, 65504.0, 65504.0]);
     assert_eq!(hits(9, 13), [0.0]);
-    assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
-}
-
-#[test]
-fn the_light_under_skin_is_what_its_draws_added() {
-    let _one = held(&MEASURES);
-    let Some(gpu) = Gpu::get() else { return };
-    let all = Textures::new(&gpu.device).unwrap();
-    let picture = made(&all, 0x100, SIZE, 26, 5);
-    let half = |rows: &[u8], x: u32, y: u32| {
-        let at = (y * PITCH + 2 * x) as usize;
-        u16::from_le_bytes(rows[at..at + 2].try_into().unwrap())
-    };
-    let run = |behind: bool| {
-        let mut guide = None;
-        gpu.run(|list| guide = Some(skin::record(&gpu.device, list, &picture, behind).unwrap()));
-        let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, (PITCH * SIZE[1]).into(), D3D12_RESOURCE_FLAG_NONE);
-        gpu.copy_rows(guide.as_ref().unwrap(), &buffer, skin::FORMAT, SIZE, PITCH, false);
-        gpu.read_buffer(&buffer, 0, (PITCH * SIZE[1]).into())
-    };
-    fill(&gpu, &picture, DXGI_FORMAT_R11G11B10_FLOAT, 4, |_, _| grey(0));
-    let before = run(false);
-    // (Half floats: 0x3c00 is one.)
-    assert_eq!([half(&before, 0, 0), half(&before, 31, 15)], [0x3c00; 2]);
-    // Four columns are twice as bright behind the draws; the others are as they were.
-    fill(&gpu, &picture, DXGI_FORMAT_R11G11B10_FLOAT, 4, |x, _| grey(u32::from(x < 4)));
-    let added = run(true);
-    for y in 0..SIZE[1] {
-        assert!((0..4).all(|x| half(&added, x, y) == 0x3c00), "row {y}: {:#x}", half(&added, 0, y));
-        assert!((4..SIZE[0]).all(|x| half(&added, x, y) == 0), "row {y}");
-    }
-    assert!(skin::guide(SIZE, 5).is_none(), "nobody told of a frame");
-    assert!(scatters(Some(0xe070_816c_3b88_9df0)) && !scatters(Some(1)) && !scatters(None));
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
 }

@@ -42,6 +42,7 @@
   "The Wine prefix is not made yet. Mandy makes it before the first start, with Microsoft's file in it.": "O prefixo do Wine ainda não foi criado. O Mandy o cria antes da primeira partida, com o arquivo da Microsoft dentro.",
   "This PC has more than one GPU. Windows may run the game on the integrated one (very slow, or 0xC0000409 crashes).": "Este PC tem mais de uma GPU. O Windows pode executar o jogo na integrada (muito lento, ou falhas 0xC0000409).",
   "Turned off. The game needs one: crashes are likely.": "Desligado. O jogo precisa de um e provavelmente vai falhar.",
+  "Turned off. Turned on, Windows leaves more of the processor to the game and starts no update while you play.": "Desligado. Ligado, o Windows deixa mais processador para o jogo e não inicia atualizações enquanto você joga.",
   "Turned off: DLSS Frame Generation may not start.": "Desligado: a geração de quadros DLSS pode não iniciar.",
   "Unlocks native Streamline DLSS Frame Generation (2×–4×) on GeForce RTX 20/30 series (dashdogy/MFG-Unlocker).": "Libera a geração de quadros DLSS nativa do Streamline (2×–4×) nas GeForce RTX séries 20/30 (dashdogy/MFG-Unlocker).",
   "Up to {gb} GB": "Até {gb} GB",
@@ -105,7 +106,9 @@
   "This drive does not exist.": "Esta unidade não existe.",
   "This is a file, not a folder.": "Isto é um arquivo, não uma pasta.",
   "Off. It is turned on in the PC's BIOS, often with “Above 4G Decoding”: the game then reaches all of the card's memory at once, which is faster.": "Desligado. Ele é ligado na BIOS do PC, muitas vezes com “Above 4G Decoding”: o jogo alcança então toda a memória da placa de uma vez, o que é mais rápido.",
+  "Off, and Arc cards need it: without it the game can run at a few frames a second. Turn on “Above 4G Decoding” and “Re-Size BAR Support” in the PC's BIOS.": "Desligado, e as placas Arc precisam dele: sem ele, o jogo pode rodar a poucos quadros por segundo. Ligue “Above 4G Decoding” e “Re-Size BAR Support” na BIOS do PC.",
   "On, but this Windows is too old for the game to use it: it takes Windows 11 24H2 or later.": "Ligado, mas este Windows é antigo demais para o jogo usá-lo: é preciso o Windows 11 24H2 ou mais recente.",
   "{gpu} · {gb} GB · Intel Arc support is experimental: the game can start, and your logs help us": "{gpu} · {gb} GB · o suporte a Intel Arc é experimental: o jogo pode iniciar, e seus registros nos ajudam",
-  "{gpu} · Intel Arc support is experimental: the game can start, and your logs help us": "{gpu} · o suporte a Intel Arc é experimental: o jogo pode iniciar, e seus registros nos ajudam"
+  "{gpu} · Intel Arc support is experimental: the game can start, and your logs help us": "{gpu} · o suporte a Intel Arc é experimental: o jogo pode iniciar, e seus registros nos ajudam",
+  "The file FSR Ray Regeneration needs on AMD Radeon RX 9000 cards (amd_fidelityfx_denoiser_dx12.dll, 9 MB download). Experimental; the option itself is in the game's F1 menu and off by default.": "O arquivo de que o FSR Ray Regeneration precisa em placas AMD Radeon RX 9000 (amd_fidelityfx_denoiser_dx12.dll, download de 9 MB). Experimental; a opção fica no menu F1 do jogo e vem desativada."
 }

@@ -23,6 +23,8 @@ pub mod effects;
 mod fast_sim;
 pub mod first_person;
 pub mod full_reflections;
+mod hair_shadow;
+pub(crate) mod hour;
 mod instance_list;
 mod job_share;
 pub(crate) mod jobs;
@@ -46,6 +48,7 @@ pub mod shapes;
 mod shared_shader;
 mod small;
 mod sooner;
+mod steady_places;
 mod tables;
 mod textures;
 pub mod threads;
@@ -157,6 +160,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         first_person::install(base, hooks)?;
         view_angle::install(base)?;
         crowds::install(base, hooks)?;
+        steady_places::install(crate::title::BUILD, base);
         car_detail::install(base, hooks)?;
         rain_range::install(base, hooks)?;
         reflection_tiles::install(base, hooks)?;
@@ -166,9 +170,11 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         uploads::install(base)?;
         object_room::install(base)?;
         shared_shader::install(base)?;
+        hair_shadow::install(base)?;
         unheld::install(base, hooks);
     }
     cutscene_bars::install(base);
+    hour::install(base);
     // SAFETY: by contract.
     unsafe { finer::install(base) };
     // (Ends of the game players met, kept from happening.)

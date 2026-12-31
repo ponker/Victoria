@@ -8,14 +8,19 @@ export type SettingsTabId = 'image' | 'display' | 'paths' | 'launcher' | 'advanc
 /** The window's own settings: they apply at once. */
 export type AppKey = 'language' | 'theme' | 'uiSize' | 'minimizeWhilePlaying' | 'countPlays'
 
+export type F1Key = 'skip_intro' | 'vsync' | 'ray_tracing'
+
+/** Whether an option of the F1 menu's file is on while no line there says so. */
+export const onByItself = (key: F1Key): boolean => key === 'ray_tracing'
+
 /** Where a row's value lives. */
 export type FieldSource =
   | { kind: 'launch'; key: keyof LaunchOptions }
   | { kind: 'path'; key: keyof Paths }
   /** A settings.rs definition key (settings.ini). */
   | { kind: 'setting'; key: string }
-  /** An option kept in the file of the game's F1 menu alone (settings.rs `MENU_KEYS`): `1`, or no line. */
-  | { kind: 'f1'; key: 'skip_intro' | 'vsync' }
+  /** An option kept in the file of the game's F1 menu alone (settings.rs `MENU_KEYS`): `1` or `0`, and no line where it is as by itself (`onByItself`). */
+  | { kind: 'f1'; key: F1Key }
   | { kind: 'app'; key: AppKey }
   /** A button that does something (no value): the NVIDIA driver profile, the shader cache. */
   | { kind: 'action'; key: 'nvProfile' | 'clearCache' | 'clearNative' | 'shortcuts' | 'givenZip' | 'playtime' }
@@ -127,6 +132,7 @@ const action = (key: Extract<OwnSource, { kind: 'action' }>['key']): OwnSource =
 const FRAME_GENERATION_OFF: DimCondition = { id: 'frame_generation', is: ['default', 'off'] }
 const UPSCALER_OFF: DimCondition = { id: 'upscaler', is: 'off' }
 const NOT_DLSS: DimCondition = { id: 'upscaler', is: ['off', 'fsr', 'xess'] }
+const NOT_FSR: DimCondition = { id: 'upscaler', is: ['off', 'dlss', 'xess'] }
 const RECONSTRUCTION_OFF: DimCondition = { id: 'dlss_rr', is: ['default', 'off'] }
 const MOTION_BLUR_OFF: DimCondition = { id: 'motion_blur', is: 'off' }
 
@@ -159,8 +165,13 @@ export const SETTINGS_LAYOUT: Record<SettingsTabId, LayoutSection[]> = {
       // Beside what decides the picture's cost, not with the other textures: it is the first thing to lower on 8 GB.
       row('texture_detail', setting('texture_detail'), 'stepper'),
       row('upscaler_sharpening', setting('upscaler_sharpening'), 'stepper', { dimWhen: UPSCALER_OFF }),
+      own('rayTracing', { kind: 'f1', key: 'ray_tracing' }, 'switch', {
+        label: 'settings.graphics.rayTracing.label',
+        hint: 'settings.graphics.rayTracing.hint',
+      }),
       row('dlss_rr', setting('dlss_rr'), 'switch', { dimWhen: NOT_DLSS }),
       row('raw_reflections', setting('raw_reflections'), 'switch', { dimWhen: [NOT_DLSS, RECONSTRUCTION_OFF] }),
+      row('fsr_rr', setting('fsr_rr'), 'switch', { dimWhen: NOT_FSR }),
       own(
         'dlssPreset',
         launch('dlssPreset'),
@@ -249,6 +260,30 @@ export const SETTINGS_LAYOUT: Record<SettingsTabId, LayoutSection[]> = {
         },
       ),
       row('frame_rate', setting('frame_rate'), 'segmented'),
+      // `frame_rate` counts the game's own frames; this one all that are shown, generated ones too.
+      own(
+        'totalFrameRate',
+        launch('totalFrameRate'),
+        'select',
+        { label: 'settings.graphics.totalFrameRate.label', hint: 'settings.graphics.totalFrameRate.hint' },
+        {
+          options: [
+            opt('default', 'settings.graphics.totalFrameRate.option.default'),
+            opt('auto', 'settings.graphics.totalFrameRate.option.auto'),
+            opt('60', 'settings.graphics.totalFrameRate.option.60'),
+            opt('90', 'settings.graphics.totalFrameRate.option.90'),
+            opt('116', 'settings.graphics.totalFrameRate.option.116'),
+            opt('120', 'settings.graphics.totalFrameRate.option.120'),
+            opt('138', 'settings.graphics.totalFrameRate.option.138'),
+            opt('144', 'settings.graphics.totalFrameRate.option.144'),
+            opt('158', 'settings.graphics.totalFrameRate.option.158'),
+            opt('165', 'settings.graphics.totalFrameRate.option.165'),
+            opt('180', 'settings.graphics.totalFrameRate.option.180'),
+            opt('224', 'settings.graphics.totalFrameRate.option.224'),
+            opt('240', 'settings.graphics.totalFrameRate.option.240'),
+          ],
+        },
+      ),
       // No tearing. `sync_interval` below is the title's own count of refreshes a frame, shown only without a cap.
       own('vsync', { kind: 'f1', key: 'vsync' }, 'switch', {
         label: 'settings.graphics.vsync.label',
@@ -464,6 +499,7 @@ export const SETTINGS_LAYOUT: Record<SettingsTabId, LayoutSection[]> = {
     ),
     section('wide', 'settings.advanced.section.wide', [], ['hud_placement', 'hud_scale']),
     section('menu', 'settings.advanced.section.menu', [], ['language', 'perf_alerts', 'memory_warning']),
+    section('sound', 'settings.advanced.section.sound', [], ['quiet_behind']),
     section('camera', 'settings.advanced.section.camera', [], ['first_person', 'first_person_fov']),
     section('overrides', 'settings.advanced.section.overrides', [
       own('mfgDll', launch('mfgUnlocker'), 'path', {
@@ -511,6 +547,7 @@ export const NOT_LISTED: ReadonlySet<string> = new Set([
   'neural_local_tone',
   'neural_auto_mask',
   'neural_keep_lights',
+  'neural_force',
   'picture_preset',
 ])
 
