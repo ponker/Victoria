@@ -5,9 +5,9 @@ folder has no `.git`. Read `README.md`, `RELEASE.txt` and `BUILD.txt` first. Thi
 where the source lives, and what to keep safe.
 
 Source baseline (from `BUILD.txt` and `RELEASE.txt`): `{{GITHUB_URL}}`, branch `victoria-base`, tag `{{TAG}}`,
-commit `{{COMMIT}}`, built {{DATE}}. Mirror: `{{GTAHUB_URL}}`. The fork is based on Mandy v{{BASE_VERSION}}
-(upstream https://github.com/MandyFR/mandy, https://git.getmandy.ch/Mandy/Mandy); the Victoria changes are on
-top of Mandy v2.2.0 tag `{{BASE_COMMIT}}`.
+commit `{{COMMIT}}`, built {{DATE}}. Mirror: `{{GTAHUB_URL}}`. Victoria follows Mandy v{{BASE_VERSION}}
+(upstream https://github.com/MandyFR/mandy, https://git.getmandy.ch/Mandy/Mandy) as its base; the Victoria fork
+began on Mandy v2.2.0 tag `{{BASE_COMMIT}}`.
 
 ## What is in this folder
 

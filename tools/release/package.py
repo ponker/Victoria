@@ -4,9 +4,9 @@
 Run from the repository root:
   python -I tools/release/package.py --write-pins
   python -I tools/release/package.py --check
-  python -I tools/release/package.py --build --out D:\\Victoria-Release\\v2.2.4 --commit <commit>
-  python -I tools/release/package.py --verify D:\\Victoria-Release\\v2.2.4\\Victoria-v2.2.4-win64
-  python -I tools/release/package.py --verify D:\\Victoria-Release\\v2.2.4\\Victoria-v2.2.4-win64.zip
+  python -I tools/release/package.py --build --out D:\\Victoria-Release\\v2.2.5 --commit <commit>
+  python -I tools/release/package.py --verify D:\\Victoria-Release\\v2.2.5\\Victoria-v2.2.5-win64
+  python -I tools/release/package.py --verify D:\\Victoria-Release\\v2.2.5\\Victoria-v2.2.5-win64.zip
 """
 
 import argparse
@@ -21,11 +21,11 @@ import sys
 import zipfile
 from pathlib import Path
 
-VERSION = "2.2.4"
+VERSION = "2.2.5"
 TAG = "v" + VERSION
 PKG = "Victoria-v" + VERSION + "-win64"
 ZIP_NAME = PKG + ".zip"
-BASE_VERSION = "2.2.4"
+BASE_VERSION = "2.2.5"
 BASE_COMMIT = "7e1d36f8cb8a99c4b528e0c7bfcc86fa54dabf60"
 GITHUB_URL = "https://github.com/ponker/Victoria"
 GTAHUB_URL = "https://git.gtahub.st/rewarded/Victoria"
@@ -288,7 +288,7 @@ def release_txt(stage, commit, date):
         "Built %s from ponker/Victoria (branch victoria-base, tag %s, commit %s)." % (date, TAG, commit),
         "Mirror: %s" % GTAHUB_URL,
         "Based on Mandy v%s (https://github.com/MandyFR/mandy, https://git.getmandy.ch/Mandy/Mandy);" % BASE_VERSION,
-        "Victoria fork changes are on top of Mandy v2.2.0 tag %s." % BASE_COMMIT[:9],
+        "The Victoria fork began on Mandy v2.2.0 tag %s." % BASE_COMMIT[:9],
         "",
         "WHAT THIS IS",
         "  Victoria runs an Xbox Series title on Windows x64. This package is the compatibility layer, its",
@@ -353,7 +353,7 @@ def build_txt(stage, commit, date):
         "Runtime source: %s (apps\\, crates\\, shaders\\, locales\\, mods\\; GPL-3.0-or-later)" % commit,
         "Launcher source: %s (launcher\\victoria-glass, launcher\\rust-glass)" % commit,
         "Native engine source: %s (native\\)" % commit,
-        "Upstream base: Mandy v%s (https://github.com/MandyFR/mandy); Victoria fork state on Mandy v2.2.0 tag %s" % (BASE_VERSION, BASE_COMMIT[:9]),
+        "Upstream base: Mandy v%s (https://github.com/MandyFR/mandy); the Victoria fork began on Mandy v2.2.0 tag %s" % (BASE_VERSION, BASE_COMMIT[:9]),
         "Built: %s, release %s (Windows x64)" % (date, TAG),
         "%s/tree/%s" % (GITHUB_URL, commit),
         "%s/src/tag/%s" % (GTAHUB_URL, TAG),

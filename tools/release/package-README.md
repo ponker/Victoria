@@ -1,16 +1,15 @@
 # Victoria v{{VERSION}} — Windows x64
 
-Victoria is a stability and performance based fork of a fork of a fork, made to get native GDK titles running on
-Windows on older, CPU-bound hardware. It runs the Xbox Series build of a title natively on Windows, on Direct3D 12,
-from a copy you supply.
-The console's processor is x86-64 like a PC's, so the game's own code is loaded and run as it is; the console's
-system software is reimplemented, and its graphics programs are translated for your graphics card.
-`victoria.exe` is that compatibility layer; the **Victoria launcher** (`Victoria Launcher.exe`) configures and
-starts it.
+Victoria is a Windows x64 compatibility layer and launcher for Xbox Series GDK titles, built for a stable frame
+rate on older, CPU-bound hardware. It loads the title's own x86-64 code, reimplements the console system
+software it calls, and translates its graphics programs for your PC's graphics card on Direct3D 12, from a copy
+you supply. `victoria.exe` is the runtime; the **Victoria launcher** (`Victoria Launcher.exe`) is its glass
+desktop front end.
 
-This package is **Victoria v{{VERSION}}**, based on **Mandy v{{BASE_VERSION}}**: the Victoria fork changes on top of
-Mandy — Victoria's tuning defaults, the Victoria glass launcher, the Menyoo DX12 reskin as the default F4 menu,
-the release palette on the in-game menus, VISE 0.9.5 and the experimental native engine.
+Victoria is its own project. It follows **Mandy v{{BASE_VERSION}}** as its base and adds its own work: the
+Victoria glass launcher, Victoria's tuning defaults, the Menyoo DX12 reskin as the default F4 menu, the Victoria
+release palette and performance HUD on the in-game menus, VISE 0.9.5 and ViceHook 0.28.1, and the experimental
+native engine with performance ports from Tequila v1.0.0.
 
 > **This package contains no game files, code or assets**, no keys and no executable of the game, and it does not
 > explain how to get them. You need your own copy (version 1.0.2.1), with its files already readable on disk.
@@ -106,9 +105,10 @@ Details and limits: `docs\native-engine.md`.
 
 ## Credits and licence
 
-Based on **Mandy v{{BASE_VERSION}}** by the Mandy team (https://github.com/MandyFR/mandy, https://git.getmandy.ch/Mandy/Mandy),
-with Victoria fork changes on top of Mandy v2.2.0. Victoria is based on the projects listed in `docs\credits.md`:
-larpcity/larp, XCL, vodka, ViceHook, Menyoo DX12, VISE, jaxe, VIctory and others.
+Victoria follows **Mandy v{{BASE_VERSION}}** by the Mandy team (https://github.com/MandyFR/mandy,
+https://git.getmandy.ch/Mandy/Mandy) as its base, and began from Mandy v2.2.0. Victoria also uses the projects
+listed in `docs\credits.md`: larpcity/larp, XCL, vodka, Tequila, ViceHook, Menyoo DX12, VISE, jaxe, VIctory and
+others.
 
 Victoria is distributed under **GPL-3.0-or-later**; see `LICENSE`. The full source of this release is at
 [{{GITHUB_URL}}]({{GITHUB_URL}}) (tag `{{TAG}}`, commit `{{COMMIT}}`) and its mirror

@@ -2,7 +2,7 @@
  "files": {
   "SDL3.dll": "66844f10251cc1c10619ed5d8e4e3224f564900ee6d69ba87d63de782addae40",
   "VISE-README.md": "64c79dc24c71163d4387ddc9a24ad83c07589d844b94893968ce250543f7920e",
-  "Victoria Launcher.exe": "cb5483485f1756da1e7c76555756a693bdfc01358df8ca6ffc6e17be2a4955d1",
+  "Victoria Launcher.exe": "4abf6664d7bea50c2a58910bbda4d9f779b6930e78f9f713a7bcb870521fd517",
   "assets/game-logo.png": "eefd89d4d19b94c6d66168b1277697fa39bce59a85c9a9ee85245cd8f4ac1c6d",
   "assets/victoria-icon-256.png": "85dce79b3a01a5b23da31f9364419e3e5f5e5ec1c4d892ff7913d7df2e5edab1",
   "assets/victoria-icon.ico": "7bdfb035096655e4b8c3e4f419a9274e7467f37c6045ccee325f16b1186717de",
@@ -45,9 +45,9 @@
   "mods/victoria_benchmark/mod.json": "5c28baec74fa2ac567688396d33797196c602fb604e38d48ce8a97f3079514c2",
   "mods/victoria_benchmark/route.txt": "d7f6da618c53ee9523ff4c5e0ae74e2a7eccbe1a365b4032786313cdb9da9fce",
   "native/D3D12/D3D12Core.dll": "70a6d47d335b4a15180544c01a35b84474522a369dc582d85fe057313a3aeaa0",
-  "native/make-pack.exe": "e5768517933dbedb38a9ee42ce3363311ccffa744afa4de5da3812cabded07e6",
-  "native/victoria-native.exe": "2e8cd7ca452602f732f53e901f3e83e068e66e7d8d9713eb33df9a4cc3b1e8a0",
-  "native/victoria_native.dll": "59b70a77737e4e6a2e3a645ab3d41c3ec9df29311129cbc9a62afbdc97b08a1d",
+  "native/make-pack.exe": "4f6ead0b2ba31eb025b35f72145a57fad7d5dcd3517c7a6e4a18f9027b87e4a7",
+  "native/victoria-native.exe": "521dc6afbb6dd4dcadab3ec8e019d189c0e1d3bc185ed11b6e7c163df67bddf1",
+  "native/victoria_native.dll": "b820ca31160534b2fcae28c4937bac0be00fd8144d56b89f884158c76f0b4ade",
   "pipeline-recipes.bin": "98bcc3353d443aa8bf1622d84e0d84855060b0ccccc959b908ce2820fc7ff960",
   "plugins/mandy-love.asi": "709a499769c1df3f762f9c6d3ccef1922c7d0858bcfe0f29725a5f88aba35dc5",
   "plugins/mandy-voice.asi": "9b201b1520388a260e66bd3d345aff0179540054775c94e340c1d6fd07e70a4c",
@@ -116,11 +116,11 @@
   "tools/launcher_i18n/fr.json": "f9304ff93ac167feb0293f402ae26867befd67d26b9ee22ffadf4cda5051909e",
   "tools/launcher_i18n/pt.json": "b9a3291dfc5e23c11a9c8e42791568cc05f8427fa51854b9ba1d0b26ec1028b7",
   "victoria-icon.ico": "7bdfb035096655e4b8c3e4f419a9274e7467f37c6045ccee325f16b1186717de",
-  "victoria.exe": "6542270de5eb005ca5ffbbf0c65098dd7dd3d48edac0e9e14315be7db83763b4",
+  "victoria.exe": "103e49233ff5d66b2325b48bc7b3c3088b57df67a918bbba10902604d0641f7d",
   "vise-bundle.json": "204976779f4b503a413e2c9a6840c430348a0966851464d4378b98ef7f5566aa",
   "vise.ini": "05ccf884c2afcd4240817a4fe0fc2bb60733ffa50e6619787f3b3ab785c56387",
   "vise_core.dll": "e6be3dd322d589592863e6fe5fc70bd42a1553fd83cb18dc6ecc103776349cf3",
   "xinput1_4.dll": "ccc77abc8a6218f569892cdd03187a24827c39c20e79e6403f654e48fbc9dfdd"
  },
- "version": "2.2.4"
+ "version": "2.2.5"
 }

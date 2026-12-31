@@ -1134,6 +1134,28 @@ in this folder.
   sha256 `1fa2f07f...`); it is the first world run of that build. No `base222.log` yet.
 
 
+## Source pushed: Mandy v2.2.5 base and Tequila v1.0.0 ports (2026-12-31 UTC)
+
+- **Request.** Commit the source changes to the two Victoria repos.
+- **Method.** Temp index in `D:\Victoria-perf` (`victoria_idx`), read from each remote's `victoria-base` head, then `git add -A` over the
+  bench working tree (`.gitignore` keeps binaries, runtime packages, game data and run files out); `git write-tree` gave one tree for both
+  repos: `c4f8a6b07d812b5807f159bea4455fc199cf2cd2` (3,885 files; 495 changes over the old tree `000f66eb6`: 82 added, 413 modified,
+  0 deleted). The bench index (still at HEAD `7e1d36f8c`) and working tree were not touched. Commits made with `git commit-tree` as
+  `ponker <ponker@users.noreply.github.com>`; no force push.
+- **Heads before:** GitHub `victoria-base` `163092fa0` (READMEs commit); GTA HUB `victoria-base` `6cf2b2ca0` (README edits on its own
+  "Update README.md" chain since `80d6d516c`; same tree `000f66eb6` as GitHub).
+- **Pushed (`git ls-remote` confirmed):** GitHub `victoria-base` = `5dc8e27fa676cad2c8b8fbbde07715dab93de452` (parent `163092fa0`);
+  GTA HUB `victoria-base` = `93d2e92d19ce35bb4e4f8be5c4937589644ad964` (parent `6cf2b2ca0`); both trees `c4f8a6b07d812b580...`. Message
+  "Victoria v2.2.5: Mandy v2.2.5 base with the Victoria fork and Tequila v1.0.0 native ports" (`D:\Victoria-perf\msg-v225.txt`).
+  No new tag; tags `v2.2.4` stay `cb3ccc064` / `5d723242a`.
+- **Contents of the delta:** the Mandy v2.2.5 merge (new `crates/victoria-wide`, `apps/victoria` and `crates/victoria-gpu` modules,
+  FSR Ray Regeneration, native updates, locales), the three Tequila ports (`render/residency.rs`, `render/governor.rs`,
+  `victoria-native-core/src/memory.rs`, threads priority, `native/docs/PC_RENDER.md`), the glass launcher ENGINE swap control and the
+  native MFG Unlocker folder fix since the v2.2.4 source, and the record updates (`AGENTS.md`, `BENCH.md`, `docs/credits.md`,
+  `docs/environment-variables.md`). No binaries, runtime packages or game data.
+- **Not done:** no release zip, tag, release notes or release body changed; the v2.2.4 release assets still hold the old source. The
+  records about this push stay in the bench working tree only (uncommitted, as the bench always is).
+
 ## Tequila v1.0.0 performance ports (2026-12-30 local, 2026-12-31 UTC)
 
 - **Source.** The latest recompdev VODKA-lineage release on GTAHub is **Tequila v1.0.0** (`https://git.gtahub.st/github/recompdev--tequila`,
