@@ -145,7 +145,7 @@ Victoria does not require an external launcher, but if you want to build and lau
    {
      "id": "victoria",
      "name": "Victoria",
-     "gitUrl": "https://github.com/MandyFR/mandy.git",
+     "gitUrl": "https://github.com/ponker/Victoria.git",
      "dependencies": [
        { "name": "Git", "wingetId": "Git.Git", "check": "command:git" },
        { "name": "Visual Studio Build Tools (C++)", "wingetId": "Microsoft.VisualStudio.2022.BuildTools", "check": "vsbuildtools" },
@@ -156,7 +156,7 @@ Victoria does not require an external launcher, but if you want to build and lau
      ],
      "exe": "target\\release\\victoria.exe",
      "launchArgs": "run \"{gameExe}\" --execute",
-     "notes": "Victoria fork of Mandy (github.com/MandyFR/mandy).",
+     "notes": "Victoria (github.com/ponker/Victoria), based on Mandy v2.2.5.",
      "recommended": {}
    }
    ```

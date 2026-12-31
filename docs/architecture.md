@@ -1,7 +1,7 @@
 # Architecture
 
 ```
- user's files (outside the repository)    Mandy
+ user's files (outside the repository)    Victoria
  ─────────────────────────────────────    ─────────────────────────────────────────
  game archives (shaders.rpf, ...) ──────► victoria-pipeline + victoria-game
                                           (victoria-formats, victoria-shader)

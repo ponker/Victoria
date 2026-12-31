@@ -1,6 +1,6 @@
 # Credits in detail
 
-What Mandy takes from each project, file by file. The short list is in the README's Credits section.
+What Victoria takes from each project, file by file, including what comes through the Mandy base. The short list is in the README's Credits section.
 
 - **[larpcity/larp](https://github.com/larpcity/larp)** (formerly `gamingwithhomie/larp`, GPL-3.0-or-later), by
   gamingwithhomie and the people its own credits name, itself based on CNF's original source (commit

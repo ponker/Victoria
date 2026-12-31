@@ -1134,6 +1134,38 @@ in this folder.
   sha256 `1fa2f07f...`); it is the first world run of that build. No `base222.log` yet.
 
 
+## Release v2.2.5 built and published; READMEs rewritten for Victoria (2026-12-31 UTC)
+
+- **Request.** Build the release zip, push it to the GitHub repo, set up the GTA HUB release for a manual zip upload,
+  and audit the repo READMEs (they read as Mandy's text; Victoria is its own project).
+- **README rewrite.** `README.md` rewritten in Victoria's own words: Victoria as its own project, a short lineage line
+  (Mandy v2.2.5 base; Mandy team credited), "What Victoria adds", Status with Mandy's 2026-12-13 figures labelled as
+  the base's, rewritten Playing it / launcher / In the game / Without the launcher / Known problems / Credits, a
+  "Based on Mandy" section and a Victoria section, and no PortWatch comment. `tools/release/package-README.md`,
+  `package-AGENTS.md` and `package.py` base wording changed the same way; `package.py` `VERSION`/`BASE_VERSION`
+  were still 2.2.4 and are now 2.2.5; `pins.json` rewritten (121 files) and `--check` passed.
+- **Release commit and tag.** Temp index in `D:\Victoria-perf` (bench index at `7e1d36f8c` and working tree
+  untouched; no force push): tree `b88a7d2f987c8b5ea2183db469842b456fff79b6` (7 files changed over `c4f8a6b0`: `AGENTS.md`,
+  `BENCH.md`, `README.md`, `tools/release/package-AGENTS.md`, `package-README.md`, `package.py`, `pins.json`).
+  GitHub `victoria-base` `5dc8e27fa` -> `c76c33b96760748bebc92bc971becc541bec1dfc`; GTA HUB `victoria-base`
+  `93d2e92d1` -> `d598cd75249d218c625df9ef9c4537a65e51198d`; annotated tag `v2.2.5` on both (GitHub
+  `7e49e9939f6684e5cd941c61396aec4456cd4dd7`, GTA HUB `a7011a9c87dc85f9ab9e6bbcbac54c2884e647fd`). `git ls-remote` confirmed.
+- **Package.** `python -I tools/release/package.py --build --out D:\Victoria-Release\v2.2.5 --commit c76c33b96760...`
+  exit 0: 1,146 files + `SHA256SUMS.txt`; folder 791,169,433 B; zip `Victoria-v2.2.5-win64.zip` 438,474,979 B,
+  SHA-256 `791465230bd8d655f122ab08628c1d6b87594d7bd0087c902c64a8fb243bcaa3`. `--verify` passed on the folder, the zip
+  and a fresh extraction (all removed after). `--check` passed before the build. Binaries: `victoria.exe` 50,570,752 B
+  `103e4923...`, `Victoria Launcher.exe` 14,381,568 B `4abf6664...`, `native\victoria-native.exe` 904,192 B `521dc6af...`,
+  `victoria_native.dll` 28,571,136 B `b820ca31...` (unchanged from the v2.2.5 builds).
+- **GitHub release.** `v2.2.5` published, latest, "Victoria v2.2.5 - Windows x64" (`D:\Victoria-perf\release-notes-v2.2.5.md`);
+  assets `Victoria-v2.2.5-win64.zip` (438,474,979 B) and `SHA256SUMS.txt` (92 B) uploaded. URL:
+  https://github.com/ponker/Victoria/releases/tag/v2.2.5
+- **GTA HUB release.** Created through the Forgejo API (release id 29869,
+  https://git.gtahub.st/rewarded/Victoria/releases/tag/v2.2.5) with the same title and notes and `SHA256SUMS.txt`
+  (asset id 28754); the big zip was not uploaded (the old connection cut), so **the zip must be uploaded to GTA HUB by hand**.
+- **Also this session:** the GitHub repo short description was replaced earlier (no longer "slop-coded and plaigarized");
+  the GTA HUB short description was not changed. No game, launcher or native run; the bench working tree stays uncommitted
+  and these two record files are edited after the release commit.
+
 ## Source pushed: Mandy v2.2.5 base and Tequila v1.0.0 ports (2026-12-31 UTC)
 
 - **Request.** Commit the source changes to the two Victoria repos.

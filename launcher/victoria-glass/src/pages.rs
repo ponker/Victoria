@@ -3020,7 +3020,7 @@ pub fn about(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                 ui.space(8.0);
                 ui.secondary("The repository and the release contain no game files, code or assets, no keys and no game executable, and Victoria does not explain how to get them. Nothing here decrypts or works around any protection, and nothing connects to Xbox or Rockstar services. It works offline: no account and no telemetry, and everything Victoria builds from your copy stays on your PC.");
                 ui.space(8.0);
-                ui.secondary("The GitHub page describes it as a stability and performance based fork of a fork of a fork, made to get native GDK titles running on older CPU-bound hardware. Its F4 debug menu is a re-skinned Menyoo by joeplenty, with frame generation and upscaling through OptiScaler and MFG Unlocker.");
+                ui.secondary("Victoria is its own project, started from the Mandy base (Mandy v2.2.5 today). Its own work includes the Victoria glass launcher, tuning defaults, the Victoria release palette and performance HUD, and the Menyoo DX12 reskin as the default F4 menu. Upscaling and frame generation use DLSS, FSR, DittoSR, MVFG, XeFG, MFG Unlocker and NVIDIA Reflex.");
             });
             ui.space(GAP);
 
@@ -3029,23 +3029,23 @@ pub fn about(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                     ui,
                     Icon::Layers,
                     "LINEAGE",
-                    "Victoria's README calls itself a fork of a fork of a fork. The chain, oldest first:",
+                    "Victoria is its own project, built on the Mandy base. The chain, oldest first:",
                     Color::rgb(1.0, 0.68, 0.48),
                     glow,
                     None,
                 );
                 for (name, detail) in [
                     ("Leonida (ItsNotRexed)", "The first public runtime, the Direct3D 12 layer and the research corpus. Private now."),
-                    ("Mandy (ProjectLeonida)", "The organised base: runtime folders, lineage docs and history. Mandy v2.2.5 is the base of this bench build."),
+                    ("Mandy (ProjectLeonida)", "The organised base: runtime folders, lineage docs and history. Mandy v2.2.5 is Victoria's base."),
                     ("VIctory (Marvisak)", "Playability: a GameInput shim for keyboard, audio and media gaps, an in-game trainer menu."),
                     ("LARP (LarpCity)", "A rewrite of the host: console modules reimplemented, measured documentation, preview releases."),
-                    ("Victoria (ponker)", "Packaging, safe defaults, crash recovery, the glass launcher, the Menyoo DX12 reskin and OptiScaler wiring."),
+                    ("Victoria (ponker)", "Packaging, safe defaults, crash recovery, the glass launcher, the Victoria palette and HUD, the Menyoo DX12 reskin, the native-engine ports and OptiScaler wiring."),
                 ] {
                     ui.styled_text(name, TextStyle::new(11.5).weight(Weight::Semibold), Color::white(0.86));
                     ui.caption(detail);
                     ui.space(6.0);
                 }
-                ui.caption("Many forks run beside the chain: Turing, ReVIctory, Darner, Broadside-RT, Foxhound and more. Victoria's bench adds VISE 0.9.5 beside victoria.exe and ViceHook 0.28.1 in the mods folder.");
+                ui.caption("Many forks run beside the chain: Turing, ReVIctory, Darner, Broadside-RT, Foxhound and more. Victoria adds VISE 0.9.5 beside victoria.exe and ViceHook 0.28.1 in the mods folder.");
             });
             ui.space(GAP);
 
@@ -3095,7 +3095,7 @@ pub fn about(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                 ui.space(4.0);
                 for (title, detail) in [
                     ("Victoria", "GPL-3.0-or-later, by ponker: the glass launcher, the Victoria palette, the Menyoo DX12 reskin and the runtime defaults."),
-                    ("Mandy and its lineage", "The runtime and launcher in this bench build are Mandy v2.2.5, built on the work of Leonida, VIctory and the LarpCity compatibility layer with the projects LARP credits."),
+                    ("Mandy and its lineage", "Victoria's base is Mandy v2.2.5, built on the work of Leonida, VIctory and the LarpCity compatibility layer, with the projects LARP credits."),
                     ("Menyoo DX12", "Menyoo DX12 v4.3.2 by joeplenty, with Victoria's theme, banner, language file and F4 key. Its core needs the author's permission to redistribute. The DLL comes from the Victoria 0.2.0 release."),
                     ("Rust glass", "The liquid-glass material is rust-glass, MIT/Apache-2.0, kept as a local fork. The Home beach backdrop is drawn on the GPU from shapes, with no bitmap."),
                 ] {

@@ -79,7 +79,7 @@ If `Victoria Launcher.exe` or `victoria.exe` is missing, you downloaded the GitH
 ### 9. Where did the source code come from, and what if I don't trust prebuilt `.exe` files?
 - The original `src.zip` (`commit 1c2a608`, `GPL-3.0-or-later`) was published by the original author in Fluxer announcements.
 - The `stock-original` branch of the earlier forge was the **exact, unmodified** source archive; this one does not have it.
-- Every single line added in Victoria (on top of Mandy's `main`) is public and auditable via GitHub commit diffs. If you never run prebuilt `.exe` binaries from the internet (good security practice!), simply install Rust + Visual Studio C++ Build Tools + Windows SDK and run `cargo build --release -p victoria` yourself.
+- Every single line added in Victoria (on top of the Mandy base) is public and auditable via GitHub commit diffs. If you never run prebuilt `.exe` binaries from the internet (good security practice!), simply install Rust + Visual Studio C++ Build Tools + Windows SDK and run `cargo build --release -p victoria` yourself.
 
 ---
 

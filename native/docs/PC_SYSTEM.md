@@ -303,7 +303,7 @@ The engine has one object for that (its "device" for the game's files) and calls
 never asked for.
 
 - **Paths** all go through one function of the engine's. The game knows two drives: `g:` is its folder, `t:` the folder for what it needs for a while.
-  The player's own drives may have the same letters, and Mandy's data may be on one: `storage` (the game's photos and settings) is where the game was
+  The player's own drives may have the same letters, and Victoria's data may be on one: `storage` (the game's photos and settings) is where the game was
   told, on any drive. The phone's camera lists that folder first and says "Your game hasn't saved properly" if it cannot: it is made when it went, and
   the log says why when that does not help ("the game's own folder ... could not be listed").
 - **Files** stay open once opened. Any number of threads read one at once, each at its own place and with a handle of its own that is not opened for
@@ -370,7 +370,7 @@ program, or one put there; it waits in `import-pending` and is put in place at t
 first, nothing that is there is written over, and if a step fails everything is as it was. (Windows gives no folder another name while anybody has a
 file in it open, as a virus scanner has new ones for a moment: each step waits up to three seconds for that.) A notice over the picture says how it
 went. The game's own settings are in no such zip. **Logs**: the
-logs, `settings.ini`, `crashes.log` and `bindings.ini` in a new zip in Mandy's `logs`, without the player's name in paths.
+logs, `settings.ini`, `crashes.log` and `bindings.ini` in a new zip in Victoria's `logs`, without the player's name in paths.
 
 What would replace or delete something says so and does nothing until it is called again with a yes.
 
@@ -461,7 +461,7 @@ disk. "All as it was in the beginning" keeps what was there as `bindings.ini.old
 
 A mod that brings its own keyboard and mouse is found by itself while the mods are loaded. `VICKI_NATIVE_CONTROLS=external`, set before the start, is for
 one that is not: a mod that comes later, or a program beside the game. It wins over `VICKI_NATIVE_MNK` and over the choice in F1, which still shows the kept
-one. Mandy's own controls, the keys as a pad, raw mouse input, the mouse's camera and the key pictures stay off then, and Frame Warp has no
+one. Victoria's own controls, the keys as a pad, raw mouse input, the mouse's camera and the key pictures stay off then, and Frame Warp has no
 turning of the camera to go by. The engine's keyboard, F1 and the other panels, and controllers stay as they are; if F1 keeps controllers off, choose
 Auto there first.
 

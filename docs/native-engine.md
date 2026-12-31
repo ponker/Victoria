@@ -2,7 +2,7 @@
 
 `native/` is a second engine beside the usual one. The usual engine answers the game as the console's Direct3D would, call by call.
 This one takes the place of the game's own drawing functions and records Direct3D 12 itself, from the state the game keeps in
-memory. It is a workspace of its own: nothing in `crates/` or `apps/` depends on it, and `cargo` at the top does not build it. It takes Mandy's menus from there
+memory. It is a workspace of its own: nothing in `crates/` or `apps/` depends on it, and `cargo` at the top does not build it. It takes Victoria's menus from there
 (`crates/victoria-menu`, `victoria-core`, `victoria-game`) the trainer's actions (`apps/victoria/src/game_actions`) and the session with friends
 (`crates/victoria-hle/src/online.rs`).
 
@@ -70,8 +70,8 @@ that file the game plays, stutters at first, and knows more at the next start.
 | `<cache>\native\program` | `victoria-native-game.exe`, `render.pack`: **made of the player's own game. Never to be shared, zipped or uploaded** (`victoria zip-logs` leaves out anything that begins like them) |
 | `<cache>\native\pipelines`, `dstorage`, `images` | what can be made again |
 | `<cache>\native\logs\native.log` | the log |
-| `<data>\7952987A\settings.ini`, `menu_style.ini`, `controls.ini` | the player's settings and keys, for both engines: the launcher and the F1 menu of whichever plays write them, in Mandy's words, and both read them at every start. There is no copy that could go over them |
-| `<data>\7952987A\native-settings.ini` | what only this engine has an option for. What it says of anything Mandy's files have does not count |
+| `<data>\7952987A\settings.ini`, `menu_style.ini`, `controls.ini` | the player's settings and keys, for both engines: the launcher and the F1 menu of whichever plays write them, in Victoria's words, and both read them at every start. There is no copy that could go over them |
+| `<data>\7952987A\native-settings.ini` | what only this engine has an option for. What it says of anything Victoria's files have does not count |
 | `<data>\7952987A\saves`, `storage` | the same saves as the usual engine. Only one of the two can have them open |
 | `<data>\7952987A\saves-before-native\saves-<date>` | the saves as they were before a start with this engine, copied when they are not those of the newest copy: the very first copy, and the five newest. Without a copy this engine does not start. The launcher does not list these copies; they stay in that folder to put back by hand |
 

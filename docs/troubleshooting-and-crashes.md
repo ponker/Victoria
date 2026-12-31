@@ -46,7 +46,7 @@ Use this guide to diagnose any startup error, exit code, or mid-game crash in se
   1. When a buffer's `getDimensions` size query shared a uniform heap handle with the buffer's loads.
   2. When compiling pixel shader `cad3ecfdcdcf2a7d` (breakable-glass alpha prepass).
 - **Fix:**
-  1. On the [Releases page](https://git.getmandy.ch/Mandy/Mandy/releases), choose the newest **AMD Radeon [Test]** pre-release. Extract its Windows AMD **UPDATE** zip over your existing Victoria installation, or choose **FULL** for a fresh install. See [release channels](releases.md#channels).
+  1. On the [Releases page](https://github.com/ponker/Victoria/releases), download the newest package and extract it over your existing Victoria installation ([releases](releases.md)).
   2. **Delete the entire `Victoria\cache` folder** (mandatory — otherwise previously cached DXIL before the translator fix will still be fed to `amdxc64.dll`!).
   3. Launch the `series-s` console profile.
   4. If a specific new shader hash still faults on an experimental AMD driver, you can skip it via `$env:VICKI_LEAVE_OUT = '<16-char-hex-hash>'`.
@@ -257,7 +257,7 @@ If your issue isn't solved above, bundle your logs with the following steps. The
    & "C:\path\to\Victoria\victoria.exe" zip-logs
    ```
 2. Find the generated `victoria-logs-<timestamp>.zip` in the package folder beside **`victoria.exe`** (or in its `logs\` folder when one is there).
-3. Open a new issue at **[git.getmandy.ch/Mandy/Mandy/issues](https://git.getmandy.ch/Mandy/Mandy/issues)** and attach:
+3. Open a new issue at **[github.com/ponker/Victoria/issues](https://github.com/ponker/Victoria/issues)** and attach:
    - The `victoria-logs-*.zip` file
    - Your **GPU model + VRAM**, **driver version**, **CPU**, and **RAM** (builds that print the header below already have them in the log)
    - Whether you launched **the `series-s` console profile** or **the `series-x` console profile**

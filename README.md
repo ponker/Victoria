@@ -120,7 +120,7 @@ not Victoria. Share this repository's source instead and let each player use the
 Victoria v2.2.5 comes as one package, `Victoria-v2.2.5-win64.zip`, with a `SHA256SUMS.txt` that lists
 the SHA-256 of every file. In PowerShell, for example:
 `Get-FileHash .\Victoria-v2.2.5-win64.zip -Algorithm SHA256`. The launcher is not signed: if Windows
-SmartScreen stops it, choose **More info**, then **Run again**.
+SmartScreen stops it, choose **More info**, then **Run anyway**.
 
 **Extract the whole archive** into a folder of its own (not into the game's folder): `Victoria
 Launcher.exe`, `victoria.exe` and the other files must stay together. Then run **`Victoria Launcher.exe`**.

@@ -10,7 +10,7 @@ Victoria v2.2.5 is published as one package: **`Victoria-v2.2.5-win64.zip`**. Ea
   `Victoria Launcher.exe` ([README](../README.md#installing-with-the-victoria-launcher)).
 - **`SHA256SUMS.txt`**: the SHA-256 of every file in the package folder, and of the zip.
 
-There is no self-updater in this fork: a newer package is installed by extracting it into the same folder.
+There is no self-updater in Victoria: a newer package is installed by extracting it into the same folder.
 The full source of each release is in this repository at its tag (`v2.2.5`): [GitHub](https://github.com/ponker/Victoria)
 and its mirror on [GTA HUB](https://git.gtahub.st/rewarded/Victoria). Upstream Mandy releases remain at
 [github.com/MandyFR/mandy](https://github.com/MandyFR/mandy/releases) as the base record. Builds of other projects

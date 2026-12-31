@@ -1,7 +1,7 @@
 # The shipped pipeline list and the first start
 
 The game creates on the order of 90,000 pipelines (shader programs with their graphics states). Made while playing,
-each one is a stutter the first time a place is seen. Mandy ships the **recipes** of the pipelines our own tours
+each one is a stutter the first time a place is seen. Victoria ships the **recipes** of the pipelines our own tours
 of the map met, `pipeline-recipes.bin`, so that a new player's first start makes all of them before the title,
 from the player's own copy of the game, on the player's card and driver.
 

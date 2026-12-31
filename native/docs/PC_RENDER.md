@@ -1330,7 +1330,7 @@ the program has in it and writes beside itself. `VICKI_NATIVE_DLSS5_DIRECT=0` le
 
 ### Panels
 
-`src/panels/`: Mandy's settings menu (F1), how the game runs (F3: a line, the panel, nothing), the trainer (F4) and words for the player. The first three are
+`src/panels/`: Victoria's settings menu (F1), how the game runs (F3: a line, the panel, nothing), the trainer (F4) and words for the player. The first three are
 the usual engine's own, painted by the same code with the same words (`victoria-native-menu`, over `crates/victoria-menu` and `locales/` of the repository).
 Nothing of a panel is drawn by the card but the panel itself: a thread of ours makes a picture of it in ordinary memory, and the present lays that over the
 frame, texel for texel, from memory the card reads directly. A panel is painted anew when something on it changes, the figures twice a second at most.
@@ -1343,8 +1343,8 @@ there, or that there is nothing for it yet. Such a row is grey, says "Not yet wi
 not grey is heard of by this engine with every one of its values, and nothing at all comes of a grey one. A new row of the usual engine's is grey here
 until it is given its place, and a test says so.
 
-What the player chooses goes into Mandy's own files, `settings.ini`, `menu_style.ini` and `controls.ini`, in Mandy's words. So it does at the start: these files say
-what this engine begins with (`given`), Mandy's defaults with them, which are others than this engine's own.
+What the player chooses goes into Victoria's own files, `settings.ini`, `menu_style.ini` and `controls.ini`, in Victoria's words. So it does at the start: these files say
+what this engine begins with (`given`), Victoria's defaults with them, which are others than this engine's own.
 
 The keys come from the window (`panels::message`, before the input side sees them) and are the player's (`menu_key`, `panel_key`, `first_person_key` and
 `trainer_key` of `controls.ini`); pads are read by the thread while the menu is open, and the game hears of neither then. The trainer goes on beside the game: only

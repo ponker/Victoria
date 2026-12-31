@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping. Mandy runs on players' PCs from their own copy of the game, so a few rules keep the project safe
+Thanks for helping. Victoria runs on players' PCs from their own copy of the game, so a few rules keep the project safe
 to host. They hold for everyone, people and coding agents alike; agents also read [AGENTS.md](AGENTS.md).
 
 ## Hard rules
@@ -17,7 +17,7 @@ to host. They hold for everyone, people and coding agents alike; agents also rea
 
   It reads the first bytes of each file (and inside zip, tar, gzip, bzip2 and xz files), so it catches a renamed file
   the extension check of `.github/workflows/no-game-data.yml` misses.
-- **No keys, decryption or protection workarounds**, and no links to where to get them or to repacks. Mandy only reads
+- **No keys, decryption or protection workarounds**, and no links to where to get them or to repacks. Victoria only reads
   files that are already plain on disk. If a format turns out to be encrypted, write that down and stop there.
 - **Nothing online:** no Xbox Live or Rockstar services or domains. The game runs as an offline console.
 - **Fix, don't disable.** A shader the translator gets wrong gets a rule or a fix at its cause, not a skip list; a
@@ -31,15 +31,14 @@ All contributions are licensed under **GPL-3.0-or-later** ([LICENSE](LICENSE)).
 
 ## Before you start
 
-**One place:** Mandy is worked on at [git.getmandy.ch/Mandy/Mandy](https://git.getmandy.ch/Mandy/Mandy), a Forgejo
-forge. Anyone can sign in there with a GitHub account or register, fork it and open a pull request. The repositories on GitHub
-([MandyFR/mandy](https://github.com/MandyFR/mandy)) and git.gtahub.st are copies: what is merged there is wiped by
-the next copy, so pull requests are not taken there.
+**Where:** Victoria is worked on at [github.com/ponker/Victoria](https://github.com/ponker/Victoria). Anyone can
+fork it and open a pull request there. The GTA HUB repository
+([git.gtahub.st/rewarded/Victoria](https://git.gtahub.st/rewarded/Victoria)) is a mirror.
 
-**Pull requests target `main`.** Mandy 2 is on it; the `beta` branch is not used any more.
+**Pull requests target `victoria-base`.** It is the repository's default branch.
 
-Search the open [issues](https://git.getmandy.ch/Mandy/Mandy/issues) and
-[pull requests](https://git.getmandy.ch/Mandy/Mandy/pulls) first. For something large, open an issue that says you
+Search the open [issues](https://github.com/ponker/Victoria/issues) and
+[pull requests](https://github.com/ponker/Victoria/pulls) first. For something large, open an issue that says you
 are on it, or a draft pull request: that is the claim. For something small the pull request itself is enough. Found
 something that needs doing but won't do it yourself? Open an issue with where it is (file and line), why it matters
 and whether it needs game files or particular hardware. When two pull requests overlap anyway, the one that lands
@@ -58,7 +57,7 @@ first is merged and the other is asked to rebase or close.
 | `crates/victoria-menu`, `victoria-lua` | the F3 panel and F4 trainer menu; the Lua mods |
 | `shaders/replace` | hand-written replacement shaders (shipped compiled in `shader-replace`; `VICKI_SHADER_REPLACE=0` turns them off) |
 | `pipeline-recipes.bin` | the shipped pipeline recipes: keys, states and hashes only ([docs/pipeline-recipes.md](docs/pipeline-recipes.md)) |
-| `launcher/` | the Mandy launcher (Tauri 2: Svelte in `src/`, Rust in `src-tauri/`) |
+| `launcher/victoria-glass`, `launcher/rust-glass` | the Victoria launcher: its pages and the glass UI |
 | `locales/` | the runtime's translations (JSON) |
 | `mods/` | Lua mods kept with the source (example, autopilot, benchmark, test driver) |
 | `tools/` | `no-game-data`, the shader-replacement checks, measuring and report tools |
@@ -136,13 +135,13 @@ with what you tested and on which GPU and driver.
 - Fill in the [template](.github/PULL_REQUEST_TEMPLATE.md): `Depends on:`, what you tested and on which
   GPU, the shader cache impact, and whether it was AI-assisted.
 - Add a test that fails without the change and passes with it (not needed for documentation or translations).
-- Changes to the launcher (`launcher/`) need OreoFR's review or written OK before they are merged.
+- Changes to the launcher (`launcher/`) need the maintainer's review or written OK before they are merged.
 - Don't merge your own pull request, and don't post game content (logs that quote it, screenshots, shader dumps).
 
 ## Reporting a bug
 
 Search the open and recently closed issues first; if one matches, add your details there instead of opening another.
-A useful report gives the Mandy version, the GPU and driver, the Windows version, the console profile and settings,
+A useful report gives the Victoria version, the GPU and driver, the Windows version, the console profile and settings,
 whether the shader cache was new, and the zip of PC Setup's *Export logs* (or `victoria.exe zip-logs`), checked
 first: it must not hold game files. For a card reset (`0x887A0005`, `0x887A0006`), run once with
 `VICKI_D3D12_DRED=1`. See [docs/troubleshooting-and-crashes.md](docs/troubleshooting-and-crashes.md).
