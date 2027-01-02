@@ -511,7 +511,14 @@ impl Engine for Native {
 
     fn runs(&self, key: &str) -> Option<String> {
         match key {
-            "upscaler" => render::xess::status(),
+            "upscaler" => {
+                let said: Vec<String> = [render::xess::status(), render::anr::status()]
+                    .into_iter()
+                    .flatten()
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                (!said.is_empty()).then(|| said.join(" "))
+            }
             // (Off it says so itself, which the row does already.)
             "frame_generation" | "frame_generator" => Some(render::generate::status()).filter(|_| settings::wanted(victoria_native_game::settings::Target::FrameGeneration).is_some_and(|n| n > 0.0)),
             "total_frame_rate" => render::frames::all_status(),

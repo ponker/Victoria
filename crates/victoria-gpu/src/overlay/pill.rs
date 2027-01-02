@@ -175,7 +175,7 @@ pub(super) fn sized(size: Size) {
 
 /// The feature DLSS made last, while it is the upscaler that answers.
 pub(super) fn dlss_feature() -> Option<crate::dlss::Made> {
-    (crate::dlss::wanted() && crate::dlss::upscaler() == crate::dlss::DLSS)
+    (crate::dlss::wanted() && crate::dlss::upscaler_is_ngx())
         .then(crate::dlss::last_feature)
         .flatten()
 }

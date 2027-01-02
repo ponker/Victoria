@@ -781,9 +781,9 @@ fn reserve(room: u64) -> u64 {
 }
 
 /// Whether free memory is low enough that textures leaving the card are real pressure, not just the reserve being kept empty. The WDDM governor's tight
-/// state, or a use over its target, counts too (never with the governor off).
+/// state, or a use over its cache target, counts too (never with the governor off).
 fn under_pressure(room: u64, used: u64) -> bool {
-    under_pressure_with(room, used, super::governor::tight_on(used))
+    under_pressure_with(room, used, super::governor::cache_tight_on(used))
 }
 
 fn under_pressure_with(room: u64, used: u64, governed: bool) -> bool {

@@ -13,6 +13,7 @@ zlib-rs.workspace = true
 tracing.workspace = true
 victoria-core.workspace = true
 victoria-tracy.workspace = true
+victoria-vr.workspace = true
 anyhow.workspace = true
 victoria-formats.workspace = true
 victoria-menu.workspace = true

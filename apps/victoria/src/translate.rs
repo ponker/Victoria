@@ -173,6 +173,31 @@ struct Checks {
     host: Option<(Host, emit::HostShader)>,
 }
 
+/// The files of a complete game folder that hold shaders: the executable, the shader archive and the
+/// libraries beside them. The other archives, about 44 GB up to the size limit, hold none: all
+/// 25,985 containers of 1.0.2.1 are in these. Any other folder or file is read as asked.
+///
+/// Adapted from Vodka Continued (`fc639879`, GPL-3.0-or-later; `docs/credits.md`).
+fn shader_files(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut inputs = Vec::new();
+    for path in paths {
+        let main = ["game_scarlett_master.exe", "shaders.rpf"].map(|name| path.join(name));
+        let Some(files) = main.iter().all(|p| p.is_file()).then(|| std::fs::read_dir(&path).ok()).flatten() else {
+            inputs.push(path);
+            continue;
+        };
+        inputs.extend(main);
+        let mut libraries: Vec<_> = files
+            .flatten()
+            .map(|file| file.path())
+            .filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dll")))
+            .collect();
+        libraries.sort();
+        inputs.extend(libraries);
+    }
+    inputs
+}
+
 pub fn run(
     paths: Vec<PathBuf>,
     validate: bool,
@@ -182,6 +207,7 @@ pub fn run(
     jobs: Option<usize>,
 ) -> Result<()> {
     let paths = crate::default_paths(paths)?;
+    let paths = shader_files(paths);
     // As the layer does, with our replacements (`shader_replace`).
     shader_replace::open().map_err(anyhow::Error::msg)?;
     // `VICKI_HOST_MAX_WAVE=32`: translate as for a host whose waves have
@@ -387,7 +413,8 @@ pub fn precompile(paths: Vec<PathBuf>, jobs: Option<usize>, preparation: &Prepar
     let kept_in = cfg.cache_subdir("shaders")?;
     victoria_hle::modules::d3d12x::use_shader_cache(kept_in.clone(), crate::run::pipelines_folder()?);
     shader_replace::open().map_err(anyhow::Error::msg)?;
-    let paths = crate::default_paths(paths)?;
+    let named = crate::default_paths(paths)?;
+    let paths = shader_files(named.clone());
     let threads =
         jobs.unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()));
     let (started, from) = (std::time::Instant::now(), preparation.secs());
@@ -432,7 +459,7 @@ pub fn precompile(paths: Vec<PathBuf>, jobs: Option<usize>, preparation: &Prepar
                 Ok(data) => data,
                 Err(e) => {
                     // (One found in a folder may be another program's; one asked for by its name is the shaders.)
-                    if paths.contains(path) {
+                    if named.contains(path) {
                         unread = Some(anyhow::Error::from(e).context(format!("{} could not be read", path.display())));
                     }
                     gone_kb.store(before_kb + file_kb, Ordering::Relaxed);
@@ -1138,5 +1165,26 @@ mod tests {
         assert!(all_kept(0, 25_889, None, None).is_err(), "nothing translates on this PC");
         assert!(all_kept(0, 0, None, None).is_err(), "nothing was there to translate");
         assert!(all_kept(25_694, 195, Some(anyhow::anyhow!("held")), None).is_err());
+    }
+
+    #[test]
+    fn a_complete_game_folder_is_read_by_its_shader_files_only() {
+        let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("shader-files-{}-{nonce}", std::process::id()));
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        let file = |name: &str| {
+            std::fs::write(dir.join(name), name).unwrap();
+            dir.join(name)
+        };
+        let exe = file("game_scarlett_master.exe");
+        let (b, a) = (file("b.DLL"), file("a.dll"));
+        file("levels.rpf");
+        file("data/deep.dll");
+        // Not complete yet: read whole, as any folder.
+        assert_eq!(shader_files(vec![dir.clone()]), [dir.clone()]);
+        let archive = file("shaders.rpf");
+        let other = dir.join("levels.rpf");
+        assert_eq!(shader_files(vec![dir.clone(), other.clone()]), [exe, archive, a, b, other]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

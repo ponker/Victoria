@@ -232,7 +232,7 @@ pub(crate) fn inputs(
 pub(crate) fn runs() -> Option<bool> {
     asked().then(|| {
         wanted()
-            && crate::dlss::upscaler() == crate::dlss::DLSS
+            && crate::dlss::upscaler_is_ngx()
             && FELL_BACK.lock().unwrap_or_else(|e| e.into_inner()).is_none()
     })
 }
@@ -248,8 +248,8 @@ pub fn status() -> String {
     if BROKEN.load(Relaxed) {
         return "Failed earlier in this run: DLSS Super Resolution runs.".to_owned();
     }
-    if crate::dlss::upscaler() != crate::dlss::DLSS {
-        return "Runs only with DLSS as the upscaler.".to_owned();
+    if !crate::dlss::upscaler_is_ngx() {
+        return "Runs only with DLSS or ANR as the upscaler.".to_owned();
     }
     match *FELL_BACK.lock().unwrap_or_else(|e| e.into_inner()) {
         Some(why) => format!("DLSS Super Resolution this frame ({why})."),

@@ -55,6 +55,7 @@ pub mod threads;
 mod unheld;
 mod uploads;
 pub mod view_angle;
+mod vr_cam;
 pub(crate) mod waits;
 mod weather;
 mod weathers;
@@ -159,6 +160,12 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         effects::install(base, known(hooks.aim_vignette.as_ref(), "the dark corners while aiming")?)?;
         first_person::install(base, hooks)?;
         view_angle::install(base)?;
+        if victoria_vr::active() {
+            first_person::set(true);
+            if let Err(why) = vr_cam::install(base) {
+                tracing::warn!("{why}; head tracking is off");
+            }
+        }
         crowds::install(base, hooks)?;
         steady_places::install(crate::title::BUILD, base);
         car_detail::install(base, hooks)?;

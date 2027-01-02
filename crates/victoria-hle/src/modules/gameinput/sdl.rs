@@ -31,7 +31,7 @@ use std::sync::mpsc::{RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LoadLibraryExW, LoadLibraryW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
 };
@@ -123,21 +123,32 @@ const HINTS: [(&CStr, &CStr); 3] = [
 type Gamepad = *mut c_void;
 type Export = unsafe extern "system" fn() -> isize;
 
-/// The SDL functions used, with their signatures from SDL 3.4's headers.
+/// The SDL functions used, with their signatures from SDL 3.4's headers. The optional ones are
+/// absent from reduced SDL proxies (the G29 Vice adapter exports only the gamepad calls it uses):
+/// they are then `None`, and the features that need them (PlayStation detection, trigger motors,
+/// adaptive triggers, light bar) are off, while the pads themselves still read.
 macro_rules! api {
-    ($($field:ident: $name:literal => $ty:ty,)*) => {
+    (
+        required { $($req:ident: $rname:literal => $rty:ty,)* }
+        optional { $($opt:ident: $oname:literal => $oty:ty,)* }
+    ) => {
         struct Api {
-            $($field: $ty,)*
+            $($req: $rty,)*
+            $($opt: Option<$oty>,)*
         }
 
         impl Api {
             fn bind(find: impl Fn(&CStr) -> Result<Export, String>) -> Result<Api, String> {
                 Ok(Api {
-                    $($field: {
-                        let f = find($name)?;
+                    $($req: {
+                        let f = find($rname)?;
                         // SAFETY: SDL's export of that name, of that signature.
-                        unsafe { std::mem::transmute::<Export, $ty>(f) }
+                        unsafe { std::mem::transmute::<Export, $rty>(f) }
                     },)*
+                    $($opt: find($oname).ok().map(|f| {
+                        // SAFETY: as above.
+                        unsafe { std::mem::transmute::<Export, $oty>(f) }
+                    }),)*
                 })
             }
         }
@@ -145,31 +156,35 @@ macro_rules! api {
 }
 
 api! {
-    get_version: c"SDL_GetVersion" => unsafe extern "C" fn() -> c_int,
-    set_main_ready: c"SDL_SetMainReady" => unsafe extern "C" fn(),
-    set_hint: c"SDL_SetHint" => unsafe extern "C" fn(*const c_char, *const c_char) -> bool,
-    init: c"SDL_Init" => unsafe extern "C" fn(u32) -> bool,
-    quit: c"SDL_Quit" => unsafe extern "C" fn(),
-    get_error: c"SDL_GetError" => unsafe extern "C" fn() -> *const c_char,
-    free: c"SDL_free" => unsafe extern "C" fn(*mut c_void),
-    set_joystick_events_enabled: c"SDL_SetJoystickEventsEnabled" => unsafe extern "C" fn(bool),
-    set_gamepad_events_enabled: c"SDL_SetGamepadEventsEnabled" => unsafe extern "C" fn(bool),
-    update_gamepads: c"SDL_UpdateGamepads" => unsafe extern "C" fn(),
-    get_gamepads: c"SDL_GetGamepads" => unsafe extern "C" fn(*mut c_int) -> *mut u32,
-    open_gamepad: c"SDL_OpenGamepad" => unsafe extern "C" fn(u32) -> Gamepad,
-    close_gamepad: c"SDL_CloseGamepad" => unsafe extern "C" fn(Gamepad),
-    gamepad_connected: c"SDL_GamepadConnected" => unsafe extern "C" fn(Gamepad) -> bool,
-    get_gamepad_name: c"SDL_GetGamepadName" => unsafe extern "C" fn(Gamepad) -> *const c_char,
-    get_gamepad_button: c"SDL_GetGamepadButton" => unsafe extern "C" fn(Gamepad, c_int) -> bool,
-    get_gamepad_axis: c"SDL_GetGamepadAxis" => unsafe extern "C" fn(Gamepad, c_int) -> i16,
-    rumble_gamepad: c"SDL_RumbleGamepad" => unsafe extern "C" fn(Gamepad, u16, u16, u32) -> bool,
-    rumble_gamepad_triggers: c"SDL_RumbleGamepadTriggers" => unsafe extern "C" fn(Gamepad, u16, u16, u32) -> bool,
-    get_gamepad_properties: c"SDL_GetGamepadProperties" => unsafe extern "C" fn(Gamepad) -> u32,
-    get_boolean_property: c"SDL_GetBooleanProperty" => unsafe extern "C" fn(u32, *const c_char, bool) -> bool,
-    get_gamepad_vendor: c"SDL_GetGamepadVendor" => unsafe extern "C" fn(Gamepad) -> u16,
-    get_gamepad_product: c"SDL_GetGamepadProduct" => unsafe extern "C" fn(Gamepad) -> u16,
-    send_gamepad_effect: c"SDL_SendGamepadEffect" => unsafe extern "C" fn(Gamepad, *const c_void, c_int) -> bool,
-    set_gamepad_led: c"SDL_SetGamepadLED" => unsafe extern "C" fn(Gamepad, u8, u8, u8) -> bool,
+    required {
+        get_version: c"SDL_GetVersion" => unsafe extern "C" fn() -> c_int,
+        set_main_ready: c"SDL_SetMainReady" => unsafe extern "C" fn(),
+        set_hint: c"SDL_SetHint" => unsafe extern "C" fn(*const c_char, *const c_char) -> bool,
+        init: c"SDL_Init" => unsafe extern "C" fn(u32) -> bool,
+        quit: c"SDL_Quit" => unsafe extern "C" fn(),
+        get_error: c"SDL_GetError" => unsafe extern "C" fn() -> *const c_char,
+        free: c"SDL_free" => unsafe extern "C" fn(*mut c_void),
+        set_joystick_events_enabled: c"SDL_SetJoystickEventsEnabled" => unsafe extern "C" fn(bool),
+        set_gamepad_events_enabled: c"SDL_SetGamepadEventsEnabled" => unsafe extern "C" fn(bool),
+        update_gamepads: c"SDL_UpdateGamepads" => unsafe extern "C" fn(),
+        get_gamepads: c"SDL_GetGamepads" => unsafe extern "C" fn(*mut c_int) -> *mut u32,
+        open_gamepad: c"SDL_OpenGamepad" => unsafe extern "C" fn(u32) -> Gamepad,
+        close_gamepad: c"SDL_CloseGamepad" => unsafe extern "C" fn(Gamepad),
+        gamepad_connected: c"SDL_GamepadConnected" => unsafe extern "C" fn(Gamepad) -> bool,
+        get_gamepad_name: c"SDL_GetGamepadName" => unsafe extern "C" fn(Gamepad) -> *const c_char,
+        get_gamepad_button: c"SDL_GetGamepadButton" => unsafe extern "C" fn(Gamepad, c_int) -> bool,
+        get_gamepad_axis: c"SDL_GetGamepadAxis" => unsafe extern "C" fn(Gamepad, c_int) -> i16,
+        rumble_gamepad: c"SDL_RumbleGamepad" => unsafe extern "C" fn(Gamepad, u16, u16, u32) -> bool,
+    }
+    optional {
+        rumble_gamepad_triggers: c"SDL_RumbleGamepadTriggers" => unsafe extern "C" fn(Gamepad, u16, u16, u32) -> bool,
+        get_gamepad_properties: c"SDL_GetGamepadProperties" => unsafe extern "C" fn(Gamepad) -> u32,
+        get_boolean_property: c"SDL_GetBooleanProperty" => unsafe extern "C" fn(u32, *const c_char, bool) -> bool,
+        get_gamepad_vendor: c"SDL_GetGamepadVendor" => unsafe extern "C" fn(Gamepad) -> u16,
+        get_gamepad_product: c"SDL_GetGamepadProduct" => unsafe extern "C" fn(Gamepad) -> u16,
+        send_gamepad_effect: c"SDL_SendGamepadEffect" => unsafe extern "C" fn(Gamepad, *const c_void, c_int) -> bool,
+        set_gamepad_led: c"SDL_SetGamepadLED" => unsafe extern "C" fn(Gamepad, u8, u8, u8) -> bool,
+    }
 }
 
 impl Api {
@@ -186,8 +201,11 @@ impl Api {
         };
         let path = folder.join("SDL3.dll");
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-        // SAFETY: a terminated path.
-        let module = unsafe { LoadLibraryW(wide.as_ptr()) };
+        // SAFETY: a terminated path. A DLL with another beside it (G29 Vice's adapter and its SDL runtime) needs its own folder searched.
+        let mut module = unsafe { LoadLibraryW(wide.as_ptr()) };
+        if module.is_null() {
+            module = unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) };
+        }
         if module.is_null() {
             return Err(format!(
                 "SDL3.dll not loaded from {} ({}; VICKI_SDL_PATH names its folder)",
@@ -595,25 +613,28 @@ impl Thread<'_> {
             // SAFETY: an open gamepad.
             unsafe { (self.api.rumble_gamepad)(pad.gamepad, 0, 0, 0) };
             pad.rumble = None;
-            if let Some(TriggerMotors(Some(_))) = pad.trigger_motors.take() {
+            if let Some(TriggerMotors(Some(_))) = pad.trigger_motors.take()
+                && let Some(rumble) = self.api.rumble_gamepad_triggers
+            {
                 // SAFETY: an open gamepad.
-                unsafe { (self.api.rumble_gamepad_triggers)(pad.gamepad, 0, 0, 0) };
+                unsafe { rumble(pad.gamepad, 0, 0, 0) };
             }
             if pad.sony == Some(Sony::DualSense)
+                && let Some(effect) = self.api.send_gamepad_effect
                 && let Some(block) = playstation::trigger_effect_block(off)
             {
                 // SAFETY: an open gamepad and `block.len()` bytes.
-                unsafe {
-                    (self.api.send_gamepad_effect)(pad.gamepad, block.as_ptr().cast(), block.len() as c_int)
-                };
+                unsafe { effect(pad.gamepad, block.as_ptr().cast(), block.len() as c_int) };
                 pad.triggers = (off, Some(Instant::now()));
             }
             // The colour the PS5 build puts back, as the HID readers do
             // when they changed it.
-            if pad.lightbar.take().is_some() {
+            if pad.lightbar.take().is_some()
+                && let Some(led) = self.api.set_gamepad_led
+            {
                 let [red, green, blue] = playstation::LIGHTBAR_DEFAULT;
                 // SAFETY: an open gamepad.
-                unsafe { (self.api.set_gamepad_led)(pad.gamepad, red, green, blue) };
+                unsafe { led(pad.gamepad, red, green, blue) };
             }
         }
         if any {
@@ -670,17 +691,22 @@ impl Thread<'_> {
             // SAFETY: an open gamepad; its name or null.
             let name = unsafe { text((self.api.get_gamepad_name)(gamepad)) };
             let raw = Raw::read(&self.api, gamepad);
-            // SAFETY: an open gamepad.
-            let sony = unsafe {
-                Sony::of((self.api.get_gamepad_vendor)(gamepad), (self.api.get_gamepad_product)(gamepad))
+            // A reduced SDL (the G29 adapter) has no vendor or product queries: no PlayStation pad is detected there.
+            let sony = match (self.api.get_gamepad_vendor, self.api.get_gamepad_product) {
+                // SAFETY: an open gamepad.
+                (Some(vendor), Some(product)) => unsafe { Sony::of(vendor(gamepad), product(gamepad)) },
+                _ => None,
             };
             if sony.is_some() {
                 playstation::sdl_connected(true);
             }
             // SAFETY: an open gamepad and a terminated name; the default for a pad SDL has no properties of.
             let trigger_motors = sony.is_none()
-                && unsafe {
-                    (self.api.get_boolean_property)((self.api.get_gamepad_properties)(gamepad), CAP_TRIGGER_RUMBLE.as_ptr(), false)
+                && match (self.api.get_gamepad_properties, self.api.get_boolean_property) {
+                    (Some(properties), Some(flag)) => unsafe {
+                        flag(properties(gamepad), CAP_TRIGGER_RUMBLE.as_ptr(), false)
+                    },
+                    _ => false,
                 };
             tracing::info!(slot, trigger_motors, "host pads: connected: {name}");
             // (What was asked of the slot was for the pad before.)
@@ -777,6 +803,7 @@ impl Thread<'_> {
     /// The motors in the triggers of the pads that have them, at the levels the title asked for; still while the player uses
     /// the keyboard, as the body's.
     fn trigger_motors(&mut self) {
+        let Some(rumble) = self.api.rumble_gamepad_triggers else { return };
         let mut still = None;
         for (pad, levels) in self.pads.iter_mut().zip(&TRIGGER_LEVELS) {
             let Some((pad, motors)) = pad.as_mut().and_then(|pad| Some((pad.gamepad, pad.trigger_motors.as_mut()?))) else {
@@ -791,7 +818,7 @@ impl Thread<'_> {
             };
             let hold = if (left, right) == (0, 0) { 0 } else { RUMBLE_HOLD_MS };
             // SAFETY: an open gamepad.
-            let sent = unsafe { (self.api.rumble_gamepad_triggers)(pad, left, right, hold) };
+            let sent = unsafe { rumble(pad, left, right, hold) };
             if !sent && !self.trigger_rumble_refused {
                 self.trigger_rumble_refused = true;
                 tracing::warn!("host pads: SDL refused a rumble of the triggers: {}", self.api.error());
@@ -805,6 +832,7 @@ impl Thread<'_> {
     /// [`TRIGGERS_RESEND`] while one holds; a trigger whose effect ended is
     /// released.
     fn triggers(&mut self) {
+        let Some(effect) = self.api.send_gamepad_effect else { return };
         let wanted = playstation::triggers();
         for pad in self.pads.iter_mut().flatten() {
             if pad.sony != Some(Sony::DualSense) {
@@ -823,9 +851,7 @@ impl Thread<'_> {
                 continue;
             };
             // SAFETY: an open gamepad and `block.len()` bytes.
-            let done = unsafe {
-                (self.api.send_gamepad_effect)(pad.gamepad, block.as_ptr().cast(), block.len() as c_int)
-            };
+            let done = unsafe { effect(pad.gamepad, block.as_ptr().cast(), block.len() as c_int) };
             if !done && !self.effect_refused {
                 self.effect_refused = true;
                 tracing::warn!(
@@ -841,6 +867,7 @@ impl Thread<'_> {
     /// F1 sets ([`playstation::lightbar`]), as the HID readers send it,
     /// when it changes. With none, SDL's own colour stays.
     fn lightbar(&mut self) {
+        let Some(led) = self.api.set_gamepad_led else { return };
         let wanted = playstation::lightbar();
         for pad in self.pads.iter_mut().flatten() {
             let Some(colour @ [red, green, blue]) = lightbar_due(pad.sony, pad.lightbar, wanted) else {
@@ -848,7 +875,7 @@ impl Thread<'_> {
             };
             pad.lightbar = Some(colour);
             // SAFETY: an open gamepad.
-            let done = unsafe { (self.api.set_gamepad_led)(pad.gamepad, red, green, blue) };
+            let done = unsafe { led(pad.gamepad, red, green, blue) };
             if !done && !self.led_refused {
                 self.led_refused = true;
                 tracing::warn!(
@@ -894,6 +921,36 @@ fn pump() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reduced_sdl_without_the_optional_exports_still_binds() {
+        unsafe extern "system" fn dummy() -> isize {
+            0
+        }
+        let optional = [
+            "SDL_RumbleGamepadTriggers",
+            "SDL_GetGamepadProperties",
+            "SDL_GetBooleanProperty",
+            "SDL_GetGamepadVendor",
+            "SDL_GetGamepadProduct",
+            "SDL_SendGamepadEffect",
+            "SDL_SetGamepadLED",
+        ];
+        let api = Api::bind(|name| {
+            let name = name.to_str().unwrap_or_default();
+            if optional.contains(&name) {
+                Err(format!("{name} missing"))
+            } else {
+                Ok(dummy as Export)
+            }
+        })
+        .unwrap();
+        assert!(api.rumble_gamepad_triggers.is_none());
+        assert!(api.get_gamepad_vendor.is_none() && api.get_gamepad_product.is_none());
+        assert!(api.get_gamepad_properties.is_none() && api.get_boolean_property.is_none());
+        assert!(api.send_gamepad_effect.is_none() && api.set_gamepad_led.is_none());
+        assert_eq!(unsafe { (api.get_version)() }, 0);
+    }
 
     #[test]
     fn only_with_a_pad_open_is_sdl_asked_every_millisecond() {

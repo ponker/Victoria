@@ -20,6 +20,7 @@ victoria-lua.workspace = true
 victoria-menu.workspace = true
 victoria-ultrawide.workspace = true
 victoria-wide.workspace = true
+victoria-vr.workspace = true
 mimalloc.workspace = true
 anyhow.workspace = true
 blake3.workspace = true

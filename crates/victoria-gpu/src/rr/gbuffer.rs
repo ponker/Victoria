@@ -397,7 +397,7 @@ fn too_soon(bound_at: u64, next: u64) -> bool {
 pub(crate) fn let_go_too_soon(bound_at: u64) -> bool {
     too_soon(bound_at, super::next_upscale())
         && super::wanted()
-        && crate::dlss::upscaler() == crate::dlss::DLSS
+        && crate::dlss::upscaler_is_ngx()
         && copies_on()
 }
 

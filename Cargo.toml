@@ -17,6 +17,7 @@ victoria-pe = { path = "crates/victoria-pe" }
 victoria-loader = { path = "crates/victoria-loader" }
 victoria-hle = { path = "crates/victoria-hle" }
 victoria-gpu = { path = "crates/victoria-gpu" }
+victoria-vr = { path = "crates/victoria-vr" }
 victoria-shader = { path = "crates/victoria-shader" }
 victoria-formats = { path = "crates/victoria-formats" }
 victoria-pipeline = { path = "crates/victoria-pipeline" }

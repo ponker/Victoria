@@ -22,6 +22,8 @@ pub(crate) enum Who {
     Xess,
     /// DittoSR: a library with the same calls as AMD's.
     Ditto,
+    /// Apex Neural Rendering (ANR 0.2.1): its own `_nvngx.dll` as the NGX core.
+    Anr,
 }
 
 impl Who {
@@ -29,10 +31,11 @@ impl Who {
     fn there(self) -> bool {
         match self {
             Who::Own => true,
-            Who::Dlss => super::dlss::there(),
+            Who::Dlss => super::dlss::there() && !super::anr::loaded(),
             Who::Fsr => super::fsr::there(),
             Who::Xess => super::xess::there(),
             Who::Ditto => super::fsr::ditto_there(),
+            Who::Anr => super::anr::loaded(),
         }
     }
 
@@ -43,6 +46,7 @@ impl Who {
             Who::Fsr => "FSR",
             Who::Xess => "XeSS",
             Who::Ditto => "DittoSR",
+            Who::Anr => "ANR",
         }
     }
 }
@@ -52,7 +56,7 @@ const OURS: [Who; 2] = [Who::Dlss, Who::Fsr];
 
 /// Whether there is one of ours at all.
 pub(super) fn any() -> bool {
-    OURS.into_iter().chain([Who::Xess, Who::Ditto]).any(Who::there)
+    OURS.into_iter().chain([Who::Xess, Who::Ditto, Who::Anr]).any(Who::there)
 }
 
 /// An upscaler and how much of the output's width and height is drawn for it (bits of a float).
@@ -72,6 +76,7 @@ pub(crate) fn part_unsaid() -> f64 {
 const NOTHING: u32 = u32::MAX;
 const DITTO: u32 = 3;
 const XESS: u32 = 4;
+const ANR: u32 = 5;
 /// The number of the choice in the settings.
 static ASKED: AtomicU32 = AtomicU32::new(NOTHING);
 static ASKED_PART: AtomicU32 = AtomicU32::new(PART.to_bits());
@@ -81,12 +86,18 @@ static TAKEN: Mutex<Option<Choice>> = Mutex::new(None);
 /// An upscaler by its number in the settings (none: the best there is).
 pub(crate) fn ask(which: Option<u32>) {
     ASKED.store(which.unwrap_or(NOTHING), Relaxed);
-    // (Their libraries are only loaded for whoever wants them.)
+    // (Their libraries are only loaded for whoever wants them. ANR's core is
+    // loaded once at the start, so ANR chosen in play waits for the next start.)
     match which {
         Some(XESS) => super::xess::asked(),
         Some(DITTO) => super::fsr::ditto_asked(),
         _ => {}
     }
+}
+
+/// Whether the player asked for ANR (checked when the NGX core is prepared).
+pub(super) fn anr_asked() -> bool {
+    ASKED.load(Relaxed) == ANR
 }
 
 pub(crate) fn ask_part(part: Option<f64>) {
@@ -95,7 +106,7 @@ pub(crate) fn ask_part(part: Option<f64>) {
 
 /// Whether the player wants one of ours, as far as is known before there is a card: whether it is to be had shows later.
 pub(super) fn may_be_ours() -> bool {
-    matches!(ASKED.load(Relaxed), NOTHING | 1..=XESS)
+    matches!(ASKED.load(Relaxed), NOTHING | 1..=ANR)
 }
 
 /// Who that number means: one that is not to be had leaves the engine's own; XeSS and DittoSR, whose libraries the player may only be about to fetch,
@@ -106,6 +117,7 @@ fn meant(which: u32, there: impl Fn(Who) -> bool) -> Who {
         NOTHING => best(),
         XESS => Some(Who::Xess).filter(|&w| there(w)).or_else(best),
         DITTO => Some(Who::Ditto).filter(|&w| there(w)).or_else(best),
+        ANR => Some(Who::Anr).filter(|&w| there(w)).or_else(best),
         1 => Some(Who::Dlss),
         2 => Some(Who::Fsr),
         _ => None,
@@ -137,7 +149,7 @@ fn held<T>(lock: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
 fn taken() -> Choice {
     *held(&TAKEN).get_or_insert_with(|| {
         let first = asked();
-        super::rr::made_by(first.who == Who::Dlss);
+        super::rr::made_by(matches!(first.who, Who::Dlss | Who::Anr));
         first
     })
 }
@@ -163,10 +175,10 @@ pub(crate) fn to_be_ours() -> bool {
     asked().who != Who::Own
 }
 
-/// Whether that is DLSS; before the engine asks: whether it would be.
+/// Whether that is DLSS or ANR on its core; before the engine asks: whether it would be.
 pub(super) fn is_dlss() -> bool {
     let taken = *held(&TAKEN);
-    taken.unwrap_or_else(asked).who == Who::Dlss
+    matches!(taken.unwrap_or_else(asked).who, Who::Dlss | Who::Anr)
 }
 
 /// The same of AMD's FSR.
@@ -284,7 +296,7 @@ extern "system" fn resetting() {
     crate::engine::full_reflections::resetting();
     let wish = asked();
     let was = held(&TAKEN).replace(wish);
-    super::rr::made_by(wish.who == Who::Dlss);
+    super::rr::made_by(matches!(wish.who, Who::Dlss | Who::Anr));
     if was != Some(wish) {
         tracing::info!("upscaler: from now on {wish}");
     }
@@ -318,7 +330,7 @@ pub unsafe fn install(base: usize, hooks: &'static Hooks, kept: bool) -> Result<
     }
     tracing::info!("upscaler: {}", asked());
     // (Without rays it makes no picture, and the engine would keep a ray for each pixel for nothing: that stays until the game ends.)
-    if asked().who == Who::Dlss && super::rr::on() && super::light::rays() {
+    if matches!(asked().who, Who::Dlss | Who::Anr) && super::rr::on() && super::light::rays() {
         // SAFETY: by contract.
         unsafe { super::rr::filters_off(base) };
     }
@@ -352,9 +364,10 @@ mod tests {
     #[test]
     fn one_that_is_not_to_be_had_leaves_the_engine_s_own() {
         let all = [NOTHING, 0, 1, 2, 3, 4, 5];
-        assert_eq!(all.map(|n| meant(n, |_| true)), [Who::Dlss, Who::Own, Who::Dlss, Who::Fsr, Who::Ditto, Who::Xess, Who::Own]);
+        assert_eq!(all.map(|n| meant(n, |_| true)), [Who::Dlss, Who::Own, Who::Dlss, Who::Fsr, Who::Ditto, Who::Xess, Who::Anr]);
         // (A named one whose library is not there, or not yet, leaves what there would be without a choice.)
-        assert_eq!(all.map(|n| meant(n, |w| w == Who::Fsr)), [Who::Fsr, Who::Own, Who::Own, Who::Fsr, Who::Fsr, Who::Fsr, Who::Own]);
+        assert_eq!(all.map(|n| meant(n, |w| w == Who::Fsr)), [Who::Fsr, Who::Own, Who::Own, Who::Fsr, Who::Fsr, Who::Fsr, Who::Fsr]);
+        assert_eq!(all.map(|n| meant(n, |w| w == Who::Anr)), [Who::Own, Who::Own, Who::Own, Who::Own, Who::Own, Who::Own, Who::Anr]);
         assert_eq!(all.map(|n| meant(n, |_| false)), [Who::Own; 7]);
     }
 

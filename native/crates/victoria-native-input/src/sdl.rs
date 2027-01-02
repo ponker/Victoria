@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering::{Acquire, Release}};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LoadLibraryExW, LoadLibraryW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
 };
@@ -162,21 +162,32 @@ pub(crate) mod gyro;
 type Gamepad = *mut c_void;
 type Export = unsafe extern "system" fn() -> isize;
 
-/// The SDL functions used, with their signatures from SDL 3.4's headers.
+/// The SDL functions used, with their signatures from SDL 3.4's headers. The optional ones are
+/// absent from reduced SDL proxies (the G29 Vice adapter exports only the gamepad calls it uses):
+/// they are then `None`: the joystick listing and Steam Controller gyro are off, and a pad's family
+/// and ids fall back to [`Api::identify`], while the pads themselves still read.
 macro_rules! api {
-    ($($field:ident: $name:literal => $ty:ty,)*) => {
+    (
+        required { $($req:ident: $rname:literal => $rty:ty,)* }
+        optional { $($opt:ident: $oname:literal => $oty:ty,)* }
+    ) => {
         struct Api {
-            $($field: $ty,)*
+            $($req: $rty,)*
+            $($opt: Option<$oty>,)*
         }
 
         impl Api {
             fn bind(find: impl Fn(&CStr) -> Result<Export, String>) -> Result<Api, String> {
                 Ok(Api {
-                    $($field: {
-                        let f = find($name)?;
+                    $($req: {
+                        let f = find($rname)?;
                         // SAFETY: SDL's export of that name, of that signature.
-                        unsafe { std::mem::transmute::<Export, $ty>(f) }
+                        unsafe { std::mem::transmute::<Export, $rty>(f) }
                     },)*
+                    $($opt: find($oname).ok().map(|f| {
+                        // SAFETY: as above.
+                        unsafe { std::mem::transmute::<Export, $oty>(f) }
+                    }),)*
                 })
             }
         }
@@ -184,35 +195,39 @@ macro_rules! api {
 }
 
 api! {
-    get_version: c"SDL_GetVersion" => unsafe extern "C" fn() -> c_int,
-    set_main_ready: c"SDL_SetMainReady" => unsafe extern "C" fn(),
-    set_hint: c"SDL_SetHint" => unsafe extern "C" fn(*const c_char, *const c_char) -> bool,
-    init: c"SDL_Init" => unsafe extern "C" fn(u32) -> bool,
-    quit: c"SDL_Quit" => unsafe extern "C" fn(),
-    get_error: c"SDL_GetError" => unsafe extern "C" fn() -> *const c_char,
-    free: c"SDL_free" => unsafe extern "C" fn(*mut c_void),
-    set_joystick_events_enabled: c"SDL_SetJoystickEventsEnabled" => unsafe extern "C" fn(bool),
-    set_gamepad_events_enabled: c"SDL_SetGamepadEventsEnabled" => unsafe extern "C" fn(bool),
-    update_gamepads: c"SDL_UpdateGamepads" => unsafe extern "C" fn(),
-    get_gamepads: c"SDL_GetGamepads" => unsafe extern "C" fn(*mut c_int) -> *mut u32,
-    open_gamepad: c"SDL_OpenGamepad" => unsafe extern "C" fn(u32) -> Gamepad,
-    close_gamepad: c"SDL_CloseGamepad" => unsafe extern "C" fn(Gamepad),
-    gamepad_connected: c"SDL_GamepadConnected" => unsafe extern "C" fn(Gamepad) -> bool,
-    set_sensor: c"SDL_SetGamepadSensorEnabled" => unsafe extern "C" fn(Gamepad, c_int, bool) -> bool,
-    sensor_data: c"SDL_GetGamepadSensorData" => unsafe extern "C" fn(Gamepad, c_int, *mut f32, c_int) -> bool,
-    get_gamepad_path: c"SDL_GetGamepadPath" => unsafe extern "C" fn(Gamepad) -> *const c_char,
-    get_gamepad_name: c"SDL_GetGamepadName" => unsafe extern "C" fn(Gamepad) -> *const c_char,
-    get_gamepad_button: c"SDL_GetGamepadButton" => unsafe extern "C" fn(Gamepad, c_int) -> bool,
-    get_gamepad_axis: c"SDL_GetGamepadAxis" => unsafe extern "C" fn(Gamepad, c_int) -> i16,
-    rumble_gamepad: c"SDL_RumbleGamepad" => unsafe extern "C" fn(Gamepad, u16, u16, u32) -> bool,
-    get_gamepad_guid_for_id: c"SDL_GetGamepadGUIDForID" => unsafe extern "C" fn(u32) -> Guid,
-    get_gamepad_type_for_id: c"SDL_GetGamepadTypeForID" => unsafe extern "C" fn(u32) -> c_int,
-    get_gamepad_vendor_for_id: c"SDL_GetGamepadVendorForID" => unsafe extern "C" fn(u32) -> u16,
-    get_gamepad_product_for_id: c"SDL_GetGamepadProductForID" => unsafe extern "C" fn(u32) -> u16,
-    get_joysticks: c"SDL_GetJoysticks" => unsafe extern "C" fn(*mut c_int) -> *mut u32,
-    get_joystick_name_for_id: c"SDL_GetJoystickNameForID" => unsafe extern "C" fn(u32) -> *const c_char,
-    get_joystick_vendor_for_id: c"SDL_GetJoystickVendorForID" => unsafe extern "C" fn(u32) -> u16,
-    get_joystick_product_for_id: c"SDL_GetJoystickProductForID" => unsafe extern "C" fn(u32) -> u16,
+    required {
+        get_version: c"SDL_GetVersion" => unsafe extern "C" fn() -> c_int,
+        set_main_ready: c"SDL_SetMainReady" => unsafe extern "C" fn(),
+        set_hint: c"SDL_SetHint" => unsafe extern "C" fn(*const c_char, *const c_char) -> bool,
+        init: c"SDL_Init" => unsafe extern "C" fn(u32) -> bool,
+        quit: c"SDL_Quit" => unsafe extern "C" fn(),
+        get_error: c"SDL_GetError" => unsafe extern "C" fn() -> *const c_char,
+        free: c"SDL_free" => unsafe extern "C" fn(*mut c_void),
+        set_joystick_events_enabled: c"SDL_SetJoystickEventsEnabled" => unsafe extern "C" fn(bool),
+        set_gamepad_events_enabled: c"SDL_SetGamepadEventsEnabled" => unsafe extern "C" fn(bool),
+        update_gamepads: c"SDL_UpdateGamepads" => unsafe extern "C" fn(),
+        get_gamepads: c"SDL_GetGamepads" => unsafe extern "C" fn(*mut c_int) -> *mut u32,
+        open_gamepad: c"SDL_OpenGamepad" => unsafe extern "C" fn(u32) -> Gamepad,
+        close_gamepad: c"SDL_CloseGamepad" => unsafe extern "C" fn(Gamepad),
+        gamepad_connected: c"SDL_GamepadConnected" => unsafe extern "C" fn(Gamepad) -> bool,
+        get_gamepad_name: c"SDL_GetGamepadName" => unsafe extern "C" fn(Gamepad) -> *const c_char,
+        get_gamepad_button: c"SDL_GetGamepadButton" => unsafe extern "C" fn(Gamepad, c_int) -> bool,
+        get_gamepad_axis: c"SDL_GetGamepadAxis" => unsafe extern "C" fn(Gamepad, c_int) -> i16,
+        rumble_gamepad: c"SDL_RumbleGamepad" => unsafe extern "C" fn(Gamepad, u16, u16, u32) -> bool,
+    }
+    optional {
+        set_sensor: c"SDL_SetGamepadSensorEnabled" => unsafe extern "C" fn(Gamepad, c_int, bool) -> bool,
+        sensor_data: c"SDL_GetGamepadSensorData" => unsafe extern "C" fn(Gamepad, c_int, *mut f32, c_int) -> bool,
+        get_gamepad_path: c"SDL_GetGamepadPath" => unsafe extern "C" fn(Gamepad) -> *const c_char,
+        get_gamepad_guid_for_id: c"SDL_GetGamepadGUIDForID" => unsafe extern "C" fn(u32) -> Guid,
+        get_gamepad_type_for_id: c"SDL_GetGamepadTypeForID" => unsafe extern "C" fn(u32) -> c_int,
+        get_gamepad_vendor_for_id: c"SDL_GetGamepadVendorForID" => unsafe extern "C" fn(u32) -> u16,
+        get_gamepad_product_for_id: c"SDL_GetGamepadProductForID" => unsafe extern "C" fn(u32) -> u16,
+        get_joysticks: c"SDL_GetJoysticks" => unsafe extern "C" fn(*mut c_int) -> *mut u32,
+        get_joystick_name_for_id: c"SDL_GetJoystickNameForID" => unsafe extern "C" fn(u32) -> *const c_char,
+        get_joystick_vendor_for_id: c"SDL_GetJoystickVendorForID" => unsafe extern "C" fn(u32) -> u16,
+        get_joystick_product_for_id: c"SDL_GetJoystickProductForID" => unsafe extern "C" fn(u32) -> u16,
+    }
 }
 
 /// Why a pad SDL lists is left out, if it is: F1 > Controls' STADIA
@@ -240,8 +255,11 @@ impl Api {
         let path = named.into_iter().chain(beside).map(|folder| folder.join("SDL3.dll")).find(|path| path.is_file());
         let path = path.ok_or("there is no SDL3.dll beside the program")?;
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-        // SAFETY: a terminated path.
-        let module = unsafe { LoadLibraryW(wide.as_ptr()) };
+        // SAFETY: a terminated path. A DLL with another beside it (G29 Vice's adapter and its SDL runtime) needs its own folder searched.
+        let mut module = unsafe { LoadLibraryW(wide.as_ptr()) };
+        if module.is_null() {
+            module = unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) };
+        }
         if module.is_null() {
             return Err(format!("{} was not loaded: {}", path.display(), std::io::Error::last_os_error()));
         }
@@ -267,7 +285,19 @@ impl Api {
 
     /// Everything SDL sees that has sticks or buttons, the pads among them.
     fn joysticks(&self) -> Option<Vec<u32>> {
-        self.ids(self.get_joysticks)
+        let of = self.get_joysticks?;
+        self.ids(of)
+    }
+
+    /// A listed pad's family, ids and whether it is Steam Input's virtual pad. A reduced SDL (the
+    /// G29 adapter) has no per-id queries: it is then taken as an Xbox pad, which no filter leaves
+    /// out and which no Nintendo or PlayStation handling claims.
+    fn identify(&self, id: u32) -> (c_int, u16, u16, bool) {
+        let kind = self.get_gamepad_type_for_id.map_or(2, |f| unsafe { f(id) });
+        let vendor = self.get_gamepad_vendor_for_id.map_or(0, |f| unsafe { f(id) });
+        let product = self.get_gamepad_product_for_id.map_or(0, |f| unsafe { f(id) });
+        let steams = self.get_gamepad_guid_for_id.is_some_and(|f| steams(unsafe { f(id) }));
+        (kind, vendor, product, steams)
     }
 
     fn ids(&self, of: unsafe extern "C" fn(*mut c_int) -> *mut u32) -> Option<Vec<u32>> {
@@ -521,15 +551,16 @@ impl Thread {
         let Some(seen) = self.api.joysticks() else {
             return;
         };
+        let (Some(vendor_of), Some(product_of), Some(name_of)) = (
+            self.api.get_joystick_vendor_for_id,
+            self.api.get_joystick_product_for_id,
+            self.api.get_joystick_name_for_id,
+        ) else {
+            return;
+        };
         for id in unknown(&seen, pads, &mut self.unknown) {
             // SAFETY: an id SDL listed; plain queries, and a name of SDL's or null.
-            let (vendor, product, name) = unsafe {
-                (
-                    (self.api.get_joystick_vendor_for_id)(id),
-                    (self.api.get_joystick_product_for_id)(id),
-                    text((self.api.get_joystick_name_for_id)(id)),
-                )
-            };
+            let (vendor, product, name) = unsafe { (vendor_of(id), product_of(id), text(name_of(id))) };
             tracing::warn!(id, "pads: {vendor:04X}:{product:04X} is there, but SDL does not know it as a pad, so it is not read: {name}");
         }
     }
@@ -553,16 +584,7 @@ impl Thread {
             // SAFETY: an open gamepad.
             let connected = listed.contains(&pad.id) && unsafe { (self.api.gamepad_connected)(pad.gamepad) };
             let dropped = if redecide && connected {
-                let id = pad.id;
-                // SAFETY: an id SDL listed; plain queries.
-                let (kind, vendor, product, steams) = unsafe {
-                    (
-                        (self.api.get_gamepad_type_for_id)(id),
-                        (self.api.get_gamepad_vendor_for_id)(id),
-                        (self.api.get_gamepad_product_for_id)(id),
-                        steams((self.api.get_gamepad_guid_for_id)(id)),
-                    )
-                };
+                let (kind, vendor, product, steams) = self.api.identify(pad.id);
                 left_out(kind, vendor, product, pads::generic(), pads::stadia(), native_playstation() && !steams)
             } else {
                 None
@@ -594,15 +616,7 @@ impl Thread {
             let Some(slot) = self.pads.iter().position(Option::is_none) else {
                 return;
             };
-            // SAFETY: an id SDL listed; plain queries.
-            let (kind, vendor, product, steams) = unsafe {
-                (
-                    (self.api.get_gamepad_type_for_id)(id),
-                    (self.api.get_gamepad_vendor_for_id)(id),
-                    (self.api.get_gamepad_product_for_id)(id),
-                    steams((self.api.get_gamepad_guid_for_id)(id)),
-                )
-            };
+            let (kind, vendor, product, steams) = self.api.identify(id);
             if let Some(why) = left_out(kind, vendor, product, pads::generic(), pads::stadia(), native_playstation() && !steams) {
                 tracing::info!(id, "pads: {vendor:04X}:{product:04X} left out ({why})");
                 self.refused.push(id);
@@ -627,10 +641,10 @@ impl Thread {
             let raw = Raw::read(&self.api, gamepad, sony);
             let motion = victoria_native_grips::is_one(vendor, product).then(|| {
                 // SAFETY: an open gamepad, and SDL's own text of where it is.
-                let path = unsafe {
-                    let path = (self.api.get_gamepad_path)(gamepad);
+                let path = self.api.get_gamepad_path.and_then(|path_of| unsafe {
+                    let path = path_of(gamepad);
                     (!path.is_null()).then(|| text(path))
-                };
+                });
                 victoria_native_grips::opened(gamepad as usize, vendor, product, path);
                 crate::haptics::follow_grips();
                 gyro::Motion::new()
@@ -739,6 +753,40 @@ fn pump() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reduced_sdl_without_the_optional_exports_still_binds() {
+        unsafe extern "system" fn dummy() -> isize {
+            0
+        }
+        let optional = [
+            "SDL_SetGamepadSensorEnabled",
+            "SDL_GetGamepadSensorData",
+            "SDL_GetGamepadPath",
+            "SDL_GetGamepadGUIDForID",
+            "SDL_GetGamepadTypeForID",
+            "SDL_GetGamepadVendorForID",
+            "SDL_GetGamepadProductForID",
+            "SDL_GetJoysticks",
+            "SDL_GetJoystickNameForID",
+            "SDL_GetJoystickVendorForID",
+            "SDL_GetJoystickProductForID",
+        ];
+        let api = Api::bind(|name| {
+            let name = name.to_str().unwrap_or_default();
+            if optional.contains(&name) {
+                Err(format!("{name} missing"))
+            } else {
+                Ok(dummy as Export)
+            }
+        })
+        .unwrap();
+        assert!(api.get_joysticks.is_none() && api.joysticks().is_none());
+        assert!(api.get_gamepad_guid_for_id.is_none() && api.get_gamepad_type_for_id.is_none());
+        let (kind, vendor, product, steams) = api.identify(7);
+        assert_eq!((kind, vendor, product, steams), (2, 0, 0, false));
+        assert!(left_out(kind, vendor, product, false, false, true).is_none(), "a reduced SDL's pad is kept");
+    }
 
     #[test]
     fn steams_own_pad_is_known_by_its_own_numbers() {

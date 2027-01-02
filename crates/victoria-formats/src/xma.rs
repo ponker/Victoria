@@ -467,8 +467,41 @@ struct Codes {
     scale_rl: Vlc,
     coef: [Vlc; 2],
     vec4: Vlc,
+    vectors: Vec<[i8; 4]>,
     vec2: Vlc,
     vec1: Vlc,
+}
+
+// Direct vec4 codes are followed by one sign bit per nonzero magnitude.
+// Expand each leaf in wire order so one lookup consumes the whole vector.
+// The escape still delegates to the vec2 and vec1 tables.
+//
+// Adapted from Vodka Continued (`4f5fde4b`, Sinkleberg, GPL-3.0-or-later; `docs/credits.md`).
+fn signed_vectors() -> (Vlc, Vec<[i8; 4]>) {
+    let mut entries = Vec::new();
+    let mut vectors = Vec::new();
+    for (symbol, len) in VEC4_SYMS.into_iter().zip(VEC4_LENS) {
+        if symbol == 0 {
+            entries.push((-1, len));
+            continue;
+        }
+        let values = [12, 8, 4, 0].map(|shift| (((symbol - 1) >> shift) & 15) as i8);
+        let count = values.iter().filter(|&&v| v != 0).count() as u8;
+        for mut signs in 0..1 << count {
+            let mut signed = values;
+            for value in signed.iter_mut().rev() {
+                if *value != 0 {
+                    if signs & 1 == 0 {
+                        *value = -*value;
+                    }
+                    signs >>= 1;
+                }
+            }
+            entries.push((vectors.len() as i32, len + count));
+            vectors.push(signed);
+        }
+    }
+    (Vlc::new(entries.into_iter()), vectors)
 }
 
 fn codes() -> &'static Codes {
@@ -477,6 +510,7 @@ fn codes() -> &'static Codes {
         let pairs = |t: &'static [(u16, u8)], offset: i32| {
             Vlc::new(t.iter().map(move |&(s, l)| (s as i32 + offset, l)))
         };
+        let (vec4, vectors) = signed_vectors();
         Codes {
             scale: pairs(&SCALE, -60),
             scale_rl: pairs(&SCALE_RL, 0),
@@ -484,7 +518,8 @@ fn codes() -> &'static Codes {
                 Vlc::new(COEF0_SYMS.iter().zip(COEF0_LENS).map(|(&s, l)| (s as i32, l))),
                 pairs(&COEF1, 0),
             ],
-            vec4: Vlc::new(VEC4_SYMS.iter().zip(VEC4_LENS).map(|(&s, l)| (s as i32 - 1, l))),
+            vec4,
+            vectors,
             vec2: pairs(&VEC2, -1),
             vec1: pairs(&VEC1, 0),
         }
@@ -1203,9 +1238,9 @@ impl Decoder {
         let mut cur = 0;
         let mut num_zeros = 0;
         while (self.transmit_num_vec_coeffs || !rl_mode) && cur + 3 < ch.num_vec_coeffs {
-            let mut vals = [0u32; 4];
             let idx = codes.vec4.read(b);
-            if idx < 0 {
+            let vector = if idx < 0 {
+                let mut vals = [0u32; 4];
                 for i in (0..4).step_by(2) {
                     let idx = codes.vec2.read(b);
                     if idx < 0 {
@@ -1221,25 +1256,27 @@ impl Decoder {
                         vals[i + 1] = (idx & 0xf) as u32;
                     }
                 }
+                vals.map(|v| {
+                    if v == 0 || b.bit() {
+                        v as f32
+                    } else {
+                        -(v as f32)
+                    }
+                })
             } else {
-                vals = [
-                    (idx >> 12) as u32,
-                    ((idx >> 8) & 0xf) as u32,
-                    ((idx >> 4) & 0xf) as u32,
-                    (idx & 0xf) as u32,
-                ];
-            }
-            for v in vals {
-                if v != 0 {
-                    let negative = !b.bit();
-                    ch.coeffs[cur] = if negative { -(v as f32) } else { v as f32 };
-                    num_zeros = 0;
-                } else {
-                    ch.coeffs[cur] = 0.0;
-                    num_zeros += 1;
-                    rl_mode |= num_zeros > subframe_len >> 8;
+                codes.vectors[idx as usize].map(f32::from)
+            };
+            ch.coeffs[cur..cur + 4].copy_from_slice(&vector);
+            cur += 4;
+            if !self.transmit_num_vec_coeffs {
+                for v in vector {
+                    if v == 0.0 {
+                        num_zeros += 1;
+                        rl_mode |= num_zeros > subframe_len >> 8;
+                    } else {
+                        num_zeros = 0;
+                    }
                 }
-                cur += 1;
             }
             if b.overread() {
                 return Err(Error("vector coefficients"));
@@ -1461,27 +1498,16 @@ impl Decoder {
         // Where this subframe's samples go in the channel output.
         let at = offset + FRAME_SAMPLES / 2;
         if transmit_coeffs {
-            self.inverse_channel_transform();
+            self.dequantize();
             // Output in [-1, 1] for 16-bit streams.
             let scale = 2.0 / subframe_len as f32 / 32768.0;
-            let sfb = self.sfb_offsets[self.table_idx];
-            let mut tmp = [0f32; FRAME_SAMPLES];
-            let quants = quant_table();
             for i in 0..self.channels_for_cur_subframe {
                 let ch = &mut self.ch[self.channel_indexes[i]];
-                let sf = ch.saved_scale_factors[ch.scale_factors];
-                for band in 0..self.num_bands {
-                    let end = sfb[band + 1].min(subframe_len);
-                    let exp = ch.quant_step - (ch.max_scale_factor - sf[band]) * ch.scale_factor_step;
-                    let quant = quants
-                        .get((exp - QUANT_MIN) as usize)
-                        .copied()
-                        .unwrap_or_else(|| 10f32.powf(exp as f32 / 20.0));
-                    for (t, &c) in tmp[sfb[band]..end].iter_mut().zip(&ch.coeffs[sfb[band]..end]) {
-                        *t = c * quant;
-                    }
-                }
-                imdct_half(&tmp[..subframe_len], &mut ch.out[at..at + subframe_len], scale);
+                imdct_half(
+                    &ch.coeffs[..subframe_len],
+                    &mut ch.out[at..at + subframe_len],
+                    scale,
+                );
             }
         } else {
             for i in 0..self.channels_for_cur_subframe {
@@ -1515,23 +1541,46 @@ impl Decoder {
         Ok(())
     }
 
-    fn inverse_channel_transform(&mut self) {
-        if !self.transform || self.channels_for_cur_subframe != 2 {
-            return;
-        }
-        let sfb = self.sfb_offsets[self.table_idx];
-        let [a, b] = &mut self.ch;
-        for band in 0..self.num_bands {
-            let range = sfb[band]..sfb[band + 1].min(self.subframe_len);
-            if self.transform_band[band] {
-                for y in range {
-                    let (l, r) = (a.coeffs[y], b.coeffs[y]);
-                    (a.coeffs[y], b.coeffs[y]) = (l - r, l + r);
+    // Each channel's active coefficients are overwritten on the next
+    // subframe. Apply the stereo transform and gain in place in one pass.
+    fn dequantize(&mut self) {
+        let offsets = &self.sfb_offsets[self.table_idx][..=self.num_bands];
+        let quants = quant_table();
+        let gain = |ch: &Channel, band: usize| {
+            let sf = ch.saved_scale_factors[ch.scale_factors][band];
+            let exp = ch.quant_step - (ch.max_scale_factor - sf) * ch.scale_factor_step;
+            quants
+                .get((exp - QUANT_MIN) as usize)
+                .copied()
+                .unwrap_or_else(|| 10f32.powf(exp as f32 / 20.0))
+        };
+        if self.transform && self.channels_for_cur_subframe == 2 {
+            let [a, b] = &mut self.ch;
+            for (band, pair) in offsets.windows(2).enumerate() {
+                let (start, end) = (pair[0], pair[1]);
+                let (ql, qr) = (gain(a, band), gain(b, band));
+                let left = &mut a.coeffs[start..end];
+                let right = &mut b.coeffs[start..end];
+                if self.transform_band[band] {
+                    for (l, r) in left.iter_mut().zip(right) {
+                        (*l, *r) = ((*l - *r) * ql, (*l + *r) * qr);
+                    }
+                } else {
+                    for (l, r) in left.iter_mut().zip(right) {
+                        *l = (*l * (181.0 / 128.0)) * ql;
+                        *r = (*r * (181.0 / 128.0)) * qr;
+                    }
                 }
-            } else {
-                for y in range {
-                    a.coeffs[y] *= 181.0 / 128.0;
-                    b.coeffs[y] *= 181.0 / 128.0;
+            }
+        } else {
+            for &c in &self.channel_indexes[..self.channels_for_cur_subframe] {
+                let ch = &mut self.ch[c];
+                for (band, pair) in offsets.windows(2).enumerate() {
+                    let (start, end) = (pair[0], pair[1]);
+                    let q = gain(ch, band);
+                    for coeff in &mut ch.coeffs[start..end] {
+                        *coeff *= q;
+                    }
                 }
             }
         }
@@ -2136,13 +2185,20 @@ mod tests {
         put_at(&mut frame, &mut bw, 0xffff_ffff, bands as u32);
         let &(c0_end, c0_end_len, _) = c.coef[0].codes.iter().find(|c| c.2 == 1).unwrap();
         let &(c0_nz, c0_nz_len, _) = c.coef[0].codes.iter().find(|c| c.2 > 1).unwrap();
-        let &(v4_nz, v4_nz_len, v4_sym) = c.vec4.codes.iter().find(|c| c.2 > 0).unwrap();
-        let nz_v4: u32 = [0, 4, 8, 12].into_iter().filter(|sh| (v4_sym >> sh) & 0xf != 0).count() as u32;
+        // The vec4 table now holds each direct symbol with its sign suffix.
+        // Rebuild the same wire code the old test wrote: prefix + 0xA signs.
+        let pos = VEC4_SYMS.iter().position(|&s| s > 1).unwrap();
+        let v4_sym = i32::from(VEC4_SYMS[pos]) - 1;
+        let nz_v4 = [0, 4, 8, 12].into_iter().filter(|sh| (v4_sym >> sh) & 0xf != 0).count() as u32;
+        let v4_prefix_len = u32::from(VEC4_LENS[pos]);
+        let v4_prefix = VEC4_LENS[..pos].iter().fold(0u64, |code, &len| code + (1u64 << (32 - len as u32)));
+        let v4_len = v4_prefix_len + nz_v4;
+        let v4_signs = 0xAu64 & ((1u64 << nz_v4) - 1);
+        let v4_code = (v4_prefix | (v4_signs << (32 - v4_len))) as u32;
         for _ in 0..2 {
             put_at(&mut frame, &mut bw, 0, 1); // table=0
             for _ in 0..16 {
-                put_at(&mut frame, &mut bw, v4_nz >> (32 - v4_nz_len), v4_nz_len as u32);
-                put_at(&mut frame, &mut bw, 0xA & ((1 << nz_v4) - 1), nz_v4);
+                put_at(&mut frame, &mut bw, v4_code >> (32 - v4_len), v4_len);
             }
             for _ in 0..16 {
                 put_at(&mut frame, &mut bw, c0_nz >> (32 - c0_nz_len), c0_nz_len as u32);
@@ -3026,3 +3082,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod subframe_tests;

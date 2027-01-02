@@ -87,6 +87,7 @@ pub mod bvh;
 mod d3d12_runtime;
 mod driverthreads;
 mod driverwork;
+mod anr;
 pub mod dlss;
 pub mod dlssfg;
 /// DLSS Neural Rendering (DLSS 5) over the upscaled picture, where asked for.

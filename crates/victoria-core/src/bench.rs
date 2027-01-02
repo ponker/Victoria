@@ -1,19 +1,22 @@
 //! Victoria Mandy Bench defaults.
 //!
-//! The bench fork turns on three existing Mandy tunables before the runtime reads the
+//! The bench fork turns on five existing runtime tunables before the runtime reads the
 //! environment. A value that is already set in the environment wins, so launcher
 //! settings and direct starts can still override any default.
 //!
 //! - `VICKI_ALIAS_SHARE=1`: share the alias pool's host copies on every card.
 //! - `VICKI_KEPT_MIPS_MB=256`: keep at most 256 MiB of mip levels.
 //! - `VICKI_DRIVER_CACHE_TRIM=1`: trim the driver shader cache after startup.
+//! - `VICKI_RESIDENCY_TITLE_HEAP=1`: keep the title's 174 MB graphics heap at the
+//!   render targets' `HIGH` residency priority on a nearly full card.
 //! - `VICKI_MENU=0`: keep Mandy's built-in F4 trainer off; the bench's F4 menu is Menyoo DX12.
 
 /// The defaults this fork supplies, in the order [`missing_defaults`] returns them.
-pub const BENCH_DEFAULTS: [(&str, &str); 4] = [
+pub const BENCH_DEFAULTS: [(&str, &str); 5] = [
     ("VICKI_ALIAS_SHARE", "1"),
     ("VICKI_KEPT_MIPS_MB", "256"),
     ("VICKI_DRIVER_CACHE_TRIM", "1"),
+    ("VICKI_RESIDENCY_TITLE_HEAP", "1"),
     ("VICKI_MENU", "0"),
 ];
 
@@ -54,6 +57,7 @@ mod tests {
             vec![
                 ("VICKI_ALIAS_SHARE", "1"),
                 ("VICKI_DRIVER_CACHE_TRIM", "1"),
+                ("VICKI_RESIDENCY_TITLE_HEAP", "1"),
                 ("VICKI_MENU", "0"),
             ]
         );
@@ -65,9 +69,9 @@ mod tests {
     }
 
     #[test]
-    fn all_four_defaults_are_present() {
+    fn all_five_defaults_are_present() {
         let all = missing_defaults(|_| false);
         assert_eq!(all, BENCH_DEFAULTS.to_vec());
-        assert_eq!(all.len(), 4);
+        assert_eq!(all.len(), 5);
     }
 }

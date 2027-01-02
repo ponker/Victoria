@@ -8,13 +8,13 @@
 
 To run the game, you need **two things**:
 1. **Your unpacked game folder** containing `game_scarlett_master.exe`, the `.rpf` archives (`appdata0.rpf`, `common.rpf`, `levels.rpf`, etc.), and `data\ttdb\graphics\ttdb_graphics.ttpf` (`34,411,776` bytes).
-2. **The Victoria package folder** from `Victoria-v2.2.5-win64.zip`: the launcher (`Victoria Launcher.exe`), the runtime (`victoria.exe`), the runtime packages (`dlss\`, `streamline\`, `fsr\`, `mfg\`, `dlss-nr-compat\`, `d3d12\`, `SDL3.dll`), `shader-replace\`, `pipeline-recipes.bin`, VISE, Menyoo DX12 and ViceHook.
+2. **The Victoria package folder** from `Victoria-v2.2.5-win64.zip`: the launcher (`Victoria Launcher.exe`), the runtime (`victoria.exe`), the runtime packages (`dlss\`, `streamline\`, `fsr\`, `mfg\`, `dlss-nr-compat\`, `d3d12\`, `SDL3.dll`), `shader-replace\`, `pipeline-recipes.bin`, VISE, Menyoo DX12, ViceHook, the experimental native engine (`native\`) and the G29 Vice wheel mod (`G29-Vice\`, `mods\G29Menu.asi`).
 
 > [!WARNING]
 > **Download the `Victoria-v2.2.5-win64.zip` release package (not "Source code (zip)")!**
 > Get it from the releases page for a first install and extract the whole archive into a folder of its own. A newer package is extracted over the same folder; saves and caches in `%LOCALAPPDATA%\Victoria` are kept.
 
-Expected package layout (the bench root has the same layout):
+Expected package layout:
 ```text
 Victoria-v2.2.5-win64\
 ├── Victoria Launcher.exe   (start this: game folder, settings, PC Setup, Mods, VISE, Benchmark, Log, About)
@@ -22,16 +22,20 @@ Victoria-v2.2.5-win64\
 ├── pipeline-recipes.bin    (shipped pipeline list; first-start needs it beside victoria.exe)
 ├── shader-replace\         (shader replacements read beside victoria.exe)
 ├── controls.ini            (optional — copy docs\controls.example.ini here)
-├── mods\                   (Menyoo DX12, ViceHook.dll, Lua mods: autopilot, speedometer, gate_driver, victoria_benchmark, example_lua)
+├── mods\                   (Menyoo DX12, ViceHook.dll, G29Menu.asi, Lua mods: autopilot, speedometer, gate_driver, victoria_benchmark, example_lua)
+├── G29-Vice\               (G29 wheel mod runtime SDL adapter and SDL 3.4.22 runtime, notes and modified plugin source)
 ├── menyooStuff\            (Menyoo DX12 settings, themes, languages)
 ├── plugins\                (VISE plugins: .asi)
 ├── scripts\                (VISE Lua scripts: .luau)
 ├── xinput1_4.dll, vise_core.dll, vise.ini   (VISE)
+├── native\                 (experimental native engine: victoria-native.exe, victoria_native.dll, make-pack.exe)
 ├── d3d12\                  (D3D12Core.dll, d3d12SDKLayers.dll: Agility SDK)
 ├── dlss\, streamline\, fsr\, mfg\, dlss-nr-compat\   (upscaling, frame generation)
 ├── SDL3.dll                (optional controller reader)
-├── assets\, docs\, licenses\, source\
+├── assets\, docs\, licenses\, launcher\
 ```
+
+ANR 0.2.1 is not in the package: to use the ANR upscaler, copy `_nvngx.dll` and the `anr\` folder from Apex Compute's ANR v0.2.1 release beside `victoria.exe`, then pick `anr` in F1 (or set `VICKI_UPSCALER=anr`) and restart. XeSS (`libxess.dll`) and DittoSR are also optional and not included.
 
 The launcher and the runtime keep their state outside that folder:
 - **Data, cache, logs:** `%LOCALAPPDATA%\Victoria\` (`data\`, `cache\`, `logs\`, `d3d12\`); `mods\` there is the per-user mod folder.

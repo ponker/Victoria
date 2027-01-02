@@ -93,18 +93,21 @@ mod wanted_tests {
         for off in ["off", " OFF ", "0", " 0 "] {
             assert!(!wanted_for(Some(off)), "{off:?}");
         }
-        for on in ["dlss", "fsr", "dittosr", "xess", "1", "2", "3", "4", ""] {
+        for on in ["dlss", "fsr", "dittosr", "xess", "anr", "1", "2", "3", "4", "5", ""] {
             assert!(wanted_for(Some(on)), "{on:?}");
         }
     }
 }
 
-/// The upscalers: the title's own (TAA2), DLSS, FSR, DittoSR, XeSS.
+/// The upscalers: the title's own (TAA2), DLSS, FSR, DittoSR, XeSS, ANR.
 pub const OWN: u32 = 0;
 pub const DLSS: u32 = 1;
 pub const FSR: u32 = 2;
 pub const DITTO: u32 = 3;
 pub const XESS: u32 = 4;
+/// Apex Neural Rendering (ANR 0.2.1): its standalone `_nvngx.dll` as the NGX
+/// core, in NVIDIA's place ([`crate::anr`]).
+pub const ANR: u32 = 5;
 /// Asked for: the default ([`ask_upscaler`]).
 const DEFAULT: u32 = u32::MAX;
 
@@ -144,7 +147,8 @@ const GRID: i32 = 16;
 /// Whether `upscaler` can answer in this run.
 fn ready(upscaler: u32) -> bool {
     match upscaler {
-        DLSS => NGX.get().is_some(),
+        DLSS => NGX.get().is_some() && !crate::anr::loaded(),
+        ANR => NGX.get().is_some() && crate::anr::loaded(),
         FSR => crate::fsr::ready(crate::ffx::Library::Amd),
         DITTO => crate::fsr::ready(crate::ffx::Library::Ditto),
         XESS => crate::xess::ready(),
@@ -158,6 +162,7 @@ fn name(upscaler: u32) -> &'static str {
         FSR => "FSR",
         DITTO => "DittoSR",
         XESS => "XeSS",
+        ANR => "ANR",
         _ => "the title's own",
     }
 }
@@ -177,7 +182,20 @@ fn asked_upscaler() -> u32 {
     if asked == XESS && !ready(XESS) {
         return without_xess(TAKEN.load(Relaxed), ready);
     }
+    if asked == ANR && !ready(ANR) {
+        return without_anr(TAKEN.load(Relaxed), ready);
+    }
     answering(asked, ready)
+}
+
+/// What answers while ANR, asked for, cannot load in play (its core is loaded
+/// only at the start): what the title was answered with (`taken`), so that
+/// nothing is made anew for it, else the default.
+fn without_anr(taken: u64, ready: impl Fn(u32) -> bool) -> u32 {
+    match upscaler_of(taken) {
+        before if taken != NOT_TAKEN && before != ANR && ready(before) => before,
+        _ => answering(DEFAULT, ready),
+    }
 }
 
 /// What answers while XeSS, asked for, cannot (its library is still loading,
@@ -201,7 +219,7 @@ fn answering(asked: u32, ready: impl Fn(u32) -> bool) -> u32 {
 
 #[cfg(test)]
 mod answering_tests {
-    use super::{DEFAULT, DITTO, DLSS, FSR, NOT_TAKEN, OWN, UPSCALER_SHIFT, XESS, answering, without_xess};
+    use super::{ANR, DEFAULT, DITTO, DLSS, FSR, NOT_TAKEN, OWN, UPSCALER_SHIFT, XESS, answering, without_anr, without_xess};
 
     #[test]
     fn dlss_asked_and_not_there_leaves_it_to_fsr() {
@@ -226,6 +244,23 @@ mod answering_tests {
         }
         // The card it is made for has none by default either: its own upscaler stays the title's.
         assert_eq!(answering(DEFAULT, |u| u == XESS), OWN);
+    }
+
+    #[test]
+    fn anr_answers_by_name_alone_and_falls_back_where_its_core_is_not_loaded() {
+        let all = |_: u32| true;
+        assert_eq!(answering(ANR, all), ANR);
+        for asked in [DEFAULT, DLSS, FSR, DITTO, XESS, OWN] {
+            assert_ne!(answering(asked, all), ANR);
+        }
+        let taken = |upscaler: u32| u64::from(upscaler) << UPSCALER_SHIFT | 0x3F00_0000;
+        let ngx_only = |list: &'static [u32]| move |u: u32| u == OWN || list.contains(&u);
+        for before in [DLSS, FSR, DITTO, OWN] {
+            assert_eq!(without_anr(taken(before), ngx_only(&[DLSS, FSR, DITTO])), before);
+        }
+        assert_eq!(without_anr(NOT_TAKEN, ngx_only(&[DLSS, FSR])), DLSS);
+        assert_eq!(without_anr(taken(ANR), ngx_only(&[FSR])), FSR);
+        assert_eq!(without_anr(taken(ANR), ngx_only(&[])), OWN);
     }
 
     #[test]
@@ -270,7 +305,7 @@ pub fn by_default() -> u32 {
 /// `None` (or any other number) for the default. From any thread, taken at the
 /// title's frame reset (module comment); XeSS once its library is loaded.
 pub fn ask_upscaler(which: Option<u32>) {
-    let which = which.filter(|w| matches!(*w, OWN | DLSS | FSR | DITTO | XESS)).unwrap_or(DEFAULT);
+    let which = which.filter(|w| matches!(*w, OWN | DLSS | FSR | DITTO | XESS | ANR)).unwrap_or(DEFAULT);
     ASKED_UPSCALER.store(which, Relaxed);
     if which == XESS {
         crate::xess::asked();
@@ -516,6 +551,9 @@ pub fn status() -> String {
     if asked == XESS {
         said.extend(crate::xess::status());
     }
+    if asked == ANR {
+        said.extend(crate::anr::status());
+    }
     if matches!(asked, DLSS | FSR | DITTO) && !ready(asked) {
         let why = MISSING[asked as usize - 1]
             .get()
@@ -535,6 +573,7 @@ pub fn status() -> String {
         }
         taken => match upscaler_of(if taken == NOT_TAKEN { asked_for() } else { taken }) {
             DLSS => said.push(victoria_core::i18n::text("status.dlss_answers").to_owned()),
+            ANR => said.push(crate::anr::answers()),
             DITTO => said.push(match crate::fsr::version(crate::ffx::Library::Ditto) {
                 Some(v) => victoria_core::i18n::format("status.ditto_version_answers", &[&v]),
                 None => victoria_core::i18n::text("status.ditto_answers").to_owned(),
@@ -649,6 +688,11 @@ pub(crate) fn upscaler() -> u32 {
         NOT_TAKEN => asked_for(),
         taken => taken,
     })
+}
+
+/// Whether an NGX upscaler answers: DLSS, or ANR on its core in DLSS's place.
+pub(crate) fn upscaler_is_ngx() -> bool {
+    matches!(upscaler(), DLSS | ANR)
 }
 
 /// DLSS or FSR answers as the title was last told, or as asked before it
@@ -1463,8 +1507,48 @@ fn preset_name(preset: u32) -> String {
 /// Err: why DLSS is not used.
 pub fn prepare() -> Result<String, String> {
     let _zone = victoria_tracy::zone!("upscaler: prepare");
-    let host = crate::host::host().ok_or("no host D3D12 device")?;
+    if ASKED_UPSCALER.load(Relaxed) == ANR {
+        match crate::anr::core_path() {
+            Some(path) => {
+                let core = path.display().to_string();
+                match load_core_at(&path).and_then(|module| bring_up(module, core.clone())) {
+                    Ok(line) => {
+                        crate::anr::note_loaded();
+                        tracing::info!("upscaler: ANR answers on its own NGX core ({core})");
+                        return Ok(line);
+                    }
+                    Err(why) => {
+                        tracing::warn!("upscaler: ANR could not start ({why}); NVIDIA's DLSS is tried");
+                        crate::anr::note_failed(&why);
+                    }
+                }
+            }
+            None => crate::anr::note_missing(),
+        }
+    }
     let (module, core) = load_core()?;
+    bring_up(module, core)
+}
+
+/// Loads one `_nvngx.dll` by its path (ANR's, or the driver's), with its own
+/// folder searched for what it loads.
+fn load_core_at(path: &std::path::Path) -> Result<usize, String> {
+    use windows_sys::Win32::System::LibraryLoader::{LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
+    let text = path.to_string_lossy();
+    let w = wide(&text);
+    // SAFETY: a terminated path; the library stays loaded for the run.
+    let module = unsafe { LoadLibraryExW(w.as_ptr(), std::ptr::null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH) };
+    if module.is_null() {
+        Err(format!("{text} could not be loaded"))
+    } else {
+        Ok(module as usize)
+    }
+}
+
+/// Initialises the NGX core in `module` with the host's device, checks what
+/// it offers, and keeps its exports for the run.
+fn bring_up(module: usize, core: String) -> Result<String, String> {
+    let host = crate::host::host().ok_or("no host D3D12 device")?;
     let init = export(module, c"NVSDK_NGX_D3D12_Init_ProjectID")?;
     let get_capability = export(module, c"NVSDK_NGX_D3D12_GetCapabilityParameters")?;
     let allocate = export(module, c"NVSDK_NGX_D3D12_AllocateParameters")?;
@@ -2046,7 +2130,7 @@ pub extern "system" fn query(context: *mut *mut c_void, desc: *mut u8) -> u32 {
     }
     // SAFETY: the title's slot, holding what `create_context` wrote.
     let ctx = if context.is_null() { std::ptr::null_mut() } else { unsafe { context.read() } };
-    let mut by_dlss = upscaler_of(TAKEN.load(Relaxed)) == DLSS;
+    let mut by_dlss = matches!(upscaler_of(TAKEN.load(Relaxed)), DLSS | ANR);
     if !ctx.is_null() {
         // SAFETY: made by `create_context`, alive until the title destroys
         // it.

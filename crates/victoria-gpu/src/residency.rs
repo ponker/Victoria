@@ -40,7 +40,8 @@
 //! (GPL-3.0-or-later, `docs/credits.md`); not measured yet, so not the default.
 //!
 //! `VICKI_RESIDENCY_TITLE_HEAP=1` ([`title_heap`]) does it for one of them alone, the
-//! copy of the title's graphics heap, by the rank of the targets.
+//! copy of the title's graphics heap, by the rank of the targets. The Victoria bench
+//! defaults set it; set `VICKI_RESIDENCY_TITLE_HEAP=0` to keep the earlier rank.
 //!
 //! Enabled by default; set `VICKI_RESIDENCY_PRIORITY=0` (or `off`/`false`/`no`)
 //! to disable for A/B testing: the heaps then rank with the streamed textures too, which
@@ -205,9 +206,9 @@ pub(crate) fn alias_pool() -> bool {
 
 /// The rank of the heap of the title's graphics heap's copy (174 MB that the shaders
 /// of every frame read: `Host::uav_buffer_in_heap`, `Host::uav_buffer_in_mapped_heap`):
-/// [`Priority::Critical`] with `VICKI_RESIDENCY_TITLE_HEAP=1`, else
-/// [`Priority::Elevated`] as before (off by default until measured here; needs
-/// `VICKI_RESIDENCY_PRIORITY` on).
+/// [`Priority::Critical`] with `VICKI_RESIDENCY_TITLE_HEAP=1` (the Victoria bench
+/// defaults set it), else [`Priority::Elevated`] as before (off in the runtime by
+/// default until measured here; needs `VICKI_RESIDENCY_PRIORITY` on).
 ///
 /// Windows has classes of priority, and counts a value between two of them as the lower
 /// one: `Elevated` is `NORMAL` to it, the cold textures' class. Seen here too, outside the

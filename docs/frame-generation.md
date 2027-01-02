@@ -127,7 +127,7 @@ on the picture (`crates/victoria-gpu/src/fg_low.rs`), once a run and 20 s in all
 
 It goes by the title's own frames and by what the generator says it shows, so it is the same for DLSS (Streamline's or
 victoria's own path), FSR, MVFG, DittoSR and XeFG. What generates outside victoria is not seen: NVIDIA's Smooth Motion
-(turned on in the driver) and OptiScaler alone say nothing here, and F3 does not count their frames. With one of them
+(turned on in the driver) and OptiScaler alone say nothing here, and the performance overlay (F11) does not count their frames. With one of them
 *and* victoria's own generation on, the notice still goes by the title's real frames, and names victoria's factor alone.
 
 The notices of a generator that does not start name one that can: FSR, else MVFG, else F1's line that says why. XeFG

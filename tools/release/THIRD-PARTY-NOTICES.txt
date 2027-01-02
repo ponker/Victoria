@@ -34,6 +34,10 @@ MODS, TRAINER AND PLUGINS
       licenses\ViceHook_NOTICE.txt, licenses\ViceHook.txt
   Menyoo DX12 (mods\MenyooDX12.dll; https://github.com/joeplenty/menyoo-dx12, MIT; Victoria reskin)
       mods\MENYOO-LICENSE.txt
+  G29 Vice (G29-Vice\runtime\SDL3.dll, G29-SdlRuntime_3_4_22.dll; G29-Vice\src-victoria\; mods\G29Menu.asi)
+      Based on shiido-dev/g29-vice (G29-Vice\README.md, NOTICE.md, VICTORIA.md); SDL 3.4.22 zlib
+      licence (licenses\SDL3_LICENSE.txt); gearbox hook adapted from Leonida ShiftWorks (MIT) and
+      Wheel Bridge (GPL-3.0); see docs\credits.md
   VISE community plugins and Lua mods (plugins\mandy-love.asi, mandy-voice.asi,
   protagonist-swap.ini; mods\autopilot, example_lua, gate_driver, victoria_benchmark, speedometer)
       They keep the terms of their authors (see docs\credits.md).

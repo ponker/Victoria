@@ -463,7 +463,7 @@ mod tests {
         assert_eq!(c.layout(), Layout::Classic);
         let keys = ["sprint", "crouch", "reload", "enter_vehicle", "flight_throttle_up", "pause", "map", "menu_key"].map(|k| c.keys_of(k));
         assert_eq!(keys, ["Space", "Shift", "Ctrl", "F, E", "Mouse1, NumAdd", "P", "none", "F1"]);
-        assert_eq!(c.functions(), Functions { first_person: 0x76, trainer: 0x73, menu: 0x70, panel: 0x72 });
+        assert_eq!(c.functions(), Functions { first_person: 0x76, trainer: 0x73, menu: 0x70, panel: 0x7A });
         assert!(c.keyboard_driving());
         let whole = c.whole();
         for line in ["sprint = Space", "crouch = Shift", "flight_throttle_up = Mouse1, 0x6B", "map = none", "sensitivity = 1", "keyboard_driving = 1", "vehicle_auto_center = auto"] {
@@ -809,6 +809,6 @@ mod tests {
         let c = of(&at, None);
         assert_eq!(c.refused("panel_key", b'W'), Some("look.key.function_only"));
         assert_eq!((c.refused("panel_key", 0x70), c.refused("panel_key", 0x74)), (Some("look.key.taken"), Some("look.key.taken")));
-        assert_eq!((c.refused("panel_key", 0x78), c.refused("horn", b'W')), (None, None));
+        assert_eq!((c.refused("panel_key", 0x72), c.refused("horn", b'W')), (None, None));
     }
 }

@@ -27,6 +27,7 @@ victoria-native-usual.workspace = true
 victoria-sooner.workspace = true
 victoria-time-left.workspace = true
 victoria-wide.workspace = true
+victoria-vr.workspace = true
 memchr.workspace = true
 tracing.workspace = true
 zlib-rs.workspace = true

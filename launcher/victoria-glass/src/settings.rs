@@ -461,7 +461,7 @@ fn normalise_runtime_value(key: &str, value: &str) -> String {
         },
         "reflex" => ["off", "on", "boost"].contains(&v.to_ascii_lowercase().as_str()).then(|| v.to_ascii_lowercase()).unwrap_or_default(),
         "frame_generator" => ["dlss", "fsr", "mvfg", "ditto"].contains(&v.to_ascii_lowercase().as_str()).then(|| v.to_ascii_lowercase()).unwrap_or_default(),
-        "upscaler" => ["off", "dlss", "fsr", "dittosr"].contains(&v.to_ascii_lowercase().as_str()).then(|| v.to_ascii_lowercase()).unwrap_or_default(),
+        "upscaler" => ["off", "dlss", "fsr", "dittosr", "xess", "anr"].contains(&v.to_ascii_lowercase().as_str()).then(|| v.to_ascii_lowercase()).unwrap_or_default(),
         "texture_detail" => match v.to_ascii_lowercase().as_str() { "full" | "1 level down" | "2 levels down" => v.to_ascii_lowercase(), _ => String::new() },
         "hud_placement" => ["centered", "screen edges"].contains(&v.to_ascii_lowercase().as_str()).then(|| v.to_ascii_lowercase()).unwrap_or_default(),
         "fg_backend" => ["ngx", "streamline"].contains(&v.to_ascii_lowercase().as_str()).then(|| v.to_ascii_lowercase()).unwrap_or_default(),
@@ -511,7 +511,7 @@ pub fn normalise_runtime(runtime: &mut RuntimeSettings) {
 pub fn runtime_choices(key: &str) -> &'static [&'static str] {
     match key {
         "frame_rate" => &["", "15", "20", "25", "30", "40", "60", "75", "90", "100", "120", "144", "165", "240", "360", "unlimited"],
-        "upscaler" => &["", "off", "dlss", "fsr", "dittosr"],
+        "upscaler" => &["", "off", "dlss", "fsr", "dittosr", "xess", "anr"],
         "upscaler_mode" => &["", "native", "ultra quality", "quality", "balanced", "performance", "ultra performance"],
         "upscaler_sharpening" => &["", "off", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1"],
         "ray_reconstruction" => &["", "off", "on"],
@@ -781,6 +781,8 @@ pub struct Settings {
     pub precompile_all: bool,
     /// "classic" (the usual engine) or "native" (the experimental native engine).
     pub engine: String,
+    /// VR mode: PLAY sets `VICKI_VR=1`: Classic presents a head-tracked stereo VR view; Native a virtual screen.
+    pub vr: bool,
     pub skip_intro: bool,
     pub use_eight_pipeline_workers: bool,
     pub series_x: bool,
@@ -825,6 +827,7 @@ impl Default for Settings {
             precompile: true,
             precompile_all: false,
             engine: "classic".into(),
+            vr: false,
             skip_intro: true,
             use_eight_pipeline_workers: false,
             series_x: false,
@@ -939,6 +942,7 @@ impl Settings {
             precompile: flag("precompile", true),
             precompile_all: flag("precompile_all", false),
             engine: text("engine").unwrap_or_else(|| "classic".into()),
+            vr: flag("vr", false),
             skip_intro: flag("skip_intro", true),
             use_eight_pipeline_workers: flag("use_eight_pipeline_workers", false),
             series_x: flag("series_x", false),
@@ -1309,6 +1313,19 @@ mod tests {
         assert_eq!(settings.fg_limit, "");
         assert_eq!(settings.language, "");
         assert_eq!(settings.engine, "classic");
+        assert!(!settings.vr);
+    }
+
+    #[test]
+    fn vr_mode_is_saved_and_defaults_off() {
+        let parsed = Settings::settings_from_json(r#"{"vr": true}"#).unwrap();
+        assert!(parsed.vr);
+        let missing = Settings::settings_from_json("{}").unwrap();
+        assert!(!missing.vr);
+        let wrong = Settings::settings_from_json(r#"{"vr": "yes"}"#).unwrap();
+        assert!(!wrong.vr);
+        let json = serde_json::to_string(&Settings { vr: true, ..Settings::default() }).unwrap();
+        assert!(json.contains(r#""vr":true"#), "{json}");
     }
 
     #[test]

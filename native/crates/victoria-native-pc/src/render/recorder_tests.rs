@@ -1056,7 +1056,7 @@ fn a_plain_table_word_reuses_the_cell_view_and_rejects_a_stale_one() {
     let second = shown(&mut d, piece + 0x200, [444, 555, 666]) as u64;
     // A table put together for the draw, with no numbered or halved entries: `words` takes its plain loop.
     d.rec.tables[1][0] = Table { run: NONE, cells: vec![Cell { record: first, known: false, ..EMPTY }], stamp: 1, ..Default::default() };
-    let plan = Plan { slot_entries: Vec::new(), slot_ranges: Vec::new(), system: None, stages: Vec::new(), dwords: 0 };
+    let plan = Plan { slot_entries: Vec::new(), slot_index: Default::default(), system: None, stages: Vec::new(), dwords: 0 };
     let stage = StagePlan {
         stage: super::super::desc::Stage::Compute,
         words: None,
@@ -1071,7 +1071,7 @@ fn a_plain_table_word_reuses_the_cell_view_and_rejects_a_stale_one() {
         uavs: Vec::new(),
         samplers: Vec::new(),
         halves: Vec::new(),
-        half_ranges: Vec::new(),
+        half_index: Default::default(),
         asks: Default::default(),
     };
     let before = d.r.views.transient_count();

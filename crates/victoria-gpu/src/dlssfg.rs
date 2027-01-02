@@ -318,6 +318,12 @@ pub fn offered() -> Result<(Generator, u32), String> {
 /// any thread at any time; taken at the title's next present. What will be
 /// generated: `count` within what [`offered`] says, 0 where it offers none.
 pub fn ask(count: u32) -> u32 {
+    // VR: headsets draw their own frames; desktop frame generation only takes the card's time and
+    // adds latency to the eyes.
+    if victoria_vr::active() && count > 0 {
+        tracing::info!("frame generation: off while VR is on");
+    }
+    let count = if victoria_vr::active() { 0 } else { count };
     ASKED.store(count.min(MOST_GENERATED), Relaxed);
     wanted().1
 }
@@ -1564,6 +1570,7 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
         && streamline_count() == 0
         && !(crate::xefg::presents() && asked() != 0)
         && !crate::framewarp::runs()
+        && !victoria_vr::active()
     {
         return;
     }
@@ -4755,6 +4762,38 @@ pub(crate) fn take_for_framewarp() -> Option<crate::framewarp::WarpFrameInputs> 
 /// tags ([`for_streamline`]) to take after the warp.
 pub(crate) fn peek_for_framewarp() -> Option<crate::framewarp::WarpFrameInputs> {
     held(&SUBMITTED).as_ref().and_then(framewarp_inputs)
+}
+
+/// The last submitted frame's depth copy, camera and render size for VR (`VICKI_VR=1`), left for
+/// its owners to take. None when no frame has been submitted or its sizes do not fit our copies.
+pub(crate) struct VrInputs {
+    pub depth: ID3D12Resource,
+    pub depth_size: [u32; 2],
+    pub depth_format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT,
+    pub render: [u32; 2],
+    pub planes: [f32; 2],
+    pub fov: f32,
+    pub depth_inverted: bool,
+    _keep: Arc<InputCopies>,
+}
+
+pub(crate) fn vr_inputs() -> Option<VrInputs> {
+    let submitted = held(&SUBMITTED);
+    let inputs = submitted.as_ref()?;
+    let (w, h, format) = inputs.copies.made_for[0];
+    if inputs.render.contains(&0) || u64::from(inputs.render[0]) > w || inputs.render[1] > h || format == 0 {
+        return None;
+    }
+    Some(VrInputs {
+        depth: inputs.copies.depth.clone(),
+        depth_size: [w as u32, h],
+        depth_format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(format),
+        render: inputs.render,
+        planes: inputs.planes,
+        fov: inputs.fov,
+        depth_inverted: inputs.depth_inverted,
+        _keep: inputs.copies.clone(),
+    })
 }
 
 fn framewarp_inputs(inputs: &Inputs) -> Option<crate::framewarp::WarpFrameInputs> {

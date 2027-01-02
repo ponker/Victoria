@@ -150,18 +150,48 @@ fn cores() -> Vec<String> {
     keys.into_iter().filter_map(read).collect()
 }
 
-/// Gets the driver's part ready. `models`: folders with `nvngx_dlss.dll`. An error says why DLSS is not to be had.
+/// Gets the NGX core ready: ANR's own `_nvngx.dll` where ANR is asked for and
+/// its package is there, else the driver's part. `models`: folders with
+/// `nvngx_dlss.dll`. An error says why DLSS is not to be had.
 pub(super) fn prepare(device: &ID3D12Device, models: &[std::path::PathBuf]) -> Result<String, String> {
-    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
-    // SAFETY: texts with an end; the driver's own library.
+    use windows_sys::Win32::System::LibraryLoader::{LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
+    if upscaler::anr_asked() {
+        match super::anr::core_path() {
+            Some(core) => match prepare_at(device, models, &core, true) {
+                Ok(()) => {
+                    super::anr::note_loaded();
+                    return Ok(super::anr::describe(&core));
+                }
+                Err(why) => {
+                    tracing::warn!("ANR: could not start ({why}); NVIDIA's DLSS is tried");
+                    super::anr::note_failed(&why);
+                }
+            },
+            None => super::anr::note_missing(),
+        }
+    }
     let found = cores().into_iter().find_map(|path| {
+        // SAFETY: texts with an end; the driver's own library.
         let library = unsafe { LoadLibraryExW(wide(&path).as_ptr(), std::ptr::null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH) };
-        (!library.is_null()).then_some((library, path))
+        (!library.is_null()).then_some(path)
     });
-    let (library, path) = found.ok_or("the driver has no part for it")?;
+    let path = found.ok_or("the driver has no part for it")?;
+    prepare_at(device, models, std::path::Path::new(&path), false)?;
+    Ok(path)
+}
+
+/// Initialises one NGX core (`core`) and asks what it offers. `anr`: the core
+/// is ANR's, which brings its own Ray Reconstruction and models.
+fn prepare_at(device: &ID3D12Device, models: &[std::path::PathBuf], core: &std::path::Path, anr: bool) -> Result<(), String> {
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
+    // SAFETY: a text with an end; the core stays loaded for the run.
+    let library = unsafe { LoadLibraryExW(wide(&core.to_string_lossy()).as_ptr(), std::ptr::null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH) };
+    if library.is_null() {
+        return Err(format!("{} could not be loaded", core.display()));
+    }
     let export = |name: &CStr| {
         // SAFETY: a library that stays, a text with an end.
-        unsafe { GetProcAddress(library, name.as_ptr().cast()) }.map(|f| f as usize).ok_or_else(|| format!("the driver's part has no {}", name.to_string_lossy()))
+        unsafe { GetProcAddress(library, name.as_ptr().cast()) }.map(|f| f as usize).ok_or_else(|| format!("the core has no {}", name.to_string_lossy()))
     };
     // SAFETY: the exports by their header.
     let (init, able, ngx) = unsafe {
@@ -216,10 +246,10 @@ pub(super) fn prepare(device: &ID3D12Device, models: &[std::path::PathBuf]) -> R
         }
         return Err(missing.unwrap_or_else(|| format!("this card or driver has none ({why:x?})")));
     }
-    rr::offered(rr::answer(rays, models.iter().any(|m| m.join(super::nvidia_files::RAYS).is_file())));
+    rr::offered(rr::answer(rays, anr || models.iter().any(|m| m.join(super::nvidia_files::RAYS).is_file())));
     let _ = NGX.set(ngx);
     super::generate::offered(super::generate::Generator::Dlss, generates);
-    Ok(path)
+    Ok(())
 }
 
 /// What to do where the card could have DLSS and only the library's file is not there: `why` it is not to be had, and whether the `file` is in one of
@@ -234,6 +264,7 @@ fn missing(why: Option<u32>, file: bool) -> Option<String> {
 pub(super) fn install(device: &ID3D12Device) {
     let models = super::nvidia_files::folders();
     match prepare(device, &models) {
+        Ok(path) if super::anr::loaded() => tracing::info!("ANR: ready ({path}; models: {models:?})"),
         Ok(path) => tracing::info!("DLSS: ready ({path}; models: {models:?})"),
         Err(why) => tracing::warn!("DLSS: not to be had: {why}"),
     }

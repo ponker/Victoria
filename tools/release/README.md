@@ -36,9 +36,10 @@ The packager copies named paths only, never the whole folder:
 - VISE 0.9.5: `xinput1_4.dll`, `vise_core.dll`, `vise.ini`, `vise-bundle.json`, `VISE-README.md`, `profiles\`
   (JSON files), `plugins\` (the four VISE `.asi` files, `mandy-love.asi`, `mandy-voice.asi`, `mandy-voice.ini`,
   `protagonist-swap.ini`; no `.log`, no `.orig`), `scripts\lib\`.
-- Trainer and mods: `mods\MenyooDX12.dll`, `mods\MENYOO-LICENSE.txt`, `mods\ViceHook.dll`, the five VISE Lua
-  mod folders (`autopilot`, `example_lua`, `gate_driver`, `victoria_benchmark`, `speedometer`), `menyooStuff\`
-  (no `.log`).
+- Trainer and mods: `mods\MenyooDX12.dll`, `mods\MENYOO-LICENSE.txt`, `mods\ViceHook.dll`, `mods\G29Menu.asi`,
+  the five VISE Lua mod folders (`autopilot`, `example_lua`, `gate_driver`, `victoria_benchmark`, `speedometer`),
+  `G29-Vice\` (`runtime\` DLLs, `README.md`, `NOTICE.md`, `VICTORIA.md`, `src-victoria\` without `build\`),
+  `menyooStuff\` (no `.log`, no `MenuFavourites.tsv`).
 - Launcher art and UI text: `assets\`, `tools\launcher_i18n\`.
 - Docs and licences: the package `README.md` and `AGENTS.md` (from this folder), `RELEASE.txt`, `BUILD.txt`,
   `SHA256SUMS.txt`, `LICENSE`, `THIRD-PARTY-NOTICES.txt`, `licenses\` (`licenses\` + `docs\licenses\` of the
@@ -50,10 +51,12 @@ The packager copies named paths only, never the whole folder:
 
 Everything else stays out: source and build files (`apps\`, `crates\`, `shaders\`, `locales\`, `target\`,
 `.git\`, `.github\`, `native\` sources, `tools\` except `tools\launcher_i18n\`), logs, settings, caches, saves
-and run state (`*.log`, `RTXMFG-*`, `RTX40MFG-UI*.ini`, `game-folder.txt`, `settings.ini`, `launcher.json`).
+and run state (`*.log`, `RTXMFG-*`, `RTX40MFG-UI*.ini`, `game-folder.txt`, `settings.ini`, `launcher.json`,
+`menyooStuff\MenuFavourites.tsv`), and optional external packages (ANR `_nvngx.dll` + `anr\`, XeSS, DittoSR).
 
-The full source of a release is the repository at its tag; `BUILD.txt` and `RELEASE.txt` name the tag and the
-commit.
+The full source of a release is the repository at its release commit on branch `victoria-base` (`BUILD.txt`
+and `RELEASE.txt` name the commit; when an existing version is rebuilt, tag `v<version>` stays at the earlier
+build); the modified G29 Vice plugin source is in `G29-Vice\src-victoria\` in the package.
 
 ## Checks before a build
 
@@ -85,7 +88,8 @@ Also extract the zip to a new temp folder and run `--verify` there.
 
 1. Commit the tree and push it to both repositories (`victoria-base`):
    `https://github.com/ponker/Victoria` and `https://git.gtahub.st/rewarded/Victoria`; tag the release commit
-   `v<version>`.
+   `v<version>` (when rebuilding an existing version, keep the existing tag and state the release commit in
+   the notes and package text).
 2. Build the package with `--commit` set to that commit, verify the folder and the zip, extract and verify.
 3. Create the release on GitHub and upload the zip and the outer `SHA256SUMS.txt` as assets
    (`gh release create v<version> -R ponker/Victoria --title "Victoria v<version> - Windows x64" --notes-file ... --target victoria-base`, then `gh release upload`).

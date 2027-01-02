@@ -498,7 +498,7 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
     ControlMeta {
         key: "panel_key",
         aliases: &[],
-        default_text: "F3",
+        default_text: "F11",
     },
 ];
 
@@ -508,7 +508,7 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
 /// ([`always_has_a_key`]). They are of no layout: a change of one leaves the layout what it is, and a layout chosen
 /// leaves them.
 const FUNCTION_KEYS: [(&str, u8); 4] =
-    [("first_person_key", 0x76), ("trainer_key", 0x73), ("menu_key", 0x70), ("panel_key", 0x72)];
+    [("first_person_key", 0x76), ("trainer_key", 0x73), ("menu_key", 0x70), ("panel_key", 0x7A)];
 /// Their places in it.
 const EYES: usize = 0;
 const TRAINER: usize = 1;
@@ -6074,14 +6074,14 @@ pub(crate) mod tests {
             [view, trainer]
         };
         assert_eq!(of(""), [0x76, 0x73], "F7 and F4");
-        assert_eq!(of("first_person_key = F9\ntrainer_key = none"), [0x78, 0]);
-        // F1 and F3 are the settings menu's and the counter's, and a letter is the title's: its own key instead.
-        assert_eq!(of("first_person_key = F1\ntrainer_key = F3"), [0x76, 0x73]);
+        assert_eq!(of("first_person_key = F10\ntrainer_key = none"), [0x79, 0]);
+        // F1 and F11 are the settings menu's and the counter's, and a letter is the title's: its own key instead.
+        assert_eq!(of("first_person_key = F1\ntrainer_key = F11"), [0x76, 0x73]);
         assert_eq!(of("first_person_key = K\ntrainer_key = F2, F5"), [0x76, 0x73]);
         // On one key: the one that names it has it.
         assert_eq!(of("trainer_key = F7"), [0, 0x76]);
         assert_eq!(of("first_person_key = F4"), [0x73, 0]);
-        assert_eq!(of("first_person_key = F9\ntrainer_key = F9"), [0, 0x78]);
+        assert_eq!(of("first_person_key = F10\ntrainer_key = F10"), [0, 0x79]);
         assert_eq!(of("first_person_key = none\ntrainer_key = none"), [0, 0]);
         // Classic PC stays Classic PC with them, and keeps them when a layout is chosen.
         let mut text = "trainer_key = F9\nsprint = K\n".to_owned();
@@ -6092,12 +6092,12 @@ pub(crate) mod tests {
         assert_eq!(infer_profile(&entries), Profile::Modern);
     }
 
-    /// The settings menu and the counter: F1 and F3 without a line, the player's with one, and whatever the file says
+    /// The settings menu and the counter: F1 and F11 without a line, the player's with one, and whatever the file says
     /// there is a key that opens the menu, which nothing else has.
     #[test]
     fn the_settings_menu_always_has_a_key_and_nothing_takes_it() {
         let of = |lines: &str| function_keys(&parse_ini_text(lines));
-        assert_eq!(of(""), [0x76, 0x73, 0x70, 0x72], "F7, F4, F1 and F3");
+        assert_eq!(of(""), [0x76, 0x73, 0x70, 0x7A], "F7, F4, F1 and F11");
         assert_eq!(of("menu_key = F10\npanel_key = F9"), [0x76, 0x73, 0x79, 0x78]);
         // The keys they left are free for the others.
         assert_eq!(of("menu_key = F10\npanel_key = F9\nfirst_person_key = F1\ntrainer_key = F3"), [0x70, 0x72, 0x79, 0x78]);
@@ -6108,9 +6108,9 @@ pub(crate) mod tests {
         }
         assert_eq!(of("panel_key = none"), [0x76, 0x73, 0x70, 0], "the counter may have none");
         // Named on the menu's: the others give way, each to its own key, or to none where that is the one.
-        assert_eq!(of("menu_key = F9\npanel_key = F9\ntrainer_key = F9\nfirst_person_key = F9"), [0x76, 0x73, 0x78, 0x72]);
-        assert_eq!(of("menu_key = F4"), [0x76, 0, 0x73, 0x72]);
-        assert_eq!(of("menu_key = F3"), [0x76, 0x73, 0x72, 0]);
+        assert_eq!(of("menu_key = F9\npanel_key = F9\ntrainer_key = F9\nfirst_person_key = F9"), [0x76, 0x73, 0x78, 0x7A]);
+        assert_eq!(of("menu_key = F4"), [0x76, 0, 0x73, 0x7A]);
+        assert_eq!(of("menu_key = F3"), [0x76, 0x73, 0x72, 0x7A]);
         assert_eq!(of("panel_key = F7"), [0, 0x73, 0x70, 0x76]);
         // Every mix of a few keys and lines: one key opens the menu, and it does that alone.
         let texts = ["", "none", "F1", "F3", "F4", "F7", "F9"];
@@ -6132,21 +6132,21 @@ pub(crate) mod tests {
         assert!(always_has_a_key("menu_key") && !always_has_a_key("panel_key") && !always_has_a_key("sprint"));
         assert!(clear_control("menu_key").is_err());
         // The keys that are held are the ones of before the option.
-        assert_eq!([first_person_key(), menu_key(), panel_key()], [0x76, 0x70, 0x72]);
+        assert_eq!([first_person_key(), menu_key(), panel_key()], [0x76, 0x70, 0x7A]);
     }
 
     #[test]
     fn a_function_key_that_does_something_else_is_refused() {
         let taken = Some("look.key.taken");
-        assert_eq!(refused("trainer_key", 0x72), taken, "F3, the panel");
+        assert_eq!(refused("trainer_key", 0x7A), taken, "F11, the panel");
         assert_eq!(refused("trainer_key", 0x76), taken, "F7, the first-person view");
         assert_eq!(refused("first_person_key", 0x73), taken, "F4, the trainer");
         assert_eq!(refused("trainer_key", 0x73), None, "its own");
         assert_eq!(refused("trainer_key", 0x70), taken, "F1, the settings menu");
-        assert_eq!(refused("menu_key", 0x72), taken, "F3, the counter");
+        assert_eq!(refused("menu_key", 0x7A), taken, "F11, the counter");
         assert_eq!([refused("menu_key", 0x70), refused("panel_key", 0x72)], [None; 2], "their own");
-        assert_eq!([refused("menu_key", 0x79), refused("panel_key", 0x78)], [None; 2], "F10 and F9");
-        for vk in [0x71, 0x78, 0x79, 0x7A, 0x7B] {
+        assert_eq!([refused("menu_key", 0x79), refused("panel_key", 0x72)], [None; 2], "F10 and F3");
+        for vk in [0x71, 0x72, 0x78, 0x79, 0x7B] {
             assert_eq!(refused("trainer_key", vk), None, "{vk:#x}");
         }
         for vk in [b'K', 0x05, 0x7C, 0x6F] {
@@ -7143,7 +7143,7 @@ pub(crate) mod tests {
         const TEST_RAW: usize = 0x1001;
         let hwnd = TEST_RAW as windows_sys::Win32::Foundation::HWND;
         assert!(set_capture(hwnd, true));
-        // F3 (the panel's key) leaves it.
+        // F3 (a function key) leaves it.
         assert!(!handle_window_message(hwnd, wm::WM_KEYDOWN, 0x72, 0));
         assert!(mouse_captured());
         // F1 comes as a plain key down.

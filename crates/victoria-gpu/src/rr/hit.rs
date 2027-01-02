@@ -472,7 +472,7 @@ fn look(list: &HostList, resource: usize) -> Result<Found, &'static str> {
 /// how much of it the rays filled. Where it cannot, the last frame's copy stands.
 pub(crate) fn keep(list: &HostList, source: Source, resource: Option<usize>, constants: Option<(u64, u32)>) {
     // (Under another upscaler no evaluation takes it, and [`release`] let the textures go.)
-    if !super::wanted() || crate::dlss::upscaler() != crate::dlss::DLSS {
+    if !super::wanted() || !crate::dlss::upscaler_is_ngx() {
         return;
     }
     // Before the first dispatch of the upscaler there is no frame to guide.

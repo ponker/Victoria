@@ -16,6 +16,12 @@ pub const USUAL: &str = "classic";
 pub const NATIVE: &str = "native";
 /// Asks victoria.exe to play with the native engine (`apps/victoria/src/native.rs`).
 pub const NATIVE_SWITCH: &str = "VICKI_NATIVE";
+/// Asks victoria.exe to present the game in VR (`docs/environment-variables.md`).
+pub const VR_SWITCH: &str = "VICKI_VR";
+/// G29 Vice's SDL mapping for the Logitech G29 (`046D:C24F`): steering on `leftx`, gas and brake on
+/// the two triggers, platform Windows. The same line its launch script sets.
+pub const G29_MAPPING: &str =
+    "0300f04c6d0400004fc2000000000000,G29 Driving,leftx:a0,righttrigger:a1~,lefttrigger:a2~,platform:Windows,";
 /// The native engine's programs, relative to its folder (`launcher/src-tauri/src/native_engine.rs`).
 pub const NATIVE_FILES: [&str; 4] =
     ["victoria-native.exe", "victoria_native.dll", "make-pack.exe", "D3D12/D3D12Core.dll"];
@@ -199,6 +205,20 @@ pub fn base_env(s: &Settings, repo: &Path, diagnostic: bool) -> Vec<(String, Str
     // PS5 Pro: the Series X console with Victoria's PS5 Pro picture preset.
     if s.ps5_pro {
         env.push(("VICKI_PICTURE_PRESET".to_string(), "ps5-pro".to_string()));
+    }
+    // VR mode: PLAY sets VICKI_VR=1 (Classic: head-tracked stereo view; Native: virtual screen). Advanced still wins below.
+    if s.vr {
+        env.push((VR_SWITCH.to_string(), "1".to_string()));
+    }
+    // Logitech G29 wheel and shifter (G29 Vice): its SDL adapter and SDL 3.4.22 runtime in
+    // `G29-Vice/runtime` become Victoria's SDL for both engines, with the wheel's mapping, when
+    // both files are there. Advanced still wins below.
+    let g29 = repo.join("G29-Vice").join("runtime");
+    if g29.join("SDL3.dll").is_file() && g29.join("G29SdlRuntime_3_4_22.dll").is_file() {
+        let folder = g29.to_string_lossy().into_owned();
+        env.push(("VICKI_SDL_PATH".to_string(), folder.clone()));
+        env.push(("VICKI_NATIVE_SDL_PATH".to_string(), folder));
+        env.push(("SDL_GAMECONTROLLERCONFIG".to_string(), G29_MAPPING.to_string()));
     }
     for (name, value) in extra_variables(s, &[]) {
         let value = if name == "VICKI_CACHE_DIR" {
@@ -540,8 +560,8 @@ mod tests {
         assert_eq!(native_missing(&settings, &repo), vec!["victoria_native.dll", "make-pack.exe", "D3D12/D3D12Core.dll"]);
         let env = base_env(&settings, &repo, false);
         let values = |name: &str| env.iter().filter(|(k, _)| k == name).map(|(_, v)| v.as_str()).collect::<Vec<_>>();
-        assert_eq!(values("VICKI_NATIVE"), vec!["0"], "Advanced wins over the launcher's VICKI_NATIVE=1");
-        assert_eq!(values("VICKI_LAUNCHER"), vec!["1"], "the native programs print @progress lines");
+        assert_eq!(values("VICKI_NATIVE"), vec!["0".to_string()], "Advanced wins over the launcher's VICKI_NATIVE=1");
+        assert_eq!(values("VICKI_LAUNCHER"), vec!["1".to_string()], "the native programs print @progress lines");
         let plain = Settings { engine: "native".into(), ..Default::default() };
         let env = base_env(&plain, &repo, false);
         assert!(env.iter().any(|(k, v)| k == "VICKI_NATIVE" && v == "1"));
@@ -550,5 +570,53 @@ mod tests {
         let custom = Settings { advanced: format!("VICKI_NATIVE_FOLDER={}", root.join("elsewhere").display()), ..Default::default() };
         assert_eq!(native_folder(&custom, &repo), root.join("elsewhere"));
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn g29_vice_runtime_routes_both_engines_sdl_to_it_and_advanced_wins() {
+        let root = std::env::temp_dir().join(format!("victoria-glass-g29-env-{}", std::process::id()));
+        let runtime = root.join("repo").join("G29-Vice").join("runtime");
+        let repo = root.join("repo");
+        let values = |env: &[(String, String)], name: &str| {
+            env.iter().filter(|(k, _)| k == name).map(|(_, v)| v.clone()).collect::<Vec<_>>()
+        };
+        // No runtime files: plain SDL paths, no G29 mapping.
+        std::fs::create_dir_all(&runtime).unwrap();
+        let env = base_env(&Settings::default(), &repo, false);
+        assert!(values(&env, "VICKI_SDL_PATH").is_empty() && values(&env, "VICKI_NATIVE_SDL_PATH").is_empty());
+        assert!(values(&env, "SDL_GAMECONTROLLERCONFIG").is_empty());
+        // Both files there: both engines load SDL from the G29 runtime folder, with the G29 mapping.
+        std::fs::write(runtime.join("SDL3.dll"), b"").unwrap();
+        std::fs::write(runtime.join("G29SdlRuntime_3_4_22.dll"), b"").unwrap();
+        let folder = runtime.to_string_lossy().into_owned();
+        let env = base_env(&Settings::default(), &repo, false);
+        assert_eq!(values(&env, "VICKI_SDL_PATH"), vec![folder.clone()]);
+        assert_eq!(values(&env, "VICKI_NATIVE_SDL_PATH"), vec![folder]);
+        assert_eq!(values(&env, "SDL_GAMECONTROLLERCONFIG"), vec![G29_MAPPING.to_string()]);
+        let advanced = Settings { advanced: "VICKI_SDL_PATH=elsewhere; VICKI_NATIVE_SDL_PATH=elsewhere".into(), ..Default::default() };
+        let env = base_env(&advanced, &repo, false);
+        assert_eq!(values(&env, "VICKI_SDL_PATH"), vec!["elsewhere".to_string()], "Advanced wins");
+        assert_eq!(values(&env, "VICKI_NATIVE_SDL_PATH"), vec!["elsewhere".to_string()]);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn vr_mode_asks_for_vicki_vr_at_play_and_advanced_wins() {
+        let repo = std::env::temp_dir();
+        let values = |env: &[(String, String)], name: &str| {
+            env.iter().filter(|(k, _)| k == name).map(|(_, v)| v.clone()).collect::<Vec<_>>()
+        };
+        let plain = Settings { vr: true, ..Default::default() };
+        let env = base_env(&plain, &repo, false);
+        assert_eq!(values(&env, VR_SWITCH), vec!["1".to_string()]);
+        let usual = base_env(&Settings::default(), &repo, false);
+        assert!(values(&usual, VR_SWITCH).is_empty(), "desktop mode leaves VICKI_VR unset");
+        let both = Settings { vr: true, engine: "native".into(), ..Default::default() };
+        let env = base_env(&both, &repo, false);
+        assert_eq!(values(&env, VR_SWITCH), vec!["1".to_string()]);
+        assert_eq!(values(&env, NATIVE_SWITCH), vec!["1".to_string()], "VR mode works with the native engine");
+        let overridden = Settings { vr: true, advanced: "VICKI_VR=0".into(), ..Default::default() };
+        let env = base_env(&overridden, &repo, false);
+        assert_eq!(values(&env, VR_SWITCH), vec!["0".to_string()], "Advanced wins over the launcher's VICKI_VR=1");
     }
 }

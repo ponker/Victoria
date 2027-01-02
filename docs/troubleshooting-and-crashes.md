@@ -74,7 +74,7 @@ Use this guide to diagnose any startup error, exit code, or mid-game crash in se
 
 ### F. On-screen warning: "Windows is almost out of memory (commit)"
 - **What it means:** Windows can promise less than 2 GB more memory to programs. That figure is its *commit*: physical memory and the page files together, with what the files may still grow by (up to 8 GB short of filling their drive). When commit runs out, allocations fail and the game closes with no error of its own. PCs with 16–32 GB of RAM and a small or disabled page file, or a nearly full drive under it, meet it first.
-- **What you see:** a dark box near the top left of the picture (under the F3 pill) for 30 seconds, shown again every 5 minutes while commit stays low, and a `Windows is almost out of commit` warning in `play.log` (`free_commit_mb` says what was left). Once commit is 512 MB above the floor again, the box goes and `play.log` says `the low-commit warning is cleared`.
+- **What you see:** a dark box near the top left of the picture (under the F11 overlay pill) for 30 seconds, shown again every 5 minutes while commit stays low, and a `Windows is almost out of commit` warning in `play.log` (`free_commit_mb` says what was left). Once commit is 512 MB above the floor again, the box goes and `play.log` says `the low-commit warning is cleared`.
 - **Fix:** close other programs, or set the page file as in section C (**System managed size**, or at least 2× your physical RAM). Task Manager → **Performance** → **Memory** → **Committed** shows what is in use and the limit.
 - **Switch:** **Low memory warning**, in `F1` (Display, Menus) or the launcher (Settings, Advanced, Menus), hides the box; the memory is as short as before. `VICKI_LOW_COMMIT_MB` sets the floor in MB (default `2048`), and `0` turns the warning off. Set in Windows it does not reach a game started from the launcher: write it in Settings, Advanced, **Options passed to the game**.
 
@@ -244,7 +244,7 @@ Match the **`+0x...`** offset after `dll` to the table below:
 - **Stutter or Uneven Frames With OptiScaler Generating Frames (e.g. XeFG 4x):** two frame generators at once give frames out of step. victoria pauses its own frame generation for the session when `OptiScaler.ini` makes OptiScaler generate by itself (`play.log` warns `victoria's frame generation is paused`); if you set `VICKI_FRAME_GENERATION` or picked a count in `F1`, turn one of the two off (`docs/frame-generation.md`).
 - **Stutter Every 5 Seconds / Progressive Slowdown & Audio Crackle Over Time:**
   - **Update to v1.1.8+**, which removes the blocking 5-second GPU `settle()` hitch (`#464`), fixes the progressive host RAM leak (`#795`/`#826`), decouples XMA audio decoding from mixer stalls (`#515`), and adds `VICKI_AUDIO_LOCK=1` (`#860`).
-  - For shader-compile hitches while driving, launch with `VICKI_PIPELINE_WAIT_MS=8`, keep your Windows pagefile on an SSD with room, and check pacing data in the `F3` panel.
+  - For shader-compile hitches while driving, launch with `VICKI_PIPELINE_WAIT_MS=8`, keep your Windows pagefile on an SSD with room, and check pacing data in the `F11` panel.
 
 ---
 

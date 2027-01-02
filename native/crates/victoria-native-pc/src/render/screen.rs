@@ -114,6 +114,8 @@ struct State {
     /// How large the window is inside.
     inside: Option<[u32; 2]>,
     warp: warp::Warp,
+    /// Dedicated display queue for the OpenXR stereo worker (`VICKI_VR=1`).
+    vr_queue: Option<Queue>,
     /// The window is gone, and the run ends.
     lost: bool,
     shown: u64,
@@ -136,6 +138,20 @@ impl Screen {
         window: fn([u32; 2]) -> Option<usize>,
         over: fn([u32; 2]) -> Vec<Arc<Pane>>,
     ) -> Result<Screen, String> {
+        let vr_queue = if victoria_vr::active() {
+            match Queue::of_kind(device, D3D12_COMMAND_LIST_TYPE_DIRECT) {
+                Ok(q) => {
+                    victoria_vr::start(device, &q);
+                    Some(q)
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "PC renderer: VR display queue not made");
+                    None
+                }
+            }
+        } else {
+            None
+        };
         Ok(Screen(Arc::new(Mutex::new(State {
             device: device.clone(),
             queue,
@@ -161,6 +177,7 @@ impl Screen {
             microseconds: 0,
             whys: BTreeMap::new(),
             last: [0; 2],
+            vr_queue,
             shares: !cfg!(test) && super::card::small() && super::stays_on("VICKI_NATIVE_SHOWN_IN_ONE"),
         }))))
     }
@@ -335,6 +352,8 @@ impl State {
         let through = self.chain.as_ref().is_some_and(|c| c.through);
         let panes = (self.over)(size);
         let engines = Engines { picture: &picture, bright: planes[under].colours == BRIGHT, over: over.as_ref(), size: picture_is, canvas, format, panes: &panes };
+        // (The frame's depth, camera and render size for stereo VR, read before frame generation or Frame Warp takes its inputs.)
+        let vr_inputs = if victoria_vr::active() { generate::vr_inputs() } else { None };
         let intels = self.chain.as_ref().is_some_and(|c| c.intels);
         if !through && !intels && self.generates(&engines, self.shots.wants(frame))? {
             self.shown += 1;
@@ -369,7 +388,7 @@ impl State {
         let (buffer, view) = &chain.targets[turn];
         let mut field = None;
         // SAFETY: an open list of ours; the buffer, the pictures (kept with the list) and the panels' sheets live until it has run.
-        let read = unsafe {
+        let (read, vr_copy) = unsafe {
             let bright = planes[under].colours == BRIGHT;
             let (texture, format_of_it) = (&picture.resource, format);
             // (Frame Warp takes it in `COMMON` alone. The window's own passes read it at home. Asked once: the player may turn it on or off meanwhile.)
@@ -432,13 +451,80 @@ impl State {
             } else {
                 None
             };
+            // VR (`VICKI_VR=1`): copy the engine's scene picture (no HUD) and, when an upscaler made them,
+            // the frame's depth into the stereo worker's ring. Without inputs the frame is drawn flat, still head-tracked.
+            let vr_copy = if victoria_vr::active() {
+                let (meta, depth) = match vr_inputs.as_ref() {
+                    Some(inputs) => {
+                        let (near, far) = inputs.view.as_ref().map_or((0.05, 10000.0), |view| (view.near, view.far));
+                        let near = if near.is_finite() && near > 0.0 { near } else { 0.05 };
+                        let far = if far.is_finite() && far > near.max(0.0) { far } else { 10000.0 };
+                        let vfov = if inputs.said.fov.is_finite() && inputs.said.fov > 0.05 && inputs.said.fov < 3.1 {
+                            inputs.said.fov
+                        } else {
+                            95f32.to_radians()
+                        };
+                        let render = if inputs.said.render[0] > 0 && inputs.said.render[1] > 0 { inputs.said.render } else { picture_is };
+                        let meta = victoria_vr::FrameMeta { vfov_rad: vfov, near, far, depth_inverted: inputs.said.inverted, render, hdr: bright };
+                        let desc = inputs.copies.depth.GetDesc();
+                        let depth = victoria_vr::DepthCopy { width: desc.Width as u32, height: desc.Height, format: desc.Format };
+                        (meta, Some(depth))
+                    }
+                    None => (
+                        victoria_vr::FrameMeta {
+                            vfov_rad: 95f32.to_radians(),
+                            near: 0.05,
+                            far: 10000.0,
+                            depth_inverted: true,
+                            render: picture_is,
+                            hdr: bright,
+                        },
+                        None,
+                    ),
+                };
+                let picture_format = picture.resource.GetDesc().Format;
+                victoria_vr::begin_frame_stereo(&self.device, picture_is[0], picture_is[1], picture_format, depth, meta).map(|slot| {
+                    let home = (D3D12_BARRIER_SYNC_NONE, D3D12_BARRIER_ACCESS_NO_ACCESS, D3D12_BARRIER_LAYOUT_COMMON);
+                    let copy_src = (D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_SOURCE, D3D12_BARRIER_LAYOUT_COPY_SOURCE);
+                    let copy_dest = (D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_DEST, D3D12_BARRIER_LAYOUT_COPY_DEST);
+                    let dst = slot.destination();
+                    let src = &picture.resource;
+                    super::layouts::lay_open(&list, &picture, true);
+                    crate::render::screen::turn(&list, src, home, copy_src);
+                    crate::render::screen::turn(&list, dst, home, copy_dest);
+                    list.CopyResource(dst, src);
+                    crate::render::screen::turn(&list, dst, copy_dest, home);
+                    crate::render::screen::turn(&list, src, copy_src, home);
+                    if let (Some(dd), Some(inputs)) = (slot.depth_destination(), vr_inputs.as_ref()) {
+                        let dsrc = &inputs.copies.depth;
+                        crate::render::screen::turn(&list, dd, home, copy_dest);
+                        crate::render::screen::turn(&list, dsrc, home, copy_src);
+                        list.CopyResource(dd, dsrc);
+                        crate::render::screen::turn(&list, dsrc, copy_src, home);
+                        crate::render::screen::turn(&list, dd, copy_dest, home);
+                    }
+                    super::layouts::lay_open(&list, &picture, false);
+                    slot
+                })
+            } else {
+                None
+            };
             barrier(&list, buffer, now, Use::Shown);
-            read
+            (read, vr_copy)
         };
+        if let Some(inputs) = &vr_inputs {
+            flight.keeps.push(Box::new(inputs.copies.clone()));
+        }
         flight.pictures.push(picture);
         self.covered += u64::from(over.is_some());
         flight.pictures.extend(over.map(|(t, ..)| t));
         air.fly(n, queue)?;
+        if let Some(slot) = vr_copy {
+            match unsafe { queue.Signal(slot.fence(), slot.fence_value()) } {
+                Ok(()) => slot.commit(),
+                Err(e) => note(&mut self.whys, format!("a VR copy: {e}")),
+            }
+        }
         self.sheets.iter_mut().filter(|s| s.until == u64::MAX).for_each(|s| s.until = air.n);
         if let Some((bytes, footprint)) = read {
             air.settle(queue)?;

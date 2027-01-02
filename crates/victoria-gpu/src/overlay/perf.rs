@@ -110,8 +110,8 @@ pub fn size() -> Size {
     Size::of(TOGGLES.load(Ordering::Acquire))
 }
 
-/// The key: F3, or the player's (`panel_key` in controls.ini); 0 for none.
-static KEY: AtomicU8 = AtomicU8::new(0x72);
+/// The key: F11 by default, or the player's (`panel_key` in controls.ini); 0 for none.
+static KEY: AtomicU8 = AtomicU8::new(0x7A);
 /// Whether it is held, as last seen.
 static HELD: AtomicBool = AtomicBool::new(false);
 /// A key is being chosen in the settings menu: a press is that, whatever key it is ([`choosing`]).

@@ -185,7 +185,7 @@ fn now(state: &State) -> Now {
     Now {
         asked: ASKED.load(Relaxed),
         barred: barred.or(title).or(passes.and_then(Result::err)).or(many),
-        cleaned: super::wanted() && crate::dlss::upscaler() == crate::dlss::DLSS,
+        cleaned: super::wanted() && crate::dlss::upscaler_is_ngx(),
         made: BUDGET_MADE.load(Relaxed) && passes.is_some_and(|made| made.is_ok()),
         settled: state.answers.settled,
     }

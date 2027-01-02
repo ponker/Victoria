@@ -29,8 +29,9 @@ const NOT_WHOLE: i32 = 75;
 const TITLE: &str = "7952987A";
 
 /// What the other engine is told by names of its own, from what this one was told.
-const TOLD: [(&str, &str); 20] = [
+const TOLD: [(&str, &str); 21] = [
     ("VICKI_DLSS_PATH", "VICKI_NATIVE_DLSS_PATH"),
+    ("VICKI_ANR_PATH", "VICKI_NATIVE_ANR_PATH"),
     ("VICKI_FSR_PATH", "VICKI_NATIVE_FSR_PATH"),
     ("VICKI_STREAMLINE_DIR", "VICKI_NATIVE_STREAMLINE_DIR"),
     ("VICKI_SUBRENDER_WORKERS", "VICKI_NATIVE_SUBRENDER_WORKERS"),

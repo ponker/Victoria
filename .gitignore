@@ -15,6 +15,9 @@ __pycache__/
 /mfg/
 /fsr/
 /dlss-nr-compat/
+# ANR 0.2.1 (Apex Neural Rendering) beside victoria.exe
+/_nvngx.dll
+/anr/
 /SDL3.dll
 
 # VISE 0.9.5 beside victoria.exe (local copies from the Victoria v0.2.0 release bin folder, plus state the
@@ -54,6 +57,11 @@ __pycache__/
 /native/victoria_native.dll
 /native/make-pack.exe
 /native/D3D12/
+
+# Bundled G29 wheel mod files and runtime user state (package only, not for commits)
+/G29-Vice/
+/mods/G29Menu.asi
+/menyooStuff/MenuFavourites.tsv
 
 # Run logs and state written beside the exe while playing (not for commits)
 /RTXMFG-*

@@ -149,9 +149,9 @@ fn library() -> Result<(), String> {
         .clone()
 }
 
-/// Whether this card has it: one that DLSS runs on.
+/// Whether this card has it: one that DLSS runs on (not ANR's core in its place).
 pub(crate) fn offered() -> bool {
-    dlss::there()
+    dlss::there() && !super::anr::loaded()
 }
 
 /// Whether frames are to be gathered for it.

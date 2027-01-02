@@ -103,8 +103,7 @@ draw the texts (Segoe UI on Windows).
 - What a frame draws first and the frame before drew too is not painted again: draw a panel and its shadow first, the
   figures that change last.
 
-The list is painted on the CPU into one picture and laid over the frame in one blended quad, where the F3 panel and
-the F4 menu are; an unchanged list is not painted again. A present pays one atomic load while nothing is drawn. The
+The list is painted on the CPU into one picture and laid over the frame in one blended quad, where the performance panel (F11) and the F4 menu are; an unchanged list is not painted again. A present pays one atomic load while nothing is drawn. The
 drawing is part of the picture frame generation sees; screenshots and saved frames do not have it.
 
 ## Settings
@@ -119,7 +118,7 @@ for _, name in ipairs(victoria.settings) do ... end
 |---|---|---|
 | `fps_cap` | frames a second, `0` for none, `"game"` for the title's own pace | the F1 menu's frame-rate cap |
 | `dlss_sharpness` | 0 to 1 (there when the title's upscale is DLSS) | DLSS sharpness |
-| `panel` | true or false | the F3 panel |
+| `panel` | true or false | the performance panel (F11) |
 | `menu_scale` | menu size | F4, Settings, Menu size |
 | `game_speed` | 0.1 to 2 (experimental) | F4, World, Game speed ([mod-menu.md](mod-menu.md)) |
 

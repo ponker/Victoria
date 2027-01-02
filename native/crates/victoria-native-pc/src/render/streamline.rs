@@ -96,6 +96,7 @@ fn stays_out(s: &Start) -> Option<&'static str> {
     // MFG Unlocker of an RTX 20 or 30 (DLSS has no path of its own there), or with `VICKI_SL_PRELOAD=1`.
     let loads_early = s.wish == Wish::Streamline || (without && s.unlocked) || s.preload;
     [
+        (victoria_vr::active(), "VR is on: the headset's display worker shows the frames"),
         (s.wish == Wish::Own, "it was chosen"),
         (!s.nvidia, "Streamline's frame generation is for NVIDIA's cards"),
         (!s.dlss, "another generator than DLSS is chosen"),

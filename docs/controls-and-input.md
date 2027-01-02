@@ -7,7 +7,7 @@
 Stock `victoria` only supported keyboard-as-gamepad buttons with no mouse input. Our **Enhanced Fork (v2+)** adds Raw Input (`WM_INPUT`) mouse camera look, mouse triggers, scroll-wheel cycling, PC keyboard key-cap prompts, and customizable `controls.ini` keybinds.
 
 ### Capturing & Releasing the Mouse
-- In `auto`, a controller and the keyboard and mouse count at the same time: hold the weapon wheel with LB and go through it with the mouse, or hold it with its key and use the controller's stick. The prompts show the keys of whichever you used last. A stick of the controller that is pushed goes before the keys and the mouse. A key that goes down within 40 ms of a controller's button or of a push of its stick is taken for a remapper's copy of it and left out until it is let go; with `mnk` every key counts. `pad` (F1's `Gamepad only`) gives the game no key and no mouse at all; `F1`, `F3`, `F4`, `F7` and `Alt+Enter` still work.
+- In `auto`, a controller and the keyboard and mouse count at the same time: hold the weapon wheel with LB and go through it with the mouse, or hold it with its key and use the controller's stick. The prompts show the keys of whichever you used last. A stick of the controller that is pushed goes before the keys and the mouse. A key that goes down within 40 ms of a controller's button or of a push of its stick is taken for a remapper's copy of it and left out until it is let go; with `mnk` every key counts. `pad` (F1's `Gamepad only`) gives the game no key and no mouse at all; `F1`, `F11`, `F4`, `F7` and `Alt+Enter` still work.
 - While captured, a sampled short button/trigger press remains available to the next current pad reading for up to 100 ms. This does not change key bindings, extend mouse movement or generate repeated presses.
 - **Capture mouse:** Wait for startup shader compilation to finish, then **left-click inside the game window** (in `auto` and `mnk`, with a controller in use or not).
 - **Release mouse:** Press **`F1`** (opens the settings overlay) or **`Alt+Tab`** out of the window.
@@ -42,16 +42,15 @@ The letters below are those of a US keyboard, and stand for a **place**: the rea
 | **Victoria Settings Menu** | **`F1`** | View + Menu, or `LB` + `RB` + View (PlayStation: Create + Options, or `L1` + `R1` + Create; Create is Share on a DualShock 4). View first, then Menu (or `LB` + `RB`) within 0.1 s: F1 alone, no map behind it. View alone reaches the game 0.1 s late and stays down as long as it is held; a short press is handed back for about 0.15 s. Same for Create and the touchpad click on a PlayStation pad. Menu first, then View: the game gets Menu at once and may open its pause menu behind F1 |
 | **Victoria Trainer Menu** (when turned on) | **`F4`** | Hold `LB` + `RB`, then hold Menu for about 0.4 s (PlayStation: `L1` + `R1`, then hold Options); a short press of Menu still pauses the game |
 | **First-person view** (on and off) | **`F7`** | — |
-| **Victoria Performance Overlay** | **`F3`** | — |
+| **Victoria Performance Overlay** | **`F11`** | — |
 | **Borderless Window Toggle** | **`Alt + Enter`** | — |
 
 ### Function keys a mod uses too
-`F1` (the settings menu), `F3` (the frame-rate counter), `F4` (the trainer menu) and `F7` (the first-person view) can be
+`F1` (the settings menu), `F11` (the frame-rate counter), `F4` (the trainer menu) and `F7` (the first-person view) can be
 another key from `F1` to `F12`: `F1` → Keys → Function keys, at once, or `menu_key`, `panel_key`, `trainer_key` and
 `first_person_key` in `controls.ini` (`F9`, `none`). A key that already does something here is refused: `F5` and `F6` with
 mouse and keyboard, `F8` where it changes the vehicle camera, the others of the four, and one bound to a control. A layout
-chosen in F1 leaves them as they are, and the texts that name them name the key that is set. With no key the trainer menu
-still opens with the pad's buttons.
+chosen in F1 leaves them as they are, and the texts that name them name the key that is set. With no key the trainer menu still opens with the pad's buttons. The frame-rate counter is `F11` by default, so that the G29 mod below can keep `F3`.
 
 The settings menu always has a key: Delete does not take it away, and in `controls.ini` a `menu_key` that is `none`, no
 function key or not readable is `F1`. Another line on the same key gives way to it. A controller's View + Menu opens it
@@ -196,7 +195,38 @@ $env:SDL_GAMECONTROLLERCONFIG = "0500b7e67e0500000920000000006803,Nintendo Switc
 
 ---
 
-## 4. Native `mods\` Loader & Trainers (WorldSmith / Z-ROX / Kerosene)
+## 4. Logitech G29 Wheel + H-Shifter (G29 Vice)
+
+The package includes the **G29 Vice** mod (v0.1.0-beta, by shiido-dev, [shiido-dev/g29-vice](https://github.com/shiido-dev/g29-vice)) for the Logitech G29 wheel, pedals and H-shifter (`046D:C24F`). Its files are:
+
+- `mods\G29Menu.asi` — the ViceHook plugin (rounded English panel in the Menyoo Victoria theme, real manual gearbox, steering curve, force feedback). ViceHook loads it from `mods\` with the other `.asi` plugins; keep no copy in `plugins\`, because VISE loads a plain ASI from there as well. Logs `plugin G29Menu.asi loaded`, `[G29] F3 ready`, `[G29] force feedback ready: spring, damper, engine and road vibration` (or `[G29] force feedback unavailable: ... (HRESULT ...)`) and, when the hook installs, `[G29] gearbox hook ready: real manual shifting available` in `mods\ViceHook.log`.
+- `G29-Vice\runtime\SDL3.dll` — the mod's SDL adapter (steering compensation and telemetry), and `G29-Vice\runtime\G29SdlRuntime_3_4_22.dll` — the real SDL 3.4.22 x64, renamed. Both files are needed.
+- `G29-Vice\README.md` and `G29-Vice\NOTICE.md` — the upstream notes and credits (Portuguese). `G29-Vice\VICTORIA.md` describes this package's modified build (real gearbox hook, rounded Menyoo-style panel, force feedback, credits), with its source in `G29-Vice\src-victoria\`.
+
+The launcher routes SDL to that folder for both engines when both runtime files are present: it sets `VICKI_SDL_PATH` and `VICKI_NATIVE_SDL_PATH` to `G29-Vice\runtime` and `SDL_GAMECONTROLLERCONFIG` to the G29 map (`leftx` = steering, `righttrigger` = gas, `lefttrigger` = brake). Advanced variables in the launcher still override them. The wheel is then read as a standard gamepad, so it drives cars, bikes, boats and aircraft like a pad; the shifter and the manual gearbox are handled by `G29Menu.asi`. The same SDL reader still lists XInput pads and other SDL pads.
+
+1. Connect the G29 (and shifter if you have one), start the game with PLAY (Classic or Native).
+2. Press and release the pedals once so the adapter initialises the axes. Keep the game's vibration setting at zero: the adapter blocks controller rumble on the G29; the plugin sends its own force feedback directly to the wheel through DirectInput (centring spring, speed damper, engine and road vibration, and a short kick on each gear change). Force feedback runs only while you are in a driver's seat, the adapter telemetry is live and the game window is in front; it stops otherwise.
+3. In the driver's seat, press **F3** to open the panel. The panel has rounded corners and a live gradient ground: a dark plum-to-purple base with a soft magenta/violet band that drifts slowly up and down, a moving pink-magenta title bar, Menyoo-style section breaks, vivid pink bars, rounded H-pattern gate tiles and a rounded footer, all in the colours of the Menyoo DX12 Victoria theme (`menyooStuff\\Themes\\Victoria.ini`, which the plugin does not need at runtime). Text stays near-white on the dark ground for contrast.
+
+| Key | Action |
+| --- | --- |
+| `F3` | Open or close the G29 panel |
+| `M` (panel open, throttle released) | Switch automatic / manual gearbox in the driver's seat |
+| `PgDn` / `PgUp` | Steering compensation −1 / +1 percentage point (starts at 22 %) |
+| `Num -` / `Num +` | Centre dead zone −0.1 / +0.1 percentage point (starts at 1.5 %) |
+
+The settings are saved in `mods\G29Menu.ini`. In manual mode, the H-shifter selects 1–6, R or N in the car's real gearbox (shifter gate: bits 0–5 = 1–6, bit 6 = R, no bit = N). Press the clutch at least 70 % to change gear; the clutch cuts drive from 18 %; reverse engages only below about 5 km/h. The panel warns and refuses an unavailable gear, reverse at speed, or an over-rev downshift. In the fallback simulated mode, press the clutch at least 70 % to engage a gear; after a stall, release the throttle and hold the clutch fully down for 0.4 s to restart.
+
+Limits: on game build 1794606036 (Xbox Series 1.0.2.1) the plugin hooks the gearbox update at game+`0x5199c60` and pins the transmission to the gear held on the shifter; if the hook is not available (other build or check failed), it falls back to the old simulated gears through the game's throttle and brake commands, where the limiter acts at 6,800 simulated RPM. Force feedback uses DirectInput effects on the G29 and needs the wheel's force feedback enabled (Logitech G HUB installed); the game's vibration setting does not drive it. A user log showed the real gearbox hook installing (`gearbox hook ready`, `gearbox found for driver`, `manual enabled for driver`); reverse, the rounded Menyoo-style panel and the force feedback in game are not yet checked.
+
+`F3` is fixed in the G29 mod. Victoria's frame-rate panel key is **`F11`** by default, so pressing `F3` only opens or closes the G29 panel. To use another key for the frame-rate panel, change it in `F1` → Keys → Function keys, or set `panel_key` (for example `F11` or `none`) in `controls.ini`.
+
+To disable the mod, close the game and remove `mods\G29Menu.asi`. To stop the launcher routing SDL to the adapter, rename or remove either file in `G29-Vice\runtime`, or set `VICKI_SDL_PATH` and `VICKI_NATIVE_SDL_PATH` to another folder (for example an empty one, or the package root for the root `SDL3.dll`) in the launcher's Advanced variables.
+
+---
+
+## 5. Native `mods\` Loader & Trainers (WorldSmith / Z-ROX / Kerosene)
 
 Enhanced `victoria.exe` loads `.dll` and `.asi` mods natively at startup — no `xinput1_4.dll` proxy needed:
 
@@ -206,3 +236,14 @@ Enhanced `victoria.exe` loads `.dll` and `.asi` mods natively at startup — no 
    - **ViceHook plugins:** a mods folder with `ViceHook.dll` in it is a ViceHook plugin folder. ViceHook loads **every** `.asi` beside it itself (its plugins, such as ViceMenu or Kerosene), from a copy in `%TEMP%` so that Insert can reload them. ViceHook hooks `GetModuleFileName` so that each copy still reports its path in the mods folder, and a plugin finds the files beside its `.asi` there. If that hook cannot be enabled, ViceHook loads the plugins in place instead. So once ViceHook has loaded, victoria leaves those `.asi` files to it instead of loading them a second time. If `ViceHook.dll` fails to load, victoria loads them itself, as without ViceHook. To have a standalone `.asi` trainer loaded by victoria alone, put it in another mods folder, such as `%LOCALAPPDATA%\Victoria\mods`.
 3. **Z-ROX Controller Hold (`VICKI_TRAINER=1`):** When `VICKI_TRAINER=1` is set, `victoria.exe` maps the shared Z-ROX memory page (`0x5A52_4F58_0000`) so navigating the Z-ROX menu on a gamepad pauses D-Pad / A / B / LB / RB inputs in-game automatically.
 4. Set `$env:VICKI_NO_MODS = '1'` if you want to temporarily boot with all mods disabled.
+
+---
+
+## 6. VR (`VICKI_VR=1`)
+
+VR needs an OpenXR runtime and `openxr_loader.dll` (`VICKI_VR_OPENXR_LOADER`). The launcher's Desktop/VR switch sets `VICKI_VR=1`; without it nothing VR runs.
+
+- **Headset:** the head turns the game camera (level first-person anchor: head yaw and pitch sit on the title camera's yaw; scoped lenses under 30 degrees keep the title's camera FOV) and head position moves it 6DoF along level axes (clamp +/-1.25 m). Hair and cloth groom follow the same position. Vehicles and cinematic cameras turn in place.
+- **Controllers:** the OpenXR action set binds Touch, Index, WMR, Vive and simple controllers. The two grip poses (grip origin with the pointing orientation) move the character's arms, and anything the right hand holds (weapons and other props) is attached at the posed hand. Without tracked controllers, in a vehicle or under a cinematic camera, the title's own arms stay. `VICKI_VR_BODY_SIZE=0` and `VICKI_VR_WATCH=0` turn off the player-size hand scaling and the left-forearm watch bones.
+- **Triggers and grips:** read by the arm and weapon code for hand finger poses and the two-hand hold (left trigger near a weapon takes it; right trigger curls the trigger finger). Controller buttons are not mapped to game actions yet; use the keyboard, mouse or gamepad for movement, firing and menus.
+- **Not yet:** recenter key, HUD/UI planes, controller button mapping, weapon-calibration saving, manual reload/pump/recoil hooks.

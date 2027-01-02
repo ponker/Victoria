@@ -86,6 +86,12 @@ static REFUSED: AtomicBool = AtomicBool::new(false);
 
 /// So many pictures to each of the engine's frames from its next present on (0: none).
 pub fn ask(count: u32) {
+    // VR: headsets draw their own frames; desktop frame generation only takes the card's time and
+    // adds latency to the eyes.
+    if victoria_vr::active() && count > 0 {
+        tracing::info!("frame generation: off while VR is on");
+    }
+    let count = if victoria_vr::active() { 0 } else { count };
     ASKED.store(count.min(MOST), Relaxed);
 }
 
@@ -515,6 +521,13 @@ pub(super) struct Inputs {
     pub(super) consumed: super::warp::ConsumedInput,
 }
 
+/// What VR takes of a shown frame without consuming what frame generation or Frame Warp waits for.
+pub(super) struct VrInputs {
+    pub(super) copies: Arc<Copies>,
+    pub(super) said: Said,
+    pub(super) view: Option<View>,
+}
+
 static COPIES: Mutex<Option<Arc<Copies>>> = Mutex::new(None);
 /// Copies nobody makes any more, which lists on their way may still use.
 static LEFT: Mutex<Vec<(Instant, Arc<Copies>)>> = Mutex::new(Vec::new());
@@ -655,7 +668,7 @@ pub(super) fn copy(list: &ID3D12GraphicsCommandList7, depth: &Tex, vectors: &Tex
 /// The upscaler's work is in `list`, which is open: the frame's depth and movements are copied behind it. Nothing, if nobody wants them.
 /// [`recorded`] has to follow.
 pub(super) fn copied(list: &ID3D12GraphicsCommandList7, depth: &Tex, vectors: &Tex, said: Said) -> Option<Inputs> {
-    if !matches!(wanted(), Ok(1..)) && !crate::classic::xefg::presents() && super::streamline::wants() == 0 && !super::warp::wanted() {
+    if !matches!(wanted(), Ok(1..)) && !crate::classic::xefg::presents() && super::streamline::wants() == 0 && !super::warp::wanted() && !victoria_vr::active() {
         return None;
     }
     let copies = match copy(list, depth, vectors) {
@@ -723,6 +736,13 @@ pub(super) fn ran(list: u64) {
 /// What the frame that is shown now is made of; none: nothing was made as large as the screen for it (a menu, a film, a load).
 pub(super) fn take() -> Option<Inputs> {
     held(&WAY).ran.take()
+}
+
+/// What VR takes of the frame that is shown now, without consuming it for frame generation or Frame Warp.
+pub(super) fn vr_inputs() -> Option<VrInputs> {
+    let way = held(&WAY);
+    let inputs = way.ran.as_ref()?;
+    Some(VrInputs { copies: inputs.copies.clone(), said: inputs.said, view: inputs.view.clone() })
 }
 
 /// Copies left long ago go. (Once a frame.)

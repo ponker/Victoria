@@ -68,6 +68,21 @@ fn engine_row(ui: &mut Ui, engine: &mut String, native_there: bool) -> bool {
     ask_native
 }
 
+/// The display row: Desktop in a window, or VR on a virtual screen in a headset. VR starts the
+/// game with `VICKI_VR=1`; Advanced still wins. Returns true when the choice changed.
+fn mode_row(ui: &mut Ui, vr: &mut bool) -> bool {
+    let before = *vr;
+    ui.horizontal(|ui| {
+        ui.styled_text("DISPLAY", TextStyle::new(10.0).weight(Weight::Semibold), Color::white(0.52));
+        let mut mode = usize::from(*vr);
+        let width = ui.available_width().min(280.0);
+        ui.add(Segmented::new(&mut mode, &["Desktop", "VR"]).width(width).scale(0.9));
+        *vr = mode == 1;
+    });
+    ui.caption("Desktop plays the game in a window. VR starts it with VICKI_VR=1: Classic shows a head-tracked stereo view of the game camera in a headset; Native (experimental) shows the picture on a virtual screen. Needs a running OpenXR runtime and openxr_loader.dll; VICKI_VR in Advanced wins.");
+    *vr != before
+}
+
 /// The first-time box for the native engine, built from the current settings.
 fn native_pending(settings: &LauncherSettings, repo: &std::path::Path) -> Pending {
     let missing = commands::native_missing(settings, repo);
@@ -96,7 +111,7 @@ const BOX_TITLES: [&str; BOXES] = [
     "UPSCALER & FG",
     "PIPELINE PRELOAD",
     "TRAINER & MODS",
-    "DLC ENTITLEMENTS",
+    "DISPLAY MODE",
     "ENGINE",
 ];
 /// The hero column's left edge, in design points from the window's left edge.
@@ -113,7 +128,6 @@ enum ChipMark {
     Target,
     Gear,
     List,
-    Check,
 }
 
 /// The place box `i` occupies on Home: one of the six slots down the right side of the window.
@@ -137,22 +151,17 @@ fn logs_slot(screen: Rect) -> Rect {
     )
 }
 
-/// The engine box's swap control: the outer capsule and its two halves, Classic (left) and Native
-/// (right), at the box's top right.
-fn engine_swap(rect: Rect, k: f32) -> (Rect, [Rect; 2]) {
-    let outer = Rect::from_min_size(
-        vec2(rect.right() - (13.0 + 94.0) * k, rect.min.y + 11.0 * k),
-        vec2(94.0 * k, 20.0 * k),
-    );
-    let inner = outer.shrink(2.0 * k);
-    let split_x = inner.min.x + inner.width() * 0.52;
-    (
-        outer,
-        [
-            Rect { min: inner.min, max: vec2(split_x, inner.max.y) },
-            Rect { min: vec2(split_x, inner.min.y), max: inner.max },
-        ],
-    )
+/// The scale of the rust-glass toggles in the Home boxes that switch one option on or off.
+const TOGGLE_SCALE: f32 = 0.8;
+
+/// The place a Home box's rust-glass toggle occupies: at the bottom right of the box, on the
+/// chip's row, below the title and the line.
+fn box_toggle_rect(rect: Rect, k: f32) -> Rect {
+    let w = 60.0 * TOGGLE_SCALE * k;
+    let h = (27.0 + 4.0) * TOGGLE_SCALE * k;
+    let right = rect.right() - 13.0 * k;
+    let cy = rect.min.y + 57.25 * k;
+    Rect::from_min_size(vec2(right - w, cy - h * 0.5), vec2(w, h))
 }
 
 /// The profile box's switcher: the outer capsule and its three thirds (Series S, Series X, PS5 Pro),
@@ -497,20 +506,10 @@ fn home_boxes(
     let upscaler = upscaler_line(s);
     let auto_on = s.dlss || s.frame_gen > 0 || s.fsr_frame_gen;
     let native_on = s.engine == commands::NATIVE;
-
-    // The engine box's swap control: which half the pointer is on, and how far the lit half has
-    // slid towards Native. Stepped every frame, so it never jumps when the box opens.
-    let (_, engine_segs) = engine_swap(home_slot(screen, 5), k);
-    let engine_hovering = [
-        open[5] > 0.55 && pointer.is_some_and(|q| engine_segs[0].contains(q)),
-        open[5] > 0.55 && pointer.is_some_and(|q| engine_segs[1].contains(q)),
-    ];
-    let engine_hov = [
-        ui.ctx.animate_bool(Id::new(("home-engine-hover", 0usize)), engine_hovering[0], Tuning::SNAP),
-        ui.ctx.animate_bool(Id::new(("home-engine-hover", 1usize)), engine_hovering[1], Tuning::SNAP),
-    ];
-    let engine_t = ui.ctx.animate_bool(Id::new("home-engine-swap"), native_on, Tuning::SMOOTH);
-    let engine_style = TextStyle::new(8.4 * k).weight(Weight::Semibold);
+    // The two rust-glass toggle boxes: DISPLAY MODE (Desktop or VR) and ENGINE (Classic or Native).
+    let mut display_vr = s.vr;
+    let mut display_pick: Option<bool> = None;
+    let mut engine_toggle = native_on;
     let mut engine_pick: Option<bool> = None;
 
     for i in 0..BOXES {
@@ -589,11 +588,15 @@ fn home_boxes(
                 format!("{scripts} {} ACTIVE", if scripts == 1 { "SCRIPT" } else { "SCRIPTS" }),
                 ChipMark::List,
             ),
-            4 => (
-                "Ultimate + Vintage Vice City Pack".to_string(),
-                "VERIFIED & MOUNTED".to_string(),
-                ChipMark::Check,
-            ),
+            4 => {
+                let line = if display_vr {
+                    "VR · head-tracked stereo view"
+                } else {
+                    "Desktop · plays in a window"
+                };
+                let chip = format!("ACTIVE: {}", if display_vr { "VR" } else { "DESKTOP" });
+                (line.to_string(), chip, ChipMark::Target)
+            }
             _ => {
                 let line = if native_on {
                     "Native engine · Experimental build"
@@ -609,31 +612,8 @@ fn home_boxes(
         let line_scale = ((rect.width() - pad * 2.0) / line.size.x.max(1.0)).min(1.0);
         let chip = ui.layout_text(&chip_text, &chip_style);
         let pre_label = ui.layout_text(&preload_label, &TextStyle::new(10.8 * k).weight(Weight::Semibold));
-        // The engine box's swap control and its two labels. The lit half is rust-glass, like the
-        // boxes themselves: one capsule that slides to the engine in use.
-        let swap = if i == 5 {
-            let (outer, segs) = engine_swap(rect, k);
-            let hl = Rect {
-                min: vec2(segs[0].min.x + (segs[1].min.x - segs[0].min.x) * engine_t, segs[0].min.y),
-                max: vec2(segs[0].max.x + (segs[1].max.x - segs[0].max.x) * engine_t, segs[0].max.y),
-            };
-            let sel_hov = if native_on { engine_hov[1] } else { engine_hov[0] };
-            let mut g = Glass::new(hl, Corner::Capsule, ui.ctx.theme.regular);
-            g.material.tint = Some(Color::white(0.26 + 0.08 * sel_hov));
-            let _ = ui.ctx.prepare_glass(Id::new("home-engine-glass"), &mut g, false);
-            Some((
-                outer,
-                segs,
-                hl,
-                g,
-                ui.layout_text("CLASSIC", &engine_style),
-                ui.layout_text("NATIVE", &engine_style),
-            ))
-        } else {
-            None
-        };
         // The profile box's switcher: a track with a rust-glass lit third that slides to the mode in
-        // use, like the engine swap below.
+        // use.
         let profile_art = if i == 0 {
             let (outer, segs) = profile_swap(rect, k);
             let step = segs[1].min.x - segs[0].min.x;
@@ -700,18 +680,21 @@ fn home_boxes(
                 let chip_rect = Rect::from_min_size(vec2(x, rect.min.y + 48.5 * k), vec2(chip_w, 17.5 * k));
                 draw_chip(&mut p, chip_rect, k, mark, &chip);
             }
-            if let Some((outer, segs, hl, g, classic, native)) = &swap {
-                // The engine swap: a dark track with a rust-glass lit half that slides to the engine in use.
-                let cap = Corner::Capsule;
-                let sel_hov = if native_on { engine_hov[1] } else { engine_hov[0] };
-                p.fill(*outer, cap, Color::rgba(0.06, 0.055, 0.08, 0.55));
-                p.stroke(outer.shrink(0.4), cap, 0.8, Color::white(0.18));
-                p.glass(g);
-                p.stroke(hl.shrink(0.4), cap, 0.8, Color::white(0.24 + 0.20 * sel_hov));
-                for (j, (seg, layout)) in [(&segs[0], classic), (&segs[1], native)].into_iter().enumerate() {
-                    let selected = (j == 1) == native_on;
-                    let a = if selected { 0.98 } else { 0.58 + 0.24 * engine_hov[j] };
-                    p.text_centered(*seg, layout, Color::white(a), 1.0);
+        }
+
+        // The DISPLAY MODE and ENGINE boxes carry the rust-glass switch at the bottom right.
+        if i == 4 || i == 5 {
+            let on = if i == 4 { &mut display_vr } else { &mut engine_toggle };
+            let toggle = ui.in_rect(("home-box-toggle", i), box_toggle_rect(rect, k), |ui| {
+                ui.opacity = alpha;
+                ui.add(Toggle::new(on).scale(TOGGLE_SCALE))
+            });
+            ui.ctx.access_label(toggle.id, if i == 4 { "VR mode" } else { "Native engine" });
+            if toggle.changed() {
+                if i == 4 {
+                    display_pick = Some(display_vr);
+                } else {
+                    engine_pick = Some(engine_toggle);
                 }
             }
         }
@@ -736,25 +719,18 @@ fn home_boxes(
             app.settings.ps5_pro = pick == 2;
             app.save();
         }
-        // The engine box's two halves take clicks ahead of the box's own hover area.
-        if i == 5 {
-            let (_, segs) = engine_swap(rect, k);
-            for (j, native_side) in [(0usize, false), (1usize, true)] {
-                let r = ui.interact(Id::new(("home-engine-seg", j)), segs[j], Sense::Click);
-                if r.hovered {
-                    ui.ctx.cursor = Cursor::Pointer;
-                }
-                if r.clicked && o > 0.55 {
-                    engine_pick = Some(native_side);
-                }
-            }
-        }
         if opens && resp.clicked && o > 0.55 {
             app.page = match i {
                 0 | 1 => Page::GameSettings,
                 _ => Page::Mods,
             };
         }
+    }
+    if let Some(vr) = display_pick
+        && vr != app.settings.vr
+    {
+        app.settings.vr = vr;
+        app.save();
     }
     if let Some(native) = engine_pick {
         if native && !native_on {
@@ -787,7 +763,6 @@ fn draw_chip(p: &mut Painter, rect: Rect, k: f32, mark: ChipMark, text: &Rc<Text
         }
         ChipMark::Gear => p.icon(ic, 10.5 * k, Icon::Gear, ink),
         ChipMark::List => p.icon(ic, 10.5 * k, Icon::Layers, ink),
-        ChipMark::Check => p.icon(ic, 10.5 * k, Icon::Check, Color::white(0.88)),
     }
     p.text(
         vec2(rect.min.x + 10.0 * k + 11.0 * k + 4.0 * k, rect.center().y - text.size.y * 0.5),
@@ -1778,8 +1753,8 @@ pub fn settings(app: &mut Launcher, ctx: &mut Context, body: Rect) {
 }
 
 /// Game settings: the options that change how the game starts and what it shows. The console
-/// profile, the engine and the startup options (pipeline prewarm and intro skip) live here; the
-/// launcher's own folders and glass live on Launcher settings.
+/// profile, the engine, the display mode (desktop or VR) and the startup options (pipeline
+/// prewarm and intro skip) live here; the launcher's own folders and glass live on Launcher settings.
 pub fn game_settings(app: &mut Launcher, ctx: &mut Context, body: Rect) {
     let material = ctx.theme.thick;
     let glow = app.glow();
@@ -1807,14 +1782,15 @@ pub fn game_settings(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                 let native_there = commands::native_there(&app.settings, &app.repo);
                 let native_chosen = app.settings.engine == commands::NATIVE;
                 let mut ask_native = false;
+                let mut save_mode = false;
                 {
                     let s = &mut app.settings;
                     ui.glass_panel(material, |ui| {
                         section_header(
                             ui,
                             Icon::Window,
-                            "CONSOLE PROFILE & ENGINE",
-                            "Which console Victoria mimics and which engine runs the game.",
+                            "CONSOLE, ENGINE & DISPLAY",
+                            "Which console Victoria mimics, which engine runs the game and how it presents: desktop or VR.",
                             Color::rgb(1.0, 0.38, 0.68),
                             glow,
                             None,
@@ -1827,6 +1803,8 @@ pub fn game_settings(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                             ui.space(10.0);
                             ask_native |= engine_row(ui, &mut s.engine, native_there);
                         }
+                        ui.space(10.0);
+                        save_mode |= mode_row(ui, &mut s.vr);
                     });
 
                     ui.space(GAP);
@@ -1884,6 +1862,9 @@ pub fn game_settings(app: &mut Launcher, ctx: &mut Context, body: Rect) {
                         }
                     });
 
+                }
+                if save_mode {
+                    app.save();
                 }
                 if ask_native {
                     app.pending = Some(native_pending(&app.settings, &app.repo));
@@ -3482,20 +3463,21 @@ mod tests {
     }
 
     #[test]
-    fn the_engine_swap_halves_sit_inside_the_engine_box() {
-        let k = 1.3115;
-        let slot = home_slot(Rect::from_min_size(Vec2::ZERO, vec2(1360.0, 860.0)), 5);
-        let (outer, segs) = engine_swap(slot, k);
-        for seg in segs {
-            assert!(seg.min.x >= outer.min.x && seg.max.x <= outer.max.x, "segment leaves the capsule sideways");
-            assert!(seg.min.y >= outer.min.y && seg.max.y <= outer.max.y, "segment leaves the capsule vertically");
-            assert!(seg.min.x >= slot.min.x && seg.max.x <= slot.max.x, "segment leaves the box");
+    fn the_rust_glass_box_toggles_sit_inside_the_display_and_engine_boxes() {
+        let screen = Rect::from_min_size(Vec2::ZERO, vec2(1360.0, 860.0));
+        let k = shell::scale(screen);
+        assert_eq!(BOX_TITLES[4], "DISPLAY MODE");
+        for i in [4usize, 5] {
+            let slot = home_slot(screen, i);
+            let toggle = box_toggle_rect(slot, k);
+            assert!(toggle.min.x >= slot.min.x && toggle.max.x <= slot.max.x, "toggle leaves the box sideways");
+            assert!(toggle.min.y >= slot.min.y && toggle.max.y <= slot.max.y, "toggle leaves the box vertically");
+            // Below the title and line, on the chip row, with a margin from the right edge.
+            assert!(toggle.min.y >= slot.min.y + 43.0 * k, "the toggle covers the box line");
+            assert!(toggle.max.y <= slot.max.y - 5.0 * k, "the toggle leaves the box bottom");
+            assert!(toggle.max.x <= slot.max.x - 12.0 * k, "the toggle touches the box edge");
+            assert!(toggle.min.x > slot.center().x, "the toggle sits in the right half of the box");
         }
-        assert!(segs[0].max.x <= segs[1].min.x + 0.01, "the two halves overlap");
-        // The capsule sits at the top right of the box, clear of the title on the left.
-        assert!(outer.min.x > slot.center().x, "the swap control covers the title");
-        assert!(outer.max.x <= slot.max.x - 12.0 * k && outer.min.y >= slot.min.y + 10.0 * k);
-        assert!((segs[0].width() - segs[1].width()).abs() < 12.0 * k);
     }
 
     #[test]
@@ -3510,6 +3492,7 @@ mod tests {
         // The slot sits under the hero buttons and clear of the right-hand box column.
         assert!(slot.max.x < screen.left() + (HERO_X + 420.0) * k);
     }
+
 }
 
 

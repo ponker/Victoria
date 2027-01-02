@@ -2468,6 +2468,15 @@ pub struct Hooks {
     pub spatial_audio_init: Option<SpatialAudioInit>,
     pub first_person: Option<FirstPerson>,
     pub first_person_lens: Option<FirstPersonLens>,
+    /// `CViewportGame::PropagateFromCamFrame` (`apps/victoria` `vr_cam.rs`): the frame's camera, for VR head-look.
+    pub vr_cam: Option<Function>,
+    /// The player's two skinning palette builders (`apps/victoria` `vr_cam.rs`, `victoria-vr` arm IK,
+    /// as identified by Kestrel Next v0.20.1).
+    pub arm_palettes: Option<[Function; 2]>,
+    /// The attached-prop world matrix callback (`apps/victoria` `vr_cam.rs`, held props follow the hand).
+    pub prop_matrix: Option<Function>,
+    /// The title's attachment lookup table function, called directly by the prop callback.
+    pub prop_lookup: Option<Function>,
     /// The two exposure profiles that darken the picture's edges while
     /// aiming and at speed (`apps/victoria` `hooks.rs` `no_vignette`).
     pub no_vignette: Option<NoVignette>,
@@ -3614,6 +3623,27 @@ const HOOKS: &[Hooks] = &[Hooks {
         manager_in_engine: 0x3_CED0,
         changed_note: 0x3_CEBA,
         engine: 0xA92_4088,
+    }),
+    vr_cam: Some(Function {
+        rva: 0x04A2_47E0,
+        entry: Code::of(&[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x48]),
+        rip_relative: &[],
+    }),
+    arm_palettes: Some([
+        // push r15; push r14; push r13.
+        Function { rva: 0x4E33_2B0, entry: Code::of(&[0x41, 0x57, 0x41, 0x56, 0x41, 0x55]), rip_relative: &[] },
+        // push r15; push r14; push r12.
+        Function { rva: 0x534D_620, entry: Code::of(&[0x41, 0x57, 0x41, 0x56, 0x41, 0x54]), rip_relative: &[] },
+    ]),
+    prop_matrix: Some(Function {
+        rva: 0x4FAA_1D0,
+        entry: Code::of(&[0x48, 0x89, 0xC8, 0x48, 0x89, 0xD1]),
+        rip_relative: &[],
+    }),
+    prop_lookup: Some(Function {
+        rva: 0x50ED_6C0,
+        entry: Code::of(&[0xB8, 0x11, 0x05, 0x00, 0x00, 0x48, 0x8D, 0x15]),
+        rip_relative: &[],
     }),
     first_person: Some(FirstPerson {
         // push r15, r14, rsi, rdi, rbx.

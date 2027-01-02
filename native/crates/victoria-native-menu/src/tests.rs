@@ -407,7 +407,7 @@ fn a_key_is_bound_by_pressing_it() {
         assert_eq!(entry(&menu).shown, shown);
     }
     go(&mut menu, control("menu_key"));
-    for (vk, shown) in [(0x2E, "F1"), (b'K', "F1"), (0x72, "F1"), (0x79, "F10")] {
+    for (vk, shown) in [(0x2E, "F1"), (b'K', "F1"), (0x7A, "F1"), (0x78, "F9"), (0x72, "F3"), (0x79, "F10")] {
         menu.act(Act::Confirm);
         menu.key(vk);
         assert_eq!(entry(&menu).shown, shown, "{vk:#x}");

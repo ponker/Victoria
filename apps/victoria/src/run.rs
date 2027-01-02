@@ -304,6 +304,11 @@ pub fn run(
     crate::hooks::lod_scale(&hash, image.base());
     crate::hooks::first_person(&hash, image.base());
     crate::first_person_fov::install(&hash, image.base());
+    if victoria_vr::active() {
+        // VR: start in first person and turn the camera with the headset (`vr_cam.rs`).
+        victoria_hle::firstperson::set(true);
+        crate::vr_cam::install(&hash, image.base());
+    }
     crate::hooks::no_vignette(&hash, image.base());
     crate::hooks::no_letterbox(&hash, image.base());
     crate::hooks::screen_effects();
@@ -791,7 +796,7 @@ fn dlss(hash: &str, image: &victoria_loader::LoadedImage) -> Result<()> {
         }
     }
     if !ready {
-        not_used("none of DLSS, FSR, DittoSR and XeSS is there");
+        not_used("none of DLSS, ANR, FSR, DittoSR and XeSS is there");
         // #4191: frame generation goes by the layer's upscaler, and the menu
         // still takes it; said here, with what an UPDATE package alone lacks.
         println!("dlss           no frame generation in this run either: it goes by the layer's upscaler");

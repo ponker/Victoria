@@ -20,6 +20,7 @@ mod fgtools;
 #[cfg(windows)]
 mod first_start;
 mod first_person_fov;
+mod vr_cam;
 #[cfg(windows)]
 mod folders;
 mod game_actions;

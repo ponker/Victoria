@@ -1001,6 +1001,7 @@ dependencies = [
  "victoria-time-left",
  "victoria-tracy",
  "victoria-ultrawide",
+ "victoria-vr",
  "victoria-wide",
  "walkdir",
  "windows-sys 0.61.2",
@@ -1072,6 +1073,7 @@ dependencies = [
  "victoria-pipeline",
  "victoria-shader",
  "victoria-tracy",
+ "victoria-vr",
  "windows",
  "windows-sys 0.61.2",
  "zlib-rs",
@@ -1218,6 +1220,15 @@ dependencies = [
  "victoria-core",
  "victoria-game",
  "victoria-loader",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "victoria-vr"
+version = "2.2.5"
+dependencies = [
+ "tracing",
+ "windows",
  "windows-sys 0.61.2",
 ]
 

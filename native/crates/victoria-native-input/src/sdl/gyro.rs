@@ -64,8 +64,10 @@ impl Motion {
         if self.on == on {
             return;
         }
+        // A reduced SDL (the G29 adapter) has no sensor calls: the gyro stays off.
+        let Some(set_sensor) = api.set_sensor else { return };
         // SAFETY: SDL's thread, with the pad open.
-        let (gyro, accel) = unsafe { ((api.set_sensor)(pad, GYRO, on), (api.set_sensor)(pad, ACCEL, on)) };
+        let (gyro, accel) = unsafe { (set_sensor(pad, GYRO, on), set_sensor(pad, ACCEL, on)) };
         (self.on, self.gyro, self.accel) = (on, on && gyro, on && accel);
         THERE.store(self.gyro, Relaxed);
         if !on {
@@ -87,9 +89,10 @@ impl Motion {
         let now = Instant::now();
         let dt = now.duration_since(std::mem::replace(&mut self.last, now)).as_secs_f32();
         let read = |sensor| {
+            let data = api.sensor_data?;
             let mut v = [0.0f32; 3];
             // SAFETY: SDL's thread, with the pad open, and room for the three.
-            let ok = unsafe { (api.sensor_data)(pad, sensor, v.as_mut_ptr(), 3) };
+            let ok = unsafe { data(pad, sensor, v.as_mut_ptr(), 3) };
             (ok && v.iter().all(|n| n.is_finite())).then_some(v)
         };
         let held = self.gyro && ALLOWED.load(Relaxed) && crate::frame::is_the_games() && left_trigger >= HELD && dt <= 0.05;

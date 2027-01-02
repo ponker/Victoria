@@ -1915,9 +1915,9 @@ fn upscaler_on(s: &State) -> bool {
     opt_of(s, "upscaler").and_then(value_of).is_none_or(|v| v != 0.0)
 }
 
-/// Whether DLSS is the upscaler chosen, or the one this card has by itself.
+/// Whether DLSS (or ANR on its core, in DLSS's place) is the upscaler chosen, or the one this card has by itself.
 fn dlss_on(s: &State) -> bool {
-    upscaler_is(s, victoria_gpu::dlss::DLSS)
+    upscaler_is(s, victoria_gpu::dlss::DLSS) || upscaler_is(s, victoria_gpu::dlss::ANR)
 }
 
 /// The same of FSR.

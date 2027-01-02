@@ -40,7 +40,7 @@ Shaders are translated when the title creates a pipeline, from the bytes it pass
 | `victoria-formats` | the GPU's texture layouts (tiling, detiling), BCPack, audio codecs |
 | `victoria-pipeline` | offline conversion of the user's game data into host formats, into the cache |
 | `victoria-game` | the title-specific formats, build identities and hooks (per-build offsets or byte-pattern signatures) |
-| `victoria-menu` | the F3 panel and the F4 trainer menu |
+| `victoria-menu` | the performance overlay (F11) and the F4 trainer menu |
 | `victoria-lua` | Lua mods ([lua-modding.md](lua-modding.md)) |
 | `victoria-ultrawide` | what is changed in the title for a screen wider than 16:9 |
 | `victoria-wide` | what the title lays out, draws and shows for 16:9, put where it belongs on such a screen; both engines use it |

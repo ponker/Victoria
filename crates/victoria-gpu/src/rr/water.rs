@@ -244,7 +244,7 @@ fn readable(surface: &D3D12_RESOURCE_DESC, depth: &D3D12_RESOURCE_DESC) -> Optio
 /// title's surface and depth it reads for the frame. Where it cannot, the frame has no water.
 /// Water of a view of another size than the scene's is no concern of the guides.
 pub(crate) fn keep(list: &HostList, bound: Option<[usize; 2]>) {
-    if !super::wanted() || crate::dlss::upscaler() != crate::dlss::DLSS {
+    if !super::wanted() || !crate::dlss::upscaler_is_ngx() {
         return;
     }
     // Before the first dispatch of the upscaler there is no frame to guide.

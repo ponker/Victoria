@@ -42,6 +42,8 @@ victoria-sooner = { path = "../crates/victoria-sooner" }
 victoria-time-left = { path = "../crates/victoria-time-left" }
 # What the game lays out for 16:9, on a wider picture: the usual engine's, too.
 victoria-wide = { path = "../crates/victoria-wide" }
+# OpenXR virtual-screen VR layer (`VICKI_VR`), shared with the usual engine.
+victoria-vr = { path = "../crates/victoria-vr" }
 
 # External crates
 anyhow = "1.0.104"

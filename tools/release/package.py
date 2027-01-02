@@ -74,7 +74,7 @@ PLUGIN_FILES = [
     "vise-vfs.asi",
 ]
 
-MOD_FILES = ["mods/MenyooDX12.dll", "mods/MENYOO-LICENSE.txt", "mods/ViceHook.dll"]
+MOD_FILES = ["mods/MenyooDX12.dll", "mods/MENYOO-LICENSE.txt", "mods/ViceHook.dll", "mods/G29Menu.asi"]
 MOD_FOLDERS = ["autopilot", "example_lua", "gate_driver", "victoria_benchmark", "speedometer"]
 
 NATIVE_FILES = [
@@ -84,7 +84,7 @@ NATIVE_FILES = [
     "native/D3D12/D3D12Core.dll",
 ]
 
-FORBIDDEN = re.compile(r"(\.log$|^game-folder\.txt$|^settings\.ini$|launcher\.json$|\.zip$|\.tmp$)", re.IGNORECASE)
+FORBIDDEN = re.compile(r"(\.log$|^game-folder\.txt$|^settings\.ini$|launcher\.json$|^menyooStuff/MenuFavourites\.tsv$|\.zip$|\.tmp$)", re.IGNORECASE)
 
 
 def die(msg):
@@ -166,7 +166,14 @@ def collect(root):
         if rel in MOD_FILES or top in MOD_FOLDERS:
             add(rel)
 
+    for rel in walk_files(root, "G29-Vice"):
+        if "/build/" in rel:
+            continue
+        add(rel)
+
     for rel in walk_files(root, "menyooStuff"):
+        if rel.rsplit("/", 1)[-1] == "MenuFavourites.tsv":
+            continue
         add(rel)
 
     for rel in walk_files(root, "assets"):
@@ -282,10 +289,13 @@ def release_txt(stage, commit, date):
         r"native\make-pack.exe",
         r"mods\MenyooDX12.dll",
         r"mods\ViceHook.dll",
+        r"mods\G29Menu.asi",
+        r"G29-Vice\runtime\SDL3.dll",
+        r"G29-Vice\runtime\G29SdlRuntime_3_4_22.dll",
     ]
     lines = [
         "Victoria v%s - Windows x64" % VERSION,
-        "Built %s from ponker/Victoria (branch victoria-base, tag %s, commit %s)." % (date, TAG, commit),
+        "Built %s from ponker/Victoria (branch victoria-base, commit %s; release %s)." % (date, commit, TAG),
         "Mirror: %s" % GTAHUB_URL,
         "Based on Mandy v%s (https://github.com/MandyFR/mandy, https://git.getmandy.ch/Mandy/Mandy);" % BASE_VERSION,
         "The Victoria fork began on Mandy v2.2.0 tag %s." % BASE_COMMIT[:9],
@@ -322,7 +332,9 @@ def release_txt(stage, commit, date):
         "                            victoria_native.dll, make-pack.exe, D3D12\\D3D12Core.dll",
         "  VISE 0.9.5 files          xinput1_4.dll, vise_core.dll, vise.ini, vise-bundle.json, VISE-README.md,",
         "                            plugins\\, profiles\\, scripts\\lib\\",
-        "  mods\\                     Menyoo DX12 (the F4 trainer), ViceHook 0.28.1, VISE Lua mods",
+        "  mods\\                     Menyoo DX12 (the F4 trainer), ViceHook 0.28.1, G29Menu.asi, VISE Lua mods",
+        "  G29-Vice\\runtime\\        G29 Vice SDL adapter and SDL 3.4.22 runtime for the Logitech G29 wheel mod",
+        "  G29-Vice\\                 G29 Vice notes, Victoria build notes and modified plugin source",
         "  menyooStuff\\              Menyoo configuration, theme, header, font and language",
         "  assets\\, tools\\launcher_i18n\\   launcher art and translations",
         "  docs\\                     user documentation",
@@ -339,8 +351,9 @@ def release_txt(stage, commit, date):
     lines += [
         "",
         "LICENSE AND SOURCE",
-        "  Victoria is distributed under GPL-3.0-or-later; see LICENSE. The full source of this release is in",
-        "  the repository at tag %s: %s (commit %s)." % (TAG, GITHUB_URL, commit),
+        "  Victoria is distributed under GPL-3.0-or-later; see LICENSE. The full source of this build is at",
+        "  %s/tree/%s (branch victoria-base, commit %s)." % (GITHUB_URL, commit, commit),
+        "  Tag %s marks the earlier v%s build; G29 Vice plugin source is in G29-Vice\\src-victoria\\." % (TAG, VERSION),
         "  Bundled third-party components keep their own licences; see THIRD-PARTY-NOTICES.txt and licenses\\.",
         "",
     ]
@@ -356,7 +369,8 @@ def build_txt(stage, commit, date):
         "Upstream base: Mandy v%s (https://github.com/MandyFR/mandy); the Victoria fork began on Mandy v2.2.0 tag %s" % (BASE_VERSION, BASE_COMMIT[:9]),
         "Built: %s, release %s (Windows x64)" % (date, TAG),
         "%s/tree/%s" % (GITHUB_URL, commit),
-        "%s/src/tag/%s" % (GTAHUB_URL, TAG),
+        "%s/src/commit/%s" % (GTAHUB_URL, commit),
+        "Tag %s marks the earlier v%s build; this build is commit %s." % (TAG, VERSION, commit),
         "",
     ]
     for name in (
@@ -370,6 +384,9 @@ def build_txt(stage, commit, date):
         r"d3d12\D3D12Core.dll",
         r"mods\MenyooDX12.dll",
         r"mods\ViceHook.dll",
+        r"mods\G29Menu.asi",
+        r"G29-Vice\runtime\SDL3.dll",
+        r"G29-Vice\runtime\G29SdlRuntime_3_4_22.dll",
         "SDL3.dll",
         "controls.ini",
     ):

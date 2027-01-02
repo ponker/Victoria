@@ -126,7 +126,7 @@ $env:VICKI_NATIVE_RR = "off"
 $env:VICKI_NATIVE_FRAME_GENERATION = "off"
 ```
 
-F3 shows how the game runs, as with the usual engine. `VICKI_NATIVE_SCENE=<file>` plays a script (`native/docs/scenes`).
+The performance overlay (F11) shows how the game runs, as with the usual engine. `VICKI_NATIVE_SCENE=<file>` plays a script (`native/docs/scenes`).
 
 ## Rows of the F1 menu that only this engine has
 

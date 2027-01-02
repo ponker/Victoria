@@ -41,16 +41,24 @@ What Victoria adds on top of that base:
 - **Victoria glass launcher** (`Victoria Launcher.exe`): the frosted glass window, the icon rail and all
   of the pages it puts on the runtime.
 - **Victoria tuning defaults** for a steady frame rate on older, CPU-bound hardware.
-- **In-game menus in Victoria style**: the release palette and wordmark on F1, F3 and F4, and Victoria
-  v0.2.0's release performance HUD.
+- **In-game menus in Victoria style**: the release palette and wordmark on F1, F4 and the F11 performance
+  overlay (Victoria v0.2.0's release performance HUD).
 - **F4 debug menu**: a re-skinned **Menyoo DX12** by joeplenty (press **F4**), in place of the built-in
   trainer.
 - **VISE 0.9.5** beside `victoria.exe`, with its own tab in the launcher's Mods page, and **ViceHook
   0.28.1** in `mods\`.
 - **Experimental native engine** (`native\`, off by default): a second rendering path with its own shader
-  and pipeline preparation, including performance ports from **Tequila v1.0.0**.
-- **Upscaling and frame generation**: DLSS, FSR and DittoSR for upscaling; DLSS, FSR, MVFG, DittoSR or
-  XeFG for frame generation, MFG Unlocker for DLSS frame generation on RTX 20 and 30 cards, and NVIDIA
+  and pipeline preparation, including performance ports from **Tequila v1.1.0** and **Vodka Continued
+  1.1.5**.
+- **VR (experimental, off by default)**: the Classic and Native engines render an OpenXR head-tracked 6DoF
+  stereo view with frame-bound depth warp and hand-tracked controller arms and held props. Turn it on
+  with the launcher's **DISPLAY MODE** box (Desktop or VR) or `VICKI_VR=1`
+  ([details](docs/controls-and-input.md)).
+- **Logitech G29 wheel (G29 Vice)**: the bundled wheel mod adds an F3 wheel panel, a real manual gearbox
+  with the H-shifter and force feedback, and the launcher routes SDL to its runtime ([details](docs/controls-and-input.md)).
+- **Upscaling and frame generation**: DLSS, FSR and DittoSR for upscaling, plus ANR 0.2.1 when Apex
+  Compute's standalone ANR package is placed beside `victoria.exe` (not included); DLSS, FSR, MVFG, DittoSR
+  or XeFG for frame generation, MFG Unlocker for DLSS frame generation on RTX 20 and 30 cards, and NVIDIA
   Reflex.
 
 This page describes **Victoria v2.2.5**, with **Mandy v2.2.5** as its base: the Victoria launcher and the
@@ -154,12 +162,12 @@ borderless full screen and close.
 
 - **Home.** **PLAY** (or **STOP** while the title runs) and **SAFE MODE**, with six glass boxes on the
   right: **CONSOLE PROFILE** (Series S or Series X), **UPSCALER & FG**, **PIPELINE PRELOAD** (shader
-  preparation and its progress), **TRAINER & MODS**, **DLC ENTITLEMENTS** and the **ENGINE** switch
-  (**CLASSIC** or **NATIVE (experimental, off by default)**).
+  preparation and its progress), **TRAINER & MODS**, **DISPLAY MODE** (Desktop or VR) and the **ENGINE**
+  switch (**CLASSIC** or **NATIVE (experimental, off by default)**).
 - **Launcher settings.** The launcher's own options: the folders (game, `victoria.exe`, data, cache, Lua
   mods), extra `VICKI_*` variables, the glass look (frost, refraction, specular), and *About Victoria*.
 - **Game settings.** The title's options: console profile and engine, startup and pipelines, upscaling
-  (DLSS, FSR, DittoSR), frame generation (off or 2x to 6x, made by DLSS, FSR, MVFG, DittoSR or XeFG;
+  (DLSS, FSR, DittoSR; XeSS, and ANR 0.2.1 when its package is installed), frame generation (off or 2x to 6x, made by DLSS, FSR, MVFG, DittoSR or XeFG;
   MFG Unlocker for DLSS frame generation on RTX 20 and 30 cards; NVIDIA Reflex), **DLSS 5 (Neural
   Rendering)** on RTX 50 cards (off by default), graphics, display and ray tracing options, and the
   language (English, French, Spanish, Portuguese, German, Russian).
@@ -174,6 +182,12 @@ Every third-party file the launcher downloads (DLSS, FidelityFX, XeSS, Streamlin
 SDL3 and so on) comes from its publisher's own release and is checked against a SHA-256 pinned in the
 launcher before it is kept.
 
+ANR 0.2.1 is not bundled and the launcher does not download it: get it from
+[apex-compute/ANR](https://github.com/apex-compute/ANR/releases/tag/v0.2.1), put `_nvngx.dll` and the `anr\`
+folder beside `victoria.exe`, then pick **ANR** in F1's upscaler row (or the launcher's upscaler setting)
+and restart. In `anr\anr.ini`, set `overlay = 0` and `record = 0` so ANR's status HUD and capture keys do
+not take Victoria's F11 and F7 keys.
+
 ### In the game
 
 - **F1** opens the settings menu over the title. On a pad: View + Menu, or LB + RB + View; on a
@@ -185,9 +199,14 @@ launcher before it is kept.
   short press is handed back after about 0.15 s. On a PlayStation pad the same applies to Create and the
   touchpad click (also View). Menu first, then View: the title gets Menu at once and may open its pause
   menu behind F1.
-- **F3**: under the title's own bars, the frame rate, then the panel (frame times, memory, processor
+- **F11**: under the title's own bars, the frame rate, then the panel (frame times, memory, processor
   and pipelines; Victoria v0.2.0's release performance HUD), then nothing. The next start remembers
-  what you left it at.
+  what you left it at. The key can be changed in F1 → *Keys* → *Function keys*; the G29 mod keeps F3.
+- **F3** (with the G29 Vice wheel mod): open or close the G29 wheel panel
+  ([docs/controls-and-input.md](docs/controls-and-input.md)).
+- **VR** (experimental, off by default): choose **VR** in the launcher's **DISPLAY MODE** box, or set
+  `VICKI_VR=1`. Needs an OpenXR runtime and a headset; details and limits are in
+  [docs/controls-and-input.md](docs/controls-and-input.md).
 - **F4** (or on a pad: hold LB + RB, then hold Menu about 0.4 s; on a PlayStation pad: L1 + R1, then
   Options): the debug menu, a re-skinned Menyoo DX12 by joeplenty, single player only
   ([docs/mod-menu.md](docs/mod-menu.md)). A short press of Menu stays the title's pause. F4 is off by

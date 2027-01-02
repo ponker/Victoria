@@ -785,7 +785,7 @@ pub fn status() -> String {
         return victoria_core::i18n::format(key, &[why]);
     }
     match crate::dlss::upscaler() {
-        crate::dlss::DLSS if LAST_DLSS.load(Relaxed) != 0 => {
+        crate::dlss::DLSS | crate::dlss::ANR if LAST_DLSS.load(Relaxed) != 0 => {
             let mode = if HDR.load(Relaxed) {
                 victoria_core::i18n::text("status.sharpen_mode_hdr")
             } else {
@@ -794,8 +794,8 @@ pub fn status() -> String {
             let key = if cas { "status.sharpen_cas_mode" } else { "status.sharpen_nis_mode" };
             victoria_core::i18n::format(key, &[&mode])
         }
-        crate::dlss::DLSS if cas => victoria_core::i18n::text("status.sharpen_cas").to_owned(),
-        crate::dlss::DLSS => victoria_core::i18n::text("status.sharpen_nis").to_owned(),
+        crate::dlss::DLSS | crate::dlss::ANR if cas => victoria_core::i18n::text("status.sharpen_cas").to_owned(),
+        crate::dlss::DLSS | crate::dlss::ANR => victoria_core::i18n::text("status.sharpen_nis").to_owned(),
         crate::dlss::FSR => victoria_core::i18n::text("status.sharpen_fsr").to_owned(),
         crate::dlss::XESS => {
             let by = if cas { "AMD CAS" } else { "NVIDIA Image Scaling" };

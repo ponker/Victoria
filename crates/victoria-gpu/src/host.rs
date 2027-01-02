@@ -4602,7 +4602,9 @@ fn create() -> windows::core::Result<Host> {
         let xefg = crate::xefg::ready();
         // Streamline, where `victoria run` picked it or `VICKI_FG_BACKEND` names
         // it: loaded before the device. Else nothing of it is loaded or run.
-        if crate::slfg::backend_streamline() {
+        if victoria_vr::active() {
+            tracing::info!("frame generation: Streamline backend not loaded while VR is on");
+        } else if crate::slfg::backend_streamline() {
             if xefg {
                 tracing::info!("frame generation: Streamline backend not loaded, XeSS frame generation was chosen (one generator at a time)");
             } else {
@@ -20848,6 +20850,40 @@ mod execute_own_retirement_tests {
     }
 }
 
+/// The dedicated display queue and a ring slot for the VR worker (`VICKI_VR=1`): stereo when
+/// `meta` is `Some` (Classic), else the Native virtual-screen quad.
+fn vr_copy_slot(
+    device: &ID3D12Device,
+    width: u32,
+    height: u32,
+    format: DXGI_FORMAT,
+    depth: Option<victoria_vr::DepthCopy>,
+    meta: Option<victoria_vr::FrameMeta>,
+) -> Option<victoria_vr::CopySlot> {
+    static VR_QUEUE: Mutex<Option<crate::queues::Queue>> = Mutex::new(None);
+    if !victoria_vr::active() {
+        return None;
+    }
+    let mut queue = VR_QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+    if queue.is_none() {
+        match crate::queues::Queue::of_kind(device, windows::Win32::Graphics::Direct3D12::D3D12_COMMAND_LIST_TYPE_DIRECT) {
+            Ok(made) => {
+                victoria_vr::start(device, &made);
+                *queue = Some(made);
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "vr: display queue not made");
+                return None;
+            }
+        }
+    }
+    drop(queue);
+    match meta {
+        Some(meta) => victoria_vr::begin_frame_stereo(device, width, height, format, depth, meta),
+        None => victoria_vr::begin_frame_copy(device, width, height, format),
+    }
+}
+
 impl Host {
     /// Shows `shown`, a title texture's host copy, as frame `frame` (saved
     /// if captures are on), with the planes `over` laid over it in their
@@ -21000,6 +21036,42 @@ impl Host {
         // Frame generation shows the frame itself, behind the frames it
         // generates before it, unless the frame is read back at once.
         let read_now = crate::capture::wanted(frame) || crate::capture::listed(frame);
+        // VR (`VICKI_VR=1`): the last submitted frame's depth, camera and render size, read before
+        // frame generation or Frame Warp takes its inputs. Without a dispatch yet the fallback meta
+        // draws the frame flat, still head-tracked.
+        let vr_frame = if victoria_vr::active() {
+            let inputs = crate::dlssfg::vr_inputs();
+            let meta = match &inputs {
+                Some(i) => {
+                    let near = i.planes[0].min(i.planes[1]);
+                    let far = i.planes[0].max(i.planes[1]);
+                    victoria_vr::FrameMeta {
+                        vfov_rad: i.fov,
+                        near: if near.is_finite() && near > 0.0 { near } else { 0.05 },
+                        far: if far.is_finite() && far > near.max(0.0) { far } else { 10000.0 },
+                        depth_inverted: i.depth_inverted,
+                        render: i.render,
+                        hdr: false,
+                    }
+                }
+                None => victoria_vr::FrameMeta {
+                    vfov_rad: 95f32.to_radians(),
+                    near: 0.05,
+                    far: 10000.0,
+                    depth_inverted: true,
+                    render: [width, height],
+                    hdr: false,
+                },
+            };
+            let depth = inputs.as_ref().map(|i| victoria_vr::DepthCopy {
+                width: i.depth_size[0],
+                height: i.depth_size[1],
+                format: i.depth_format,
+            });
+            Some((inputs, depth, meta))
+        } else {
+            None
+        };
         let laid: Vec<crate::dlssfg::Over> = over.iter().map(|plane| (plane.0, plane.1)).collect();
         // The Lua mods are told a frame is presented (one load with
         // VICKI_LUA=0; never waits for them).
@@ -21243,6 +21315,43 @@ impl Host {
             // The layer's panel over the frame, if one shows.
             let overlay =
                 if overlay_shown { crate::overlay::record(self, list, &back, format, width, height) } else { None };
+            // VR (`VICKI_VR=1`): copy the composed picture and (Classic) its depth into the VR ring.
+            let vr_copy = if let Some((inputs, depth, meta)) = vr_frame.as_ref() {
+                let back_state = if overlay_shown { D3D12_RESOURCE_STATE_COPY_DEST } else { state };
+                vr_copy_slot(&self.device, width, height, format, depth.clone(), Some(*meta)).map(|slot| {
+                    {
+                        if back_state != D3D12_RESOURCE_STATE_COPY_SOURCE {
+                            list.ResourceBarrier(&[transition(&back, back_state, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
+                        }
+                        list.ResourceBarrier(&[transition(
+                            slot.destination(),
+                            D3D12_RESOURCE_STATE_COMMON,
+                            D3D12_RESOURCE_STATE_COPY_DEST,
+                        )]);
+                        list.CopyResource(slot.destination(), &back);
+                        list.ResourceBarrier(&[transition(
+                            slot.destination(),
+                            D3D12_RESOURCE_STATE_COPY_DEST,
+                            D3D12_RESOURCE_STATE_COMMON,
+                        )]);
+                        if back_state != D3D12_RESOURCE_STATE_COPY_SOURCE {
+                            list.ResourceBarrier(&[transition(&back, D3D12_RESOURCE_STATE_COPY_SOURCE, back_state)]);
+                        }
+                        if let (Some(i), Some(dst)) = (inputs.as_ref(), slot.depth_destination()) {
+                            // The input copy rests in NON_PIXEL_SHADER_RESOURCE between lists.
+                            const REST: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+                            list.ResourceBarrier(&[transition(&i.depth, REST, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
+                            list.ResourceBarrier(&[transition(dst, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST)]);
+                            list.CopyResource(dst, &i.depth);
+                            list.ResourceBarrier(&[transition(dst, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON)]);
+                            list.ResourceBarrier(&[transition(&i.depth, D3D12_RESOURCE_STATE_COPY_SOURCE, REST)]);
+                        }
+                    }
+                    slot
+                })
+            } else {
+                None
+            };
             #[cfg(feature = "diagnostics")]
             let probe = if slot.is_some() { None } else { crate::capture::probe(&self.device, list, texture) };
             // Diagnostics: rows for the pass recorder's flash detector.
@@ -21283,6 +21392,12 @@ impl Host {
                     (0, copy_marks)
                 }
             };
+            if let Some(slot) = vr_copy {
+                match self.with_queue(crate::queues::GRAPHICS, |q| q.Signal(slot.fence(), slot.fence_value())) {
+                    Ok(()) => slot.commit(),
+                    Err(error) => tracing::warn!(error = %error, "vr: display frame fence failed"),
+                }
+            }
             // Reflex: the frame's final list is sent and signalled.
             crate::reflex::submitted();
             #[cfg(feature = "diagnostics")]

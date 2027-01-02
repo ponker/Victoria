@@ -41,6 +41,7 @@ mod driver_profile;
 pub(crate) mod created;
 pub mod desc;
 mod depth16;
+pub(crate) mod anr;
 pub(crate) mod dlss;
 mod dlssg;
 mod many;
